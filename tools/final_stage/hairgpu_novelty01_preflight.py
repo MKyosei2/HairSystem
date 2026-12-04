@@ -60,6 +60,7 @@ OBSOLETE_PATHS = (
 RENDER_CACHE_ENTRY_POINTS = (
     "N01CopyGuideRenderCacheCS",
     "N01CopyFollowerRenderCacheCS",
+    "N01ValidateRenderCacheCS",
 )
 
 ENTRY_POINTS = {
