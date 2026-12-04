@@ -3,8 +3,10 @@
 For `Debug | x64` and `Release | x64`, Visual Studio F5 now starts the Viewer with:
 
 ```text
---local-capture --local-capture-warmup 120 --local-capture-frames 1800
+--local-capture --local-capture-warmup 10 --local-capture-frames 120 --local-capture-method DEV
 ```
+
+For a longer diagnostic, explicitly use 120 warmup frames and 1800 capture frames. The default short DEV capture is not formal evidence.
 
 The run automatically stops after the requested capture and writes diagnostic output under:
 

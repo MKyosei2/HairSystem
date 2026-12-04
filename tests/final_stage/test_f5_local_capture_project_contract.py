@@ -24,8 +24,9 @@ class F5LocalCaptureProjectContractTests(unittest.TestCase):
             self.assertIn(condition, observed)
             arguments = observed[condition]
             self.assertIn("--local-capture", arguments)
-            self.assertIn("--local-capture-warmup 120", arguments)
-            self.assertIn("--local-capture-frames 1800", arguments)
+            self.assertIn("--local-capture-warmup 10", arguments)
+            self.assertIn("--local-capture-frames 120", arguments)
+            self.assertIn("--local-capture-method DEV", arguments)
             self.assertNotIn("--local-capture-autocommit", arguments)
             self.assertNotIn("--local-capture-push", arguments)
 
