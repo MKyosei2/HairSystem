@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - Novelty01
+      - thesis-final-qualification-20261205
   pull_request:
     paths:
       - '.github/workflows/novelty01-formal-gate.yml'

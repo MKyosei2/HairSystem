@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - Novelty01
+      - thesis-final-qualification-20261205
   pull_request:
   workflow_dispatch:
     inputs:

@@ -280,7 +280,7 @@ def collect_git_identity(root: Path, findings: list[Finding], require_clean: boo
     identity["head"] = head.lower()
 
     allowed_branch = (
-        branch in {"Novelty01", "main"}
+        branch in {"Novelty01", "main", "thesis-final-qualification-20261205"}
         or branch.startswith("integration/novelty01-safe")
     )
     if not allowed_branch:

@@ -75,13 +75,21 @@ class Novelty01RuntimeContractTests(unittest.TestCase):
             ROOT
             / "apps/dx11_viewer/src/GpuHairViewer_parts/18_novelty01_render_dirty_range_consumer.inl"
         ).read_text(encoding="utf-8")
-        for marker in (
-            "D3D11_USAGE_STAGING",
-            "D3D11_MAP_READ",
-            "ReadBackCurrentParticlePositions",
-            "Map(cache->renderPositions",
-        ):
-            self.assertNotIn(marker, consumer)
+        update = consumer[consumer.index("void GpuHairViewer::UpdateNovelty01RenderCache()"):
+                          consumer.index("void GpuHairViewer::ReleaseNovelty01RenderCache()")]
+        for marker in ("D3D11_USAGE_STAGING", "D3D11_MAP_READ",
+                       "ReadBackCurrentParticlePositions", "Map(cache->renderPositions"):
+            self.assertNotIn(marker, update)
+        self.assertNotIn("ReadBackCurrentParticlePositions", consumer)
+        self.assertNotIn("Map(cache->renderPositions", consumer)
+        shutdown = consumer[consumer.index("void GpuHairViewer::ReleaseNovelty01RenderCache()"):
+                            consumer.index("void GpuHairViewer::StepNovelty01SingleFrame()")]
+        self.assertIn("cache->validation.buffer", shutdown)
+        self.assertIn("runtime->renderValidationFrames > 0u", shutdown)
+        self.assertIn("CopyResource(staging.Get(), cache->validation.buffer.Get())", shutdown)
+        self.assertNotIn("CopyResource(staging.Get(), cache->renderPositions", shutdown)
+        self.assertIn("uint32_t values[4]", shutdown)
+        self.assertIn("if (runtime->sameFollowerReference)", consumer)
         for marker in (
             "CreateStructuredBuffer",
             "CSSetShaderResources",
