@@ -19,7 +19,10 @@
             uint32_t followerCount = 0u;
             uint32_t particlesPerStrand = 0u;
             uint32_t totalPointCount = 0u;
+            uint32_t sparseFollowerDispatch = 0u;
+            uint32_t padding[3] = {};
         };
+        static_assert(sizeof(N01RenderCacheConstants) == 32u);
 
         bool N01CompileRenderCacheShader(
             ID3D11Device* device,
@@ -155,6 +158,8 @@
         Microsoft::WRL::ComPtr<ID3D11Buffer> constants;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> copyGuidesCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> copyFollowersCS;
+        Microsoft::WRL::ComPtr<ID3D11ComputeShader> validateCS;
+        StructuredBuffer validation;
         uint32_t totalPointCount = 0u;
         uint32_t observedSimulationResetVersion = 0u;
         uint32_t observedTopologyVersion = 0u;
@@ -282,6 +287,20 @@
             return false;
         }
 
+        if (runtime->sameFollowerReference)
+        {
+            const uint32_t zero[4] = {};
+            state->validation = CreateStructuredBuffer(sizeof(uint32_t), 4u, zero, true);
+            if (!state->validation.uav || !N01CompileRenderCacheShader(
+                    m_device.Get(), "N01ValidateRenderCacheCS", state->validateCS, shaderError))
+            {
+                SetFatalExperimentFailure(1520u, L"Render-cache validation resource creation failed.");
+                return false;
+            }
+        }
+        D3D11_BUFFER_DESC renderDesc = {};
+        state->renderPositions.buffer->GetDesc(&renderDesc);
+        runtime->renderCacheAllocatedBytes = renderDesc.ByteWidth;
         state->totalPointCount = expectedPointCount;
         state->observedSimulationResetVersion = m_simulationResetVersion;
         state->observedTopologyVersion =
@@ -332,6 +351,17 @@
 
     void GpuHairViewer::UpdateNovelty01RenderCache()
     {
+        // The legacy renderer already reads the live position buffer. Avoid
+        // allocating/copying a redundant cache on opt-in all-dynamic frames.
+        const auto currentRuntime = N01FindRuntime(this);
+        if (currentRuntime && currentRuntime->lastFrameUsedFullDynamic &&
+            N01EnvironmentEnabled(L"HAIRGPU_N01_DIRECT_FULL_RENDER", false))
+        {
+            const auto currentCache = N01FindRenderCache(this);
+            if (currentCache) currentCache->initialized = false;
+            ++currentRuntime->renderDirectFrames;
+            return;
+        }
         if (!EnsureNovelty01RenderCache())
         {
             return;
@@ -365,14 +395,17 @@
                 cache->renderPositions.buffer.Get(),
                 m_positions[m_currentBufferIndex].buffer.Get());
             cache->initialized = true;
+            ++runtime->renderFullCopyFrames;
             return;
         }
 
+        ++runtime->renderPartialFrames;
         N01RenderCacheConstants constants = {};
         constants.guideCount = m_asset.guideStrandCount;
         constants.followerCount = m_asset.followerStrandCount;
         constants.particlesPerStrand = m_asset.particlesPerStrand;
         constants.totalPointCount = cache->totalPointCount;
+        constants.sparseFollowerDispatch = N01EnvironmentEnabled(L"HAIRGPU_N01_SPARSE_RENDER", false) ? 1u : 0u;
         m_context->UpdateSubresource(
             cache->constants.Get(),
             0u,
@@ -407,6 +440,7 @@
         const uint32_t guidePointCount =
             m_asset.guideStrandCount *
             m_asset.particlesPerStrand;
+        runtime->renderGuideDispatchGroups += N01DispatchGroups(guidePointCount, 256u);
         m_context->Dispatch(
             N01DispatchGroups(guidePointCount, 256u),
             1u,
@@ -455,7 +489,9 @@
         const uint32_t followerPointCount =
             static_cast<uint32_t>(followerPointCount64);
         const uint32_t followerDispatchGroups =
-            N01DispatchGroups(followerPointCount, 256u);
+            constants.sparseFollowerDispatch != 0u
+            ? N01DispatchGroups(m_asset.followerStrandCount, 256u)
+            : N01DispatchGroups(followerPointCount, 256u);
         if (followerDispatchGroups >
             D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)
         {
@@ -469,6 +505,7 @@
 
         if (followerDispatchGroups > 0u)
         {
+            runtime->renderFollowerDispatchGroups += followerDispatchGroups;
             m_context->Dispatch(
                 followerDispatchGroups,
                 1u,
@@ -476,10 +513,69 @@
         }
         N01UnbindCompute(m_context.Get());
         cache->initialized = true;
+
+        // Validate only partial-cache frames, not trivially correct full copies.
+        // Limit the cumulative 32-bit point counters to their actual range.
+        if (cache->validateCS && cache->validation.uav &&
+            m_globalFrameIndex >= m_experimentCase.warmupFrames &&
+            (m_globalFrameIndex % 120u) == 0u &&
+            runtime->renderValidationFrames < 100u &&
+            static_cast<uint64_t>(runtime->renderValidationFrames + 1u) * cache->totalPointCount <=
+                (std::numeric_limits<uint32_t>::max)())
+        {
+            const uint32_t groups = N01DispatchGroups(cache->totalPointCount, 256u);
+            if (groups <= D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)
+            {
+                ID3D11Buffer* cb = cache->constants.Get();
+                ID3D11ShaderResourceView* src = m_positions[m_currentBufferIndex].srv.Get();
+                ID3D11UnorderedAccessView* uavs[2] = { cache->renderPositions.uav.Get(), cache->validation.uav.Get() };
+                m_context->CSSetConstantBuffers(0u, 1u, &cb);
+                m_context->CSSetShaderResources(0u, 1u, &src);
+                m_context->CSSetUnorderedAccessViews(0u, 2u, uavs, nullptr);
+                m_context->CSSetShader(cache->validateCS.Get(), nullptr, 0u);
+                m_context->Dispatch(groups, 1u, 1u);
+                N01UnbindCompute(m_context.Get());
+                ++runtime->renderValidationFrames;
+            }
+        }
     }
 
     void GpuHairViewer::ReleaseNovelty01RenderCache()
     {
+        const auto runtime = N01FindRuntime(this);
+        const auto cache = N01FindRenderCache(this);
+        // Read the 16-byte diagnostic only after measurement/normal teardown.
+        if (runtime && cache && cache->validation.buffer && runtime->renderValidationFrames > 0u &&
+            m_device && m_context)
+        {
+            D3D11_BUFFER_DESC desc = {};
+            cache->validation.buffer->GetDesc(&desc);
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = 0u;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            desc.MiscFlags = 0u;
+            desc.StructureByteStride = 0u;
+            Microsoft::WRL::ComPtr<ID3D11Buffer> staging;
+            if (SUCCEEDED(m_device->CreateBuffer(&desc, nullptr, &staging)))
+            {
+                N01UnbindCompute(m_context.Get());
+                m_context->CopyResource(staging.Get(), cache->validation.buffer.Get());
+                D3D11_MAPPED_SUBRESOURCE mapped = {};
+                if (SUCCEEDED(m_context->Map(staging.Get(), 0u, D3D11_MAP_READ, 0u, &mapped)))
+                {
+                    uint32_t values[4] = {};
+                    if (mapped.pData) std::memcpy(values, mapped.pData, sizeof(values));
+                    m_context->Unmap(staging.Get(), 0u);
+                    runtime->renderValidationChecked = values[0];
+                    runtime->renderValidationMismatches = values[1];
+                    runtime->renderValidationNonfinite = values[2];
+                    std::memcpy(&runtime->renderValidationMaximumMm, &values[3], sizeof(float));
+                    runtime->renderValidationAvailable =
+                        values[0] == static_cast<uint64_t>(runtime->renderValidationFrames) * cache->totalPointCount &&
+                        std::isfinite(runtime->renderValidationMaximumMm);
+                }
+            }
+        }
         N01RenderCacheInstances().erase(this);
     }
 

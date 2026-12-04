@@ -241,6 +241,7 @@
         }
 
         N01Constants constants = runtime.constants;
+        constants.solverPhase = runtime.compactFollowerPoints ? 1u : 0u;
         m_context->UpdateSubresource(
             runtime.constantBuffer.Get(), 0u, nullptr, &constants, 0u, 0u);
         ID3D11Buffer* cb = runtime.constantBuffer.Get();
@@ -257,7 +258,7 @@
             runtime.indirectArgumentsUav.Get(),
             runtime.migratingDynamicCores.uav.Get(),
             runtime.migratingStaticCores.uav.Get(),
-            runtime.counters.uav.Get()
+            nullptr // counters are bound as SRV, not simultaneously as UAV
         };
         m_context->CSSetShaderResources(0u, 4u, srvs);
         m_context->CSSetUnorderedAccessViews(0u, 4u, uavs, nullptr);
@@ -353,7 +354,10 @@
         m_currentBufferIndex = savedCurrentIndex;
         m_enableActiveSetRuntime = false;
 
+        const bool savedAuditSuppression = m_n01SuppressAppliedInputAudit;
+        m_n01SuppressAppliedInputAudit = true;
         StepSimulation(dt);
+        m_n01SuppressAppliedInputAudit = savedAuditSuppression;
         runtime.groundTruthOutputBufferIndex = m_currentBufferIndex;
 
         std::swap(
@@ -387,6 +391,7 @@
 
         Novelty01RuntimeState& runtime = *runtimePointer;
         N01Constants constants = runtime.constants;
+        constants.solverPhase = runtime.sameFollowerReference ? 2u : 0u;
         constants.payloadGeneration = runtime.payloadReadIndex;
         m_context->UpdateSubresource(
             runtime.constantBuffer.Get(), 0u, nullptr, &constants, 0u, 0u);
@@ -401,7 +406,7 @@
             runtime.usesResampledRestPositions
                 ? runtime.proposalRestPositions.srv.Get()
                 : m_restPositions.srv.Get(),
-            nullptr,
+            runtime.groundTruthFollowerMap.srv.Get(),
             runtime.extensions.srv.Get(),
             runtime.payloadOwners[runtime.payloadReadIndex].srv.Get()
         };
@@ -510,6 +515,27 @@
         row.proposalMillisecondsEwma = runtime.proposalMillisecondsEwma;
         row.fullDynamicMillisecondsEwma = runtime.fullDynamicMillisecondsEwma;
         row.usedFullDynamic = runtime.lastFrameUsedFullDynamic ? 1u : 0u;
+        row.fullDynamicDecisionReasons = runtime.fullDynamicDecisionReasons;
+        row.decisionCounterSourceFrame = runtime.fullDynamicDecisionCounterSourceFrame;
+        row.decisionCounterValid = runtime.fullDynamicDecisionCounterValid;
+        row.countersValid = runtime.latestCountersValid;
+        row.groupCount = runtime.groupCount;
+        row.blockCount = runtime.blockCount;
+        row.payloadCapacity = runtime.payloadCapacity;
+        row.groupsPerBlock = runtime.groupsPerBlock;
+        row.initializationCount = runtime.runtimeInitializationCount;
+        row.runtimeFlags = runtime.constants.runtimeFlags;
+        row.dynamicRatioThreshold = runtime.dynamicRatioThreshold;
+        row.gpuOnlyTiming = runtime.gpuOnlyTimingPolicy;
+        row.recoveryProbeRemaining = runtime.recoveryProbeRemaining;
+        row.faultKind = runtime.faultKind;
+        row.sameFollowerReference = runtime.sameFollowerReference;
+        row.forcedDynamicFloorPercent = runtime.forcedDynamicFloorPercent;
+        row.faultSubmittedFrame = runtime.faultSubmittedFrame;
+        row.compactFollowerPoints = runtime.compactFollowerPoints && runtime.indirectDispatchReady &&
+            (runtime.featureMask & hairgpu::novelty01::Feature_IndirectDispatch) != 0u;
+        row.followerReferenceSamples = runtime.groundTruthFollowerSamples;
+        row.invalidFollowerReferenceSamples = runtime.groundTruthInvalidFollowerSamples;
         row.counters = runtime.latestCounters.values;
         row.groundTruthSamples = runtime.formalAggregate.sampleCount;
         row.falseStaticSamples = runtime.formalAggregate.falseStaticCount;

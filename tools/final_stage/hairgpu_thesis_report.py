@@ -94,7 +94,12 @@ def choose_value(row: Mapping[str, Any], aliases: tuple[str, ...]) -> float | No
 
 def read_case_metrics(case_directory: Path) -> dict[str, list[float]]:
     values: dict[str, list[float]] = {name: [] for name in METRIC_ALIASES}
-    for path in sorted(case_directory.rglob("*.csv")):
+    # Only the formal measurement-frame artifact belongs in timing statistics.
+    # Do not pool novelty counter CSV, per-second summaries or copied exports.
+    frame_paths = sorted(case_directory.glob("*_frames.csv"))
+    if len(frame_paths) != 1:
+        return values
+    for path in frame_paths:
         try:
             with path.open("r", encoding="utf-8-sig", newline="") as handle:
                 reader = csv.DictReader(handle)

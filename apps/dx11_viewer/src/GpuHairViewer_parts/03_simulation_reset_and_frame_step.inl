@@ -453,6 +453,7 @@ return true;
         }
 
         UpdateAnimatedScalp(m_elapsedSeconds);
+        WriteNovelty01AppliedInputs(dt);
 
         const uint32_t previousBufferIndex = m_currentBufferIndex;
         const uint32_t outputBufferIndex = 1u - m_currentBufferIndex;

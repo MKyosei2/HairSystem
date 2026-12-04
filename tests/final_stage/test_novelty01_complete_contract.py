@@ -28,7 +28,7 @@ class Novelty01CompleteContractTests(unittest.TestCase):
         self.assertEqual(len(module.ENTRY_POINTS), 50)
         self.assertEqual(
             set(module.RENDER_CACHE_ENTRY_POINTS),
-            {"N01CopyGuideRenderCacheCS", "N01CopyFollowerRenderCacheCS"},
+            {"N01CopyGuideRenderCacheCS", "N01CopyFollowerRenderCacheCS", "N01ValidateRenderCacheCS"},
         )
         for obsolete in (
             "overlay",
