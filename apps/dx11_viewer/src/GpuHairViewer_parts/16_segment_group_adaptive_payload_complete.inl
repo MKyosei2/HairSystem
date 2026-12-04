@@ -478,6 +478,17 @@
         uint32_t faultKind = 0u;
         uint32_t faultSubmittedFrame = 0xffffffffu;
         uint64_t renderCacheAllocatedBytes = 0u;
+        uint64_t renderDirectFrames = 0u;
+        uint64_t renderFullCopyFrames = 0u;
+        uint64_t renderPartialFrames = 0u;
+        uint64_t renderGuideDispatchGroups = 0u;
+        uint64_t renderFollowerDispatchGroups = 0u;
+        uint32_t renderValidationFrames = 0u;
+        uint32_t renderValidationChecked = 0u;
+        uint32_t renderValidationMismatches = 0u;
+        uint32_t renderValidationNonfinite = 0u;
+        float renderValidationMaximumMm = 0.0f;
+        bool renderValidationAvailable = false;
         uint32_t recoveryProbeLength = 0u;
         uint32_t recoveryProbeRemaining = 0u;
         uint32_t payloadReadIndex = 0u;
@@ -860,6 +871,24 @@
                     writeBuffer("constant_buffer", constantBuffer.Get());
                     if (renderCacheAllocatedBytes != 0u)
                         allocations << "render_cache," << renderCacheAllocatedBytes << ",0,0\n";
+                }
+
+                std::ofstream renderStats(formalTelemetryDirectory / (runName + L"_render_cache_stats.json"), std::ios::trunc);
+                if (renderStats)
+                {
+                    renderStats << "{\"direct_frames\":" << renderDirectFrames
+                        << ",\"full_copy_frames\":" << renderFullCopyFrames
+                        << ",\"partial_frames\":" << renderPartialFrames
+                        << ",\"guide_dispatch_groups\":" << renderGuideDispatchGroups
+                        << ",\"follower_dispatch_groups\":" << renderFollowerDispatchGroups
+                        << ",\"validation_frames\":" << renderValidationFrames
+                        << ",\"validation_available\":" << (renderValidationAvailable ? "true" : "false");
+                    if (renderValidationAvailable)
+                        renderStats << ",\"checked_points\":" << renderValidationChecked
+                            << ",\"mismatched_points\":" << renderValidationMismatches
+                            << ",\"nonfinite_points\":" << renderValidationNonfinite
+                            << ",\"max_error_mm\":" << renderValidationMaximumMm;
+                    renderStats << "}\n";
                 }
 
                 const FormalTelemetryRow& last = formalTelemetryRows.back();
