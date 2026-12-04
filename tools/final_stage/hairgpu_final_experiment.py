@@ -1,0 +1,124 @@
+"""Run the final SG-APT diagnostic and confirmation matrix on the Windows host.
+
+The frozen runner owns real execution and validation. Each arm has a distinct
+output directory; failed runs are never overwritten. A plan is not evidence.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+ARMS = {
+    "original": [],
+    "capacity100": ["--payload-percent", "100"],
+    "recovery": ["--payload-percent", "100", "--gpu-only-timing", "--recovery-frames", "32"],
+    "optimized": ["--payload-percent", "100", "--gpu-only-timing", "--recovery-frames", "32",
+                  "--sparse-render", "--direct-full-render"],
+}
+ABLATIONS = "B0,P,A1,A7,A8,A10,A11,A12"
+DIAGNOSTIC_SCENARIOS = "S01,S08,S11,S12,S14,S15,S16,S17"
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for block in iter(lambda: f.read(1048576), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def write_json(path, value):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def plan(phase):
+    if phase == "diagnostic":
+        return [(name, "smoke", "B0,P", DIAGNOSTIC_SCENARIOS, "1", 1, controls)
+                for name, controls in ARMS.items()]
+    if phase == "sensitivity":
+        common = ARMS["optimized"]
+        return (
+            [(f"payload{p}", "smoke", "P", "S01,S11,S14,S15", "1", 1,
+              [*common, "--payload-percent", str(p)]) for p in (25, 50, 75, 100)]
+            + [(f"block{b}", "smoke", "P", "S01,S11,S14,S15", "1", 1,
+                [*common, "--block-size", str(b)]) for b in (16, 32, 64)]
+            + [(f"threshold{t}", "smoke", "P", "S01,S11,S14,S15", "1", 1,
+                [*common, "--dynamic-ratio-percent", str(t)]) for t in (35, 65, 90)]
+        )
+    if phase == "ablation":
+        # A12 removes adaptive fast-path selection; retain full capacity and
+        # avoid recovery and timing-policy changes that would confound this arm.
+        return [(p, p, ABLATIONS, "S01,S08,S11,S14,S15", "1,2,3", 2,
+                 ["--payload-percent", "100", "--sparse-render", "--direct-full-render"])
+                for p in ("formal", "performance")]
+    if phase == "confirmation":
+        return [(p, p, "B0,P", "all" if p in ("formal", "performance") else "S14,S15",
+                 "1,2,3" if p in ("formal", "performance") else "1",
+                 3 if p != "soak" else 1, ARMS["optimized"])
+                for p in ("formal", "performance", "determinism", "soak")]
+    raise ValueError(phase)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
+    ap.add_argument("--viewer", type=Path)
+    ap.add_argument("--template", type=Path)
+    ap.add_argument("--output", required=True, type=Path)
+    ap.add_argument("--phase", choices=("diagnostic", "sensitivity", "ablation", "confirmation"), required=True)
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--continue-on-error", action="store_true")
+    args = ap.parse_args()
+    repo = args.repo.resolve()
+    viewer = (args.viewer or repo / "bin/Release/HairSystem/HairSystem.exe").resolve()
+    template = (args.template or repo / "docs/sample_assets/final_runtime_suite_template.json").resolve()
+    matrix = repo / "tools/final_stage/hairgpu_novelty01_matrix.py"
+    if not matrix.is_file() or not template.is_file() or (not args.dry_run and not viewer.is_file()):
+        ap.error("matrix, template or built Release viewer is missing")
+    root = args.output.resolve()
+    root.mkdir(parents=True, exist_ok=False)
+    revision = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    dirty = subprocess.run(["git", "-C", str(repo), "status", "--porcelain",
+                           "--untracked-files=no"], capture_output=True, text=True, check=True).stdout
+    if dirty and not args.dry_run:
+        ap.error("tracked source changes must be committed before measuring")
+    manifest = {"schema": "sgapt-final-plan-v1", "phase": args.phase, "commit": revision,
+                "viewer_sha256": digest(viewer) if viewer.is_file() else None,
+                "template_sha256": digest(template), "matrix_sha256": digest(matrix),
+                "dry_run": args.dry_run, "arms": []}
+    for name, profile, variants, scenarios, seeds, repetitions, controls in plan(args.phase):
+        command = [sys.executable, str(matrix), "--repo", str(repo), "--viewer", str(viewer),
+                   "--template", str(template), "--output", str(root / name),
+                   "--profile", profile, "--variants", variants, "--scenarios", scenarios,
+                   "--seeds", seeds, "--repetitions", str(repetitions), "--decision-audit",
+                   *controls]
+        if args.dry_run:
+            command.append("--dry-run")
+        if args.continue_on_error:
+            command.append("--continue-on-error")
+        manifest["arms"].append({"name": name, "command": command, "status": "planned"})
+    write_json(root / "final_plan.json", manifest)
+    failed = False
+    for arm in manifest["arms"]:
+        arm["status"] = "running"
+        write_json(root / "final_plan.json", manifest)
+        with (root / (arm["name"] + ".log")).open("w", encoding="utf-8") as log:
+            result = subprocess.run(arm["command"], cwd=repo, stdout=log, stderr=subprocess.STDOUT)
+        arm["exit_code"] = result.returncode
+        arm["status"] = "completed" if result.returncode == 0 else "failed"
+        failed |= result.returncode != 0
+        write_json(root / "final_plan.json", manifest)
+        if failed and not args.continue_on_error:
+            break
+    return int(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
