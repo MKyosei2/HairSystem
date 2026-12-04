@@ -1436,8 +1436,8 @@ def main() -> int:
         parser.error("guide trajectory requires P,A12, smoke/pilot, full capacity, strict admission, applied input audit and no other fault/reference/floor controls")
     if args.same_follower_reference and (args.profile not in {"smoke", "pilot", "formal"} or args.variants != "P"):
         parser.error("--same-follower-reference requires a P-only quality profile")
-    if args.dynamic_floor_percent and (args.profile != "smoke" or args.fault or any(v not in {"P", "A12"} for v in args.variants.split(","))):
-        parser.error("dynamic floor is a separate P/A12 smoke diagnostic, not a formal measurement")
+    if args.dynamic_floor_percent and (args.profile not in {"smoke", "performance"} or args.fault or any(v not in {"P", "A12", "B0"} for v in args.variants.split(","))):
+        parser.error("dynamic floor requires a separate P/A12/B0 smoke or performance diagnostic")
     if args.fault and (args.profile != "smoke" or args.variants != "P"):
         parser.error("--fault requires --profile smoke --variants P")
     try:

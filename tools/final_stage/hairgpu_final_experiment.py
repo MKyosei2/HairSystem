@@ -64,10 +64,16 @@ def plan(phase, selected_arm="optimized"):
     if phase == "diagnostic":
         return [(name, "smoke", "B0,P", DIAGNOSTIC_SCENARIOS, "1", 1, controls)
                 for name, controls in ARMS.items() if name != "qualified"]
+    if phase == "crossover":
+        return [(f"crossover{p:03}", "performance", "B0,P", "S11,S15", "1,2,3", 1,
+                 [*ARMS[selected_arm], "--dynamic-floor-percent", str(p), "--dynamic-ratio-percent", "100"])
+                for p in (0,10,25,50,75,90,100)]
     if phase == "ratio":
         return [(f"floor{p:03}", "smoke", "P,A12", "S11,S15", "1", 1,
                  [*ARMS["optimized"], "--dynamic-floor-percent", str(p)])
                 for p in (0, 1, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100)]
+    if phase == "power":
+        return [("power", "performance", "B0,P", "S01,S11,S15", "1,2,3", 1, ARMS[selected_arm])]
     if phase == "reference":
         return [(name, "smoke", "P", "S01,S08,S11,S12,S14,S15", "1", 1, controls)
                 for name, controls in (("range", [*ARMS["recovery"], "--same-follower-reference"]),
@@ -110,7 +116,7 @@ def main():
     ap.add_argument("--template", type=Path)
     ap.add_argument("--asset-manifest", type=Path, help="Existing frozen 100k asset bundle manifest.")
     ap.add_argument("--output", required=True, type=Path)
-    ap.add_argument("--phase", choices=("qualification", "dense-qualification", "diagnostic", "sensitivity", "feedback", "ratio", "reference", "guide-reference", "fault", "memory", "ablation", "mechanisms", "low-spec", "confirmation"), required=True)
+    ap.add_argument("--phase", choices=("qualification", "dense-qualification", "diagnostic", "sensitivity", "feedback", "ratio", "crossover", "power", "reference", "guide-reference", "fault", "memory", "ablation", "mechanisms", "low-spec", "confirmation"), required=True)
     ap.add_argument("--arm", choices=tuple(ARMS), default="optimized",
                     help="Provisional confirmation/feedback arm; select using diagnostic results before measuring.")
     ap.add_argument("--dry-run", action="store_true")

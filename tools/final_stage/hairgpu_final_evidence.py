@@ -140,6 +140,8 @@ def read_novelty(path, first, stop):
     if controls["fault_kind"] in (64, 128) and fault_counter is not None:
         indices = [38] if controls["fault_kind"] == 64 else [35, 36]
         fault_detected = any(fault_counter[i] > 0 for i in indices)
+    from hairgpu_extended_analysis import fault_recovery
+    recovery = fault_recovery(current, sources, fault_source, fault_detected)
     return {"route_rows": len(current), "expected_route_rows": stop - first,
             "partial_frames": len(partial), "full_dynamic_frames": len(current) - len(partial),
             "distinct_partial_counter_frames": len(observed),
@@ -158,7 +160,7 @@ def read_novelty(path, first, stop):
             "fallback_reason_counts": reasons,
             "reference_all_update_verified": reference_rows == max(stop-8,0) and reference_bad == 0,
             "reference_ineligible_frames": reference_bad,
-            "fault": {**controls, "detector_observed": fault_detected},
+            "fault": {**controls, "detector_observed": fault_detected, "recovery": recovery},
             "quality_cumulative": quality.get("ground_truth"),
             "reference_issued_frames": quality.get("reference_issued_frames"),
             "reference_resolved_frames": quality.get("reference_resolved_frames"),
@@ -334,6 +336,8 @@ def analyze(root):
                 process = payload.get("processMemory") or {}
                 record["memory"] = {k: number(process.get(k)) for k in (
                     "peakProcessPrivateMiB", "peakDxgiLocalUsageMiB")}
+                from hairgpu_extended_analysis import power_summary
+                record["board_power"] = power_summary(case_dir / (case_id + "_process_memory.jsonl"))
                 record["status"] = "OBSERVED"
                 key = (record["scenario"], record["seed"], record["repetition"])
                 bucket = group.setdefault(key, {})
@@ -389,9 +393,11 @@ def analyze(root):
     statistics_rows = [{"arm": k[0], "profile": k[1], "scenario": k[2], "control": k[3],
                         **seed_pair_stats(v)} for k, v in sorted(groups.items())]
     from hairgpu_hypothesis_gate import evaluate
+    from hairgpu_extended_analysis import crossover
     return {"schema": "sgapt-final-evidence-v2", "runs": rows, "paired_runs": pairs,
             "paired_p95_statistics": statistics_rows, "errors": errors,
             "guide_trajectory_comparisons": trajectories,
+            "measured_crossover_brackets": crossover(rows,pairs),
             "hypotheses": evaluate(rows, pairs),
             "note": "Raw observations do not automatically prove a hypothesis."}
 

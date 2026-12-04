@@ -1,0 +1,26 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"tools/final_stage"))
+from hairgpu_extended_analysis import power_summary,fault_recovery,crossover
+
+class ExtendedAnalysisTests(unittest.TestCase):
+    def test_power(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"p.jsonl"
+            p.write_text("\n".join(json.dumps({"elapsedSeconds":i,"gpuPowerDrawW":100,"gpuPowerSingleBoard":True}) for i in range(5)))
+            result=power_summary(p)
+            self.assertEqual(result["board_energy_j_observed"],400)
+            self.assertEqual(result["status"],"OBSERVED")
+            p.write_text("\n".join(json.dumps({"elapsedSeconds":i,"gpuPowerDrawW":100}) for i in range(5)))
+            self.assertIsNone(power_summary(p)["board_energy_j_observed"])
+    def test_fault(self):
+        routes={i:{"used_full_dynamic":False} for i in range(2,6)}
+        counters={i:[0]*64 for i in range(2,6)}
+        self.assertEqual(fault_recovery(routes,counters,1,True)["confirmed_frame"],4)
+        counters.pop(3)
+        self.assertEqual(fault_recovery(routes,counters,1,True)["status"],"INCONCLUSIVE")
+    def test_no_crossover_without_evidence(self):
+        self.assertEqual(crossover([],[]),{})

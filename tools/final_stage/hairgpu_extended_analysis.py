@@ -1,0 +1,93 @@
+"""Analyze measured board power, fault recovery and route crossover without fabricating data."""
+import json
+import math
+import statistics
+from collections import defaultdict
+from pathlib import Path
+
+def finite(v):
+    return type(v) in (float,int) and math.isfinite(v)
+
+def power_summary(path, max_gap=5.0):
+    """Integrate only adjacent observed samples of one board; exclude gaps."""
+    path=Path(path)
+    if not path.is_file():
+        return None
+    rows=[json.loads(line) for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+    times=[r.get("elapsedSeconds") for r in rows]
+    if len(times)<2 or not all(finite(x) for x in times) or any(b<=a for a,b in zip(times,times[1:])):
+        return {"status":"INCONCLUSIVE","reason":"insufficient or nonmonotonic samples"}
+    span=times[-1]-times[0]
+    energy=duration=0.0
+    count=0
+    for a,b,t,u in zip(rows,rows[1:],times,times[1:]):
+        p,q=a.get("gpuPowerDrawW"),b.get("gpuPowerDrawW")
+        if u-t<=max_gap and finite(p) and finite(q) and p>=0 and q>=0 and a.get("gpuPowerSingleBoard") is True and b.get("gpuPowerSingleBoard") is True:
+            energy+=(p+q)*.5*(u-t)
+            duration+=u-t
+            count+=1
+    coverage=duration/span
+    return {"status":"OBSERVED" if count>=3 and coverage>=.8 else "INCONCLUSIVE",
+            "board_energy_j_observed":energy if count else None,"board_mean_w":energy/duration if duration else None,
+            "covered_seconds":duration,"sample_span_seconds":span,"coverage":coverage,"intervals":count,
+            "scope":"single GPU board, sampled process lifetime including warmup; not process energy or exact measured-frame energy"}
+
+def fault_recovery(current,sources,submitted,detected,required=3):
+    if detected is not True or type(submitted) is not int:
+        return {"status":"INCONCLUSIVE","reason":"fault detector not observed"}
+    hard=(15,22,35,36,37,38,59,60,62,63)
+    streak=0
+    for frame in sorted(k for k in current if k>submitted):
+        counters=sources.get(frame)
+        clean=(current[frame].get("used_full_dynamic") is False and isinstance(counters,list)
+               and len(counters)>max(hard) and all(type(counters[i]) is int and counters[i]==0 for i in hard))
+        if clean:
+            if streak and frame!=previous+1: streak=0
+            streak+=1
+            previous=frame
+            if streak>=required:
+                return {"status":"OBSERVED","first_clean_frame":frame-required+1,
+                        "confirmed_frame":frame,"frames_to_confirmation":frame-submitted,
+                        "scope":"consecutive observed clean partial-route counters; not proof of geometry recovery"}
+        else:
+            streak=0
+    return {"status":"INCONCLUSIVE","reason":"no consecutive clean observed partial frames after fault"}
+
+def crossover(rows,pairs):
+    """Measured A12 local-versus-B0 full comparisons, not nominal load floors."""
+    index={(r["arm"],r["scenario"],r["seed"],r["repetition"],r["variant"]):r
+           for r in rows if r.get("status")=="OBSERVED"}
+    buckets=defaultdict(list)
+    for pair in pairs:
+        if pair.get("control")!="B0" or pair.get("profile")!="performance":
+            continue
+        key=(pair["arm"],pair["scenario"],pair["seed"],pair["repetition"])
+        p=index.get((*key,"P"))
+        if not p: continue
+        n=p.get("novelty") or {}
+        floor=(n.get("actual_controls") or {}).get("forced_dynamic_floor_percent")
+        ratio=n.get("observed_dynamic_ratio_mean")
+        if (not finite(floor) or not finite(ratio) or not 0<=ratio<=1
+                or n.get("partial_frames",0)!=n.get("expected_route_rows",-1)
+                or (n.get("counter_coverage_of_partial") or 0)<.25
+                or not finite(pair.get("delta_p95_ms_P_minus_control"))):
+            continue
+        buckets[(pair["scenario"],floor)].append((pair["seed"],ratio,pair["delta_p95_ms_P_minus_control"]))
+    data=defaultdict(list)
+    for (scenario,floor),items in sorted(buckets.items()):
+        by_seed=defaultdict(list)
+        for seed,r,d in items: by_seed[seed].append((r,d))
+        if len(by_seed)<3: continue
+        means=[(statistics.mean(r for r,d in v),statistics.mean(d for r,d in v)) for v in by_seed.values()]
+        data[scenario].append({"floor_percent":floor,"actual_ratio":statistics.mean(r for r,d in means),
+                               "delta_p95_ms":statistics.mean(d for r,d in means),"independent_seeds":len(means)})
+    result={}
+    for scenario,points in data.items():
+        points.sort(key=lambda r:r["actual_ratio"])
+        brackets=[]
+        for a,b in zip(points,points[1:]):
+            if a["actual_ratio"]<b["actual_ratio"] and a["delta_p95_ms"]<0<b["delta_p95_ms"]:
+                brackets.append([a["actual_ratio"],b["actual_ratio"]])
+        result[scenario]={"status":"OBSERVED" if brackets else "INCONCLUSIVE","points":points,
+                          "brackets":brackets,"scope":"descriptive P local-route vs B0 full p95 crossover bracket; no extrapolation or automatic threshold change"}
+    return result

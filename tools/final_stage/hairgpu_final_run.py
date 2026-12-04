@@ -1807,9 +1807,10 @@ def _nvidia_gpu_health() -> dict[str, Any]:
             check=False,
         )
         if run.returncode == 0 and run.stdout.strip():
-            fields = [item.strip() for item in run.stdout.splitlines()[0].split(",")]
+            lines = [line for line in run.stdout.splitlines() if line.strip()]
+            fields = [item.strip() for item in lines[0].split(",")]
             if len(fields) >= 2:
-                result: dict[str, Any] = {}
+                result: dict[str, Any] = {"gpuPowerSingleBoard": len(lines) == 1}
                 temperature = _to_float(fields[0])
                 clock = _to_float(fields[1])
                 utilization = _to_float(fields[2]) if len(fields) > 2 else None
