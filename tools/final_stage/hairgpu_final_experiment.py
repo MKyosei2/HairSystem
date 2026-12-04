@@ -39,6 +39,13 @@ def write_json(path, value):
 
 
 def plan(phase, selected_arm="optimized"):
+    if phase == "qualification":
+        return [("qualify", "smoke", "B0,P", "S01,S15", "1", 1, ARMS[selected_arm])]
+    if phase == "memory":
+        # A1 always reserves the full payload; P receives the reduced pool.
+        return [(f"{profile}_pool{p}", profile, "P,A1", "S01,S15", "1,2,3", 1,
+                 ["--payload-percent", str(p), *ARMS["optimized"][2:]])
+                for profile in ("formal", "performance") for p in (25, 50)]
     if phase == "diagnostic":
         return [(name, "smoke", "B0,P", DIAGNOSTIC_SCENARIOS, "1", 1, controls)
                 for name, controls in ARMS.items()]
@@ -88,7 +95,7 @@ def main():
     ap.add_argument("--template", type=Path)
     ap.add_argument("--asset-manifest", type=Path, help="Existing frozen 100k asset bundle manifest.")
     ap.add_argument("--output", required=True, type=Path)
-    ap.add_argument("--phase", choices=("diagnostic", "sensitivity", "feedback", "ratio", "reference", "fault", "ablation", "confirmation"), required=True)
+    ap.add_argument("--phase", choices=("qualification", "diagnostic", "sensitivity", "feedback", "ratio", "reference", "fault", "memory", "ablation", "confirmation"), required=True)
     ap.add_argument("--arm", choices=tuple(ARMS), default="optimized",
                     help="Provisional confirmation/feedback arm; select using diagnostic results before measuring.")
     ap.add_argument("--dry-run", action="store_true")
