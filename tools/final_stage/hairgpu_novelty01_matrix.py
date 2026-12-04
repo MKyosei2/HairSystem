@@ -90,6 +90,7 @@ PROFILE_SETTINGS: dict[str, dict[str, Any]] = {
         "default_seeds": (1,),
     },
     "exploratory": {"warmup_frames": 120, "measurement_frames": 600, "measurement_mode": "performance", "ground_truth": False, "repetitions": 1, "default_seeds": (1,2,3)},
+    "exploratory-quality": {"warmup_frames": 120, "measurement_frames": 360, "measurement_mode": "quality", "ground_truth": True, "repetitions": 1, "default_seeds": (1,2,3)},
     "pilot": {
         "warmup_frames": 300,
         "measurement_frames": 1800,
@@ -1208,7 +1209,7 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
             contract=contract,
             hardware_profile_contract=hardware_profile_contract,
         )
-        if args.profile == "exploratory":
+        if args.profile in {"exploratory", "exploratory-quality"}:
             from hairgpu_exploratory_asset import validate_generation, VERSION
             manifest = load_json(Path(template["asset_manifest"]))
             if manifest.get("manifestVersion") != VERSION:

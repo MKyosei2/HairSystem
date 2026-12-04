@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -376,20 +377,20 @@ namespace
     // Separate CPU-only exploratory export/validation. Do not relax canonical export.
     int ExploratoryFrozenSource(bool generate)
     {
-        if (__argc != 7) return 64;
-        uint32_t values[4] = {};
-        for (int i = 0; i < 4; ++i)
+        if (__argc != 8) return 64;
+        uint32_t values[5] = {};
+        for (int i = 0; i < 5; ++i)
         {
             wchar_t* end = nullptr;
             const unsigned long n = std::wcstoul(__wargv[i + 3], &end, 10);
             if (end == __wargv[i + 3] || *end != L'\0' || n > 100000u) return 64;
             values[i] = static_cast<uint32_t>(n);
         }
-        const uint32_t guides = values[0], followers = values[1], particles = values[2], lengthMm = values[3];
+        const uint32_t guides = values[0], followers = values[1], particles = values[2], lengthMm = values[3], shape = values[4];
         const uint64_t strands = static_cast<uint64_t>(guides) * (followers + 1u);
         if (guides < 1u || guides > 4000u || followers < 1u || followers > 64u ||
             particles < 8u || particles > 128u || strands > 100000u ||
-            strands * particles > 12800000u || lengthMm < 50u || lengthMm > 1500u) return 64;
+            strands * particles > 12800000u || lengthMm < 50u || lengthMm > 1500u || shape > 3u || (shape == 3u && particles < 32u)) return 64;
         const std::filesystem::path root(__wargv[2]);
         const auto assetPath = root / L"exploratory.hairbin";
         const auto topologyPath = root / L"exploratory_topology.bin";
@@ -401,15 +402,17 @@ namespace
             if (!std::filesystem::create_directories(root, ec) || ec) return 65;
             hairgpu::SetSampleMaskOverridePaths(nullptr, nullptr);
             hairgpu::SetSampleMaskSourceMode(hairgpu::SampleMaskSourceMode::Procedural);
-            const auto asset = hairgpu::BuildSampleHybridHairAsset(guides, followers, particles,
-                static_cast<float>(lengthMm) / (1000.0f * static_cast<float>(particles - 1u)));
+            auto wig = hairgpu::DefaultWigParameters();
+            wig.exploratoryShape = shape;
+            const auto asset = hairgpu::BuildStaticWigHairAsset(guides, followers, particles,
+                static_cast<float>(lengthMm) / (1000.0f * static_cast<float>(particles - 1u)), wig);
             if (!hairgpu::SaveHairAssetToHairBinary(assetPath, asset, error) ||
                 !WriteExploratoryTopology(topologyPath, guides, followers, particles)) return 67;
             std::ofstream out(settingsPath);
             out << "{\"schemaVersion\":\"sgapt-exploratory-generator-v1\",\"guideStrandCount\":" << guides
                 << ",\"followersPerGuide\":" << followers << ",\"displayStrandCount\":" << strands
                 << ",\"particlesPerStrand\":" << particles << ",\"referenceLengthMm\":" << lengthMm
-                << ",\"solverIterations\":6,\"groupsPerBlock\":32}\n";
+                << ",\"shape\":" << shape << ",\"solverIterations\":6,\"groupsPerBlock\":32}\n";
             out.close();
             if (!out) return 69;
         }

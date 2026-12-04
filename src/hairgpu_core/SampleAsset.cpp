@@ -1200,6 +1200,26 @@ namespace hairgpu
 
             auto evaluatePointAt = [&](float t, uint32_t noiseIndex)
             {
+                if (parameters.exploratoryShape != 0u)
+                {
+                    // Synthetic profiles with a continuous root and controlled
+                    // geometric wavelength. The existing arc-length resampling
+                    // and head-volume projection still apply.
+                    const Vec3 axis = Normalize(normal * 0.55f + tangentDown * 0.83f);
+                    const Vec3 side = Normalize(Cross(axis, lateral));
+                    const Vec3 binormal = Normalize(Cross(axis, side));
+                    const float turns = parameters.exploratoryShape == 2u ? 2.0f : 5.0f;
+                    const float radius = parameters.exploratoryShape == 1u ? 0.0f : strandLength * 0.035f;
+                    const float pitchScale = 1.0f / std::sqrt(1.0f + (kTau * turns * radius / std::max(strandLength, 1.0e-6f)) *
+                        (kTau * turns * radius / std::max(strandLength, 1.0e-6f)));
+                    const float phase = kTau * turns * t;
+                    const float envelope = Smooth01(Clamp(t / 0.15f, 0.0f, 1.0f));
+                    Vec3 p = root + axis * (strandLength * pitchScale * t);
+                    p += side * (radius * envelope * std::sin(phase));
+                    if (parameters.exploratoryShape == 3u)
+                        p += binormal * (radius * envelope * (std::cos(phase) - 1.0f));
+                    return ProjectPointOutsideHeadVolume(p, scalpCenter, Lerp(0.0100f, 0.0025f, t));
+                }
                 const float rootPhase = Clamp(t / 0.36f, 0.0f, 1.0f);
                 const float fallPhase = Clamp((t - 0.36f) / 0.64f, 0.0f, 1.0f);
 
