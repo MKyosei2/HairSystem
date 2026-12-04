@@ -61,6 +61,31 @@ class FinalEvidenceTests(unittest.TestCase):
         self.assertEqual(result["bootstrap_ci95"], [-2.0, -2.0])
         self.assertIsNone(evidence.pair_stats([-2.0])["bootstrap_ci95"])
 
+    def test_inventory_and_zero_evidence(self):
+        gate = module("hairgpu_hypothesis_gate")
+        self.assertTrue(all(gate.evaluate([], [])[h]["status"] == "INCONCLUSIVE"
+                            for h in ("H1", "H2", "H3", "H4", "H5")))
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "buffers.csv"
+            p.write_text("buffer,byte_width,usage,bind_flags\ncores,64,0,0\npayload_0,128,0,0\npayload_owner_0,32,0,0\n", encoding="utf-8")
+            r = evidence.read_buffer_inventory(p)
+            self.assertEqual(r["requested_bytes"], 224)
+            self.assertEqual(r["payload_bytes"], 128)
+            self.assertEqual(r["owner_bytes"], 32)
+
+    def test_fault_counter_is_joined_to_submission_source(self):
+        counters = [0] * 64
+        counters[38] = 1
+        rows = [
+            dict(frame=5, used_full_dynamic=False, counters_valid=False, fault_kind=64, fault_submitted_frame=5),
+            dict(frame=6, used_full_dynamic=True, counters_valid=True, source_frame=5,
+                 counters=counters, fault_kind=64, fault_submitted_frame=5),
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "novelty.jsonl"
+            p.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            self.assertIs(evidence.read_novelty(p, 5, 7)["fault"]["detector_observed"], True)
+
     def test_plan_controls_are_independent(self):
         self.assertEqual(len(runner.plan("diagnostic")), 4)
         self.assertEqual(len(runner.plan("sensitivity")), 10)
