@@ -1,0 +1,3 @@
+# Resolution of practical edit evidence PRs 51 and 52
+
+Main already implements edit commit to first successful Present, source-frame follower/render GPU timing, edit episodes and thesis update-state debug lines. Keep the current line-overlay visualization and existing call sites; the alternative per-strand palette and obsolete shutdown hooks would require mutually incompatible Viewer changes. Register the local-edit invalidation shader in Visual Studio and CMake. Preserve distinct historical file versions in the archive. This merge does not assert the alternative visualization was integrated or that GPU validation passed.
