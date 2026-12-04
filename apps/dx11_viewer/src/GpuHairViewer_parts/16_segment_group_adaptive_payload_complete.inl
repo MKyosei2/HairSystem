@@ -470,6 +470,9 @@
         uint32_t scanBlockCount = 0u;
         uint32_t followerScanBlockCount = 0u;
         uint32_t payloadCapacity = 0u;
+        uint32_t groupsPerBlock = hairgpu::novelty01::kDefaultGroupsPerBlock;
+        uint32_t runtimeInitializationCount = 0u;
+        bool gpuOnlyTimingPolicy = false;
         uint32_t payloadReadIndex = 0u;
         uint32_t initialFullDynamicFramesRemaining = 8u;
         uint32_t fullDynamicHoldFrames = 0u;
@@ -636,6 +639,14 @@
             uint32_t decisionCounterSourceFrame = 0u;
             bool decisionCounterValid = false;
             bool countersValid = false;
+            uint32_t groupCount = 0u;
+            uint32_t blockCount = 0u;
+            uint32_t payloadCapacity = 0u;
+            uint32_t groupsPerBlock = 0u;
+            uint32_t initializationCount = 0u;
+            uint32_t runtimeFlags = 0u;
+            float dynamicRatioThreshold = 0.0f;
+            bool gpuOnlyTiming = false;
             std::array<uint32_t, hairgpu::novelty01::kCounterCount> counters = {};
             uint64_t groundTruthSamples = 0u;
             uint64_t falseStaticSamples = 0u;
@@ -690,7 +701,9 @@
                         ",ground_truth_samples,false_static_samples,false_dynamic_samples,"
                         "position_rmse_mm,position_max_mm,"
                         "follower_error_mm,render_error_mm,full_dynamic_reason_mask,"
-                        "decision_counter_source_frame,decision_counter_valid,counters_valid\n";
+                        "decision_counter_source_frame,decision_counter_valid,counters_valid,"
+                        "group_count,block_count,payload_capacity,groups_per_block,initialization_count,"
+                        "runtime_flags,dynamic_ratio_threshold,gpu_only_timing\n";
                     for (const FormalTelemetryRow& row : formalTelemetryRows)
                     {
                         csv <<
@@ -710,7 +723,9 @@
                             row.renderErrorMm << ',' << row.fullDynamicDecisionReasons << ',' <<
                              row.decisionCounterSourceFrame << ',' <<
                              (row.decisionCounterValid ? 1u : 0u) << ',' <<
-                             (row.countersValid ? 1u : 0u) << '\n';
+                             (row.countersValid ? 1u : 0u) << ',' << row.groupCount << ',' << row.blockCount << ',' <<
+                             row.payloadCapacity << ',' << row.groupsPerBlock << ',' << row.initializationCount << ',' <<
+                             row.runtimeFlags << ',' << row.dynamicRatioThreshold << ',' << (row.gpuOnlyTiming ? 1u : 0u) << '\n';
                     }
                 }
 
@@ -732,6 +747,12 @@
                             ",\"decision_counter_source_frame\":" << row.decisionCounterSourceFrame <<
                             ",\"decision_counter_valid\":" << (row.decisionCounterValid ? "true" : "false") <<
                             ",\"counters_valid\":" << (row.countersValid ? "true" : "false") <<
+                            ",\"group_count\":" << row.groupCount << ",\"block_count\":" << row.blockCount <<
+                            ",\"payload_capacity\":" << row.payloadCapacity << ",\"groups_per_block\":" << row.groupsPerBlock <<
+                            ",\"initialization_count\":" << row.initializationCount << ",\"runtime_flags\":" << row.runtimeFlags <<
+                            ",\"dynamic_ratio_threshold\":" << row.dynamicRatioThreshold <<
+                            ",\"gpu_only_timing\":" << (row.gpuOnlyTiming ? "true" : "false") <<
+                            ",\"follower_error_mm\":" << row.followerErrorMm << ",\"render_error_mm\":" << row.renderErrorMm <<
                             ",\"ground_truth\":{\"samples\":" << row.groundTruthSamples <<
                             ",\"false_static\":" << row.falseStaticSamples <<
                             ",\"false_dynamic\":" << row.falseDynamicSamples <<
@@ -876,6 +897,20 @@
             runtime->featureMask |=
                 hairgpu::novelty01::Feature_GroundTruth;
         }
+        // Optional experiment controls; default preserves the frozen workload.
+        runtime->gpuOnlyTimingPolicy = N01EnvironmentEnabled(L"HAIRGPU_N01_GPU_ONLY_TIMING", false);
+        const std::wstring blockText = GetEnvironmentVariableString(L"HAIRGPU_N01_BLOCK_SIZE");
+        if (blockText == L"16") runtime->groupsPerBlock = 16u;
+        if (blockText == L"32") runtime->groupsPerBlock = 32u;
+        if (blockText == L"64") runtime->groupsPerBlock = 64u;
+        const std::wstring thresholdText = GetEnvironmentVariableString(L"HAIRGPU_N01_DYNAMIC_RATIO_PERCENT");
+        if (!thresholdText.empty())
+        {
+            wchar_t* end = nullptr;
+            const unsigned long value = std::wcstoul(thresholdText.c_str(), &end, 10);
+            if (end != thresholdText.c_str() && *end == L'\0' && value >= 1ul && value <= 100ul)
+                runtime->dynamicRatioThreshold = static_cast<float>(value) / 100.0f;
+        }
         runtime->observedSimulationResetVersion = m_simulationResetVersion;
         runtime->observedTopologyVersion = m_asset.segmentGroupTopology.topologyVersion;
         runtime->topologyVersion = std::max<uint32_t>(m_asset.segmentGroupTopology.topologyVersion, 1u);
@@ -892,8 +927,7 @@
             m_asset.guideStrandCount,
             static_cast<uint32_t>(m_asset.strands.size()));
         const uint32_t particlesPerStrand = m_asset.particlesPerStrand;
-        const uint32_t groupsPerBlock =
-            hairgpu::novelty01::kDefaultGroupsPerBlock;
+        const uint32_t groupsPerBlock = runtime->groupsPerBlock;
         const uint32_t invalidIndex = hairgpu::novelty01::kInvalidIndex;
 
         const bool uniformRestLength =
@@ -2174,7 +2208,7 @@
         constants.groupCount = runtime.groupCount;
         constants.blockCount = runtime.blockCount;
         constants.scanBlockCount = runtime.scanBlockCount;
-        constants.groupsPerBlock = hairgpu::novelty01::kDefaultGroupsPerBlock;
+        constants.groupsPerBlock = runtime.groupsPerBlock;
         constants.guideCount = m_asset.guideStrandCount;
         constants.followerCount = m_asset.followerStrandCount;
         constants.particlesPerStrand = m_asset.particlesPerStrand;
@@ -2491,7 +2525,7 @@
             static_cast<float>(end.QuadPart - begin.QuadPart) *
             1000.0f /
             static_cast<float>(m_qpcFrequency.QuadPart);
-        if (!consumedResolvedGpuTiming)
+        if (!consumedResolvedGpuTiming && !runtime.gpuOnlyTimingPolicy)
         {
             float& ewma = useFullDynamic
                 ? runtime.fullDynamicMillisecondsEwma
@@ -2772,6 +2806,10 @@
 
         if (!runtime.initialized)
         {
+            // The full-dynamic solver changed positions without updating the
+            // certificate buffers. Rebuild every block after resetting cores.
+            constants.runtimeFlags |= N01RuntimeFlag_ForceAllDirty;
+            ++runtime.runtimeInitializationCount;
             updateConstants(0u, 0u, 0u);
             bindMode0();
             dispatch(runtime.initializeCS.Get(), runtime.groupCount, 64u);
