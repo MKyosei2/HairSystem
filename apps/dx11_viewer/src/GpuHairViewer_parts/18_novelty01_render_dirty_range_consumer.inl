@@ -19,7 +19,10 @@
             uint32_t followerCount = 0u;
             uint32_t particlesPerStrand = 0u;
             uint32_t totalPointCount = 0u;
+            uint32_t sparseFollowerDispatch = 0u;
+            uint32_t padding[3] = {};
         };
+        static_assert(sizeof(N01RenderCacheConstants) == 32u);
 
         bool N01CompileRenderCacheShader(
             ID3D11Device* device,
@@ -332,6 +335,16 @@
 
     void GpuHairViewer::UpdateNovelty01RenderCache()
     {
+        // The legacy renderer already reads the live position buffer. Avoid
+        // allocating/copying a redundant cache on opt-in all-dynamic frames.
+        const auto currentRuntime = N01FindRuntime(this);
+        if (currentRuntime && currentRuntime->lastFrameUsedFullDynamic &&
+            N01EnvironmentEnabled(L"HAIRGPU_N01_DIRECT_FULL_RENDER", false))
+        {
+            const auto currentCache = N01FindRenderCache(this);
+            if (currentCache) currentCache->initialized = false;
+            return;
+        }
         if (!EnsureNovelty01RenderCache())
         {
             return;
@@ -373,6 +386,7 @@
         constants.followerCount = m_asset.followerStrandCount;
         constants.particlesPerStrand = m_asset.particlesPerStrand;
         constants.totalPointCount = cache->totalPointCount;
+        constants.sparseFollowerDispatch = N01EnvironmentEnabled(L"HAIRGPU_N01_SPARSE_RENDER", false) ? 1u : 0u;
         m_context->UpdateSubresource(
             cache->constants.Get(),
             0u,
@@ -455,7 +469,9 @@
         const uint32_t followerPointCount =
             static_cast<uint32_t>(followerPointCount64);
         const uint32_t followerDispatchGroups =
-            N01DispatchGroups(followerPointCount, 256u);
+            constants.sparseFollowerDispatch != 0u
+            ? N01DispatchGroups(m_asset.followerStrandCount, 256u)
+            : N01DispatchGroups(followerPointCount, 256u);
         if (followerDispatchGroups >
             D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)
         {
