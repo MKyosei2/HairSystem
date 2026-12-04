@@ -1,0 +1,215 @@
+"""Re-audit real matrix outputs; never treat an unused path as a passing hypothesis."""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import random
+import statistics
+from pathlib import Path
+
+BUDGET = 1000.0 / 60.0
+COUNTERS = {"dynamic": 0, "static_reuse": 1, "dirty_blocks": 8,
+            "dirty_groups": 9, "payload_active": 13, "overflow": 14,
+            "false_static": 15, "dirty_followers": 18, "block_skipped": 39,
+            "follower_written": 43, "render_written": 44,
+            "owner_mismatch": 35, "owner_duplicate": 37, "invalid_payload": 38}
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def number(value):
+    try:
+        x = float(value)
+        return x if math.isfinite(x) else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def quantile(values, p):
+    ordered = sorted(values)
+    if not ordered:
+        return None
+    pos = (len(ordered) - 1) * p
+    lower, upper = math.floor(pos), math.ceil(pos)
+    return ordered[lower] + (ordered[upper] - ordered[lower]) * (pos - lower)
+
+
+def read_frames(path, expected):
+    ids, times = [], []
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            ids.append(int(row["sourceFrameIndex"]))
+            value = number(row.get("frameMilliseconds"))
+            if value is None or value <= 0:
+                raise ValueError("invalid frame duration")
+            times.append(value)
+    if expected <= 0 or len(ids) != expected or ids != list(range(ids[0], ids[0] + expected)):
+        raise ValueError("frame count or continuity mismatch")
+    return {"first": ids[0], "stop": ids[-1] + 1, "count": len(ids),
+            "median": statistics.median(times), "p95": quantile(times, .95),
+            "p99": quantile(times, .99), "maximum": max(times),
+            "fps": 1000 / statistics.mean(times),
+            "budget_ratio": sum(x <= BUDGET for x in times) / len(times)}
+
+
+def read_novelty(path, first, stop):
+    current, sources, values = {}, {}, {name: [] for name in COUNTERS}
+    last_quality = None
+    with path.open(encoding="utf-8-sig") as stream:
+        for line in stream:
+            row = json.loads(line)
+            frame = row["frame"]
+            if type(frame) is not int or frame < 0:
+                raise ValueError("invalid novelty frame ID")
+            if frame in current:
+                raise ValueError(f"duplicate novelty row {frame}")
+            if first <= frame < stop:
+                current[frame] = row
+                if type(row.get("used_full_dynamic")) is not bool:
+                    raise ValueError("missing route evidence")
+                last_quality = row
+            # Delayed samples may be delivered after the measurement interval.
+            source = row.get("source_frame")
+            if row.get("counters_valid") is not True or type(source) is not int:
+                continue
+            if source > frame:
+                raise ValueError("counter source is in the future")
+            if first <= source < stop:
+                counters = row.get("counters")
+                if not isinstance(counters, list) or len(counters) <= max(COUNTERS.values()):
+                    raise ValueError("invalid counter layout")
+                previous = sources.setdefault(source, counters)
+                if previous != counters:
+                    raise ValueError("conflicting repeated source counters")
+    partial = {frame for frame, row in current.items() if row["used_full_dynamic"] is False}
+    observed = partial.intersection(sources)
+    for source in sorted(observed):
+        for name, index in COUNTERS.items():
+            value = sources[source][index]
+            if type(value) is not int or value < 0:
+                raise ValueError(f"invalid counter: {name}")
+            values[name].append(value)
+    quality = last_quality or {}
+    return {"route_rows": len(current), "expected_route_rows": stop - first,
+            "partial_frames": len(partial), "full_dynamic_frames": len(current) - len(partial),
+            "distinct_partial_counter_frames": len(observed),
+            "counter_coverage_of_partial": len(observed) / len(partial) if partial else None,
+            "counter_max": {k: max(v) if v else None for k, v in values.items()},
+            "counter_sum": {k: sum(v) if v else None for k, v in values.items()},
+            "actual_controls": {k: quality.get(k) for k in (
+                "group_count", "block_count", "payload_capacity", "groups_per_block",
+                "dynamic_ratio_threshold", "gpu_only_timing", "initialization_count")},
+            "quality_cumulative": quality.get("ground_truth"),
+            "follower_reference_samples_cumulative": quality.get("follower_reference_samples"),
+            "invalid_follower_reference_samples_cumulative": quality.get("invalid_follower_reference_samples"),
+            "follower_max_error_mm_cumulative": quality.get("follower_error_mm"),
+            "quality_scope": "cumulative one-step legacy-reference samples; includes warm-up; not a trajectory oracle"}
+
+
+def pair_stats(deltas):
+    if not deltas:
+        return {"n": 0, "mean": None, "median": None, "bootstrap_ci95": None}
+    rng = random.Random(20261204)
+    draws = [statistics.mean(rng.choices(deltas, k=len(deltas))) for _ in range(2000)] if len(deltas) >= 3 else []
+    return {"n": len(deltas), "mean": statistics.mean(deltas), "median": statistics.median(deltas),
+            "bootstrap_ci95": [quantile(draws, .025), quantile(draws, .975)] if draws else None,
+            "unit": "paired run; not individual frames"}
+
+
+def analyze(root):
+    rows, errors, pairs = [], [], []
+    for summary_path in sorted(root.rglob("novelty01_matrix_summary.json")):
+        summary = load(summary_path)
+        if summary.get("dryRun"):
+            continue
+        group = {}
+        for result in summary.get("results", []):
+            case_id = str(result.get("caseId", ""))
+            record = {"arm": str(summary_path.parent.relative_to(root)),
+                      "profile": summary.get("profile"), "case": case_id,
+                      "variant": result.get("variant"), "scenario": result.get("scenario"),
+                      "seed": result.get("seed"), "repetition": result.get("repetition")}
+            rows.append(record)
+            if result.get("ok") is not True:
+                record["status"] = "INVALID"
+                record["reason"] = result.get("error", "runner failed")
+                continue
+            if Path(case_id).name != case_id or not case_id:
+                record["status"] = "INVALID"
+                continue
+            case_dir = summary_path.parent / case_id
+            try:
+                case = load(case_dir / (case_id + "_case.json"))
+                frames = read_frames(case_dir / (case_id + "_frames.csv"), int(case["measurement_frames"]))
+                record["performance"] = frames
+                novelty = case_dir / (case_id + "_novelty01.jsonl")
+                if novelty.is_file():
+                    record["novelty"] = read_novelty(novelty, frames["first"], frames["stop"])
+                payload = result.get("result") or {}
+                process = payload.get("processMemory") or {}
+                record["memory"] = {k: number(process.get(k)) for k in (
+                    "peakProcessPrivateMiB", "peakDxgiLocalUsageMiB")}
+                record["status"] = "OBSERVED"
+                key = (record["scenario"], record["seed"], record["repetition"])
+                bucket = group.setdefault(key, {})
+                if record["variant"] in bucket:
+                    raise ValueError("duplicate comparison variant")
+                bucket[record["variant"]] = (record, result.get("physicalScenarioInputSha256"),
+                                              result.get("scenarioInputSha256"))
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                record["status"] = "INVALID"
+                record["reason"] = str(exc)
+                errors.append(f"{case_id}: {exc}")
+        for key, bucket in group.items():
+            if "P" not in bucket:
+                continue
+            p, ph, th = bucket["P"]
+            for variant, (other, oh, ot) in bucket.items():
+                if variant == "P" or other["status"] != "OBSERVED" or p["status"] != "OBSERVED":
+                    continue
+                if not ph or not th or ph != oh or th != ot:
+                    errors.append(f"{p['case']} vs {other['case']}: input contract mismatch")
+                    continue
+                pairs.append({"arm": p["arm"], "profile": p["profile"], "scenario": key[0],
+                              "seed": key[1], "repetition": key[2], "control": variant,
+                              "delta_p95_ms_P_minus_control": p["performance"]["p95"] - other["performance"]["p95"],
+                              "delta_median_ms_P_minus_control": p["performance"]["median"] - other["performance"]["median"],
+                              "input_scope": "materialized timeline hash, not independently captured solver input"})
+    groups = {}
+    for pair in pairs:
+        key = (pair["arm"], pair["profile"], pair["scenario"], pair["control"])
+        groups.setdefault(key, []).append(pair["delta_p95_ms_P_minus_control"])
+    statistics_rows = [{"arm": k[0], "profile": k[1], "scenario": k[2], "control": k[3],
+                        **pair_stats(v)} for k, v in sorted(groups.items())]
+    return {"schema": "sgapt-final-evidence-v1", "runs": rows, "paired_runs": pairs,
+            "paired_p95_statistics": statistics_rows, "errors": errors,
+            "hypotheses": {h: {"status": "INCONCLUSIVE",
+                "reason": reason} for h, reason in {
+                "H1": "Requires observed local execution, equivalent input and quality tolerances.",
+                "H2": "Requires allocation accounting and matched total-memory measurements.",
+                "H3": "Requires same-equation full reference, actual dispatch and render correctness.",
+                "H4": "Requires certificate reuse and isolated classification cost comparison.",
+                "H5": "Requires matched fast-path on/off run with safety and timing evidence.",
+            }.items()},
+            "note": "Raw observations do not automatically prove a hypothesis."}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--session", required=True, type=Path)
+    ap.add_argument("--output", required=True, type=Path)
+    args = ap.parse_args()
+    if args.output.exists():
+        ap.error("output exists; preserve previous report")
+    report = analyze(args.session.resolve())
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    return 0 if report["runs"] and not report["errors"] and all(r["status"] == "OBSERVED" for r in report["runs"]) else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
