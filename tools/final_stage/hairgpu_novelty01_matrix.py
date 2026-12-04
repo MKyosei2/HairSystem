@@ -1236,6 +1236,7 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                 "HAIRGPU_N01_RECOVERY_FRAMES": str(getattr(args, "recovery_frames", 0)),
                 "HAIRGPU_N01_SPARSE_RENDER": "1" if getattr(args, "sparse_render", False) else "0",
                 "HAIRGPU_N01_DIRECT_FULL_RENDER": "1" if getattr(args, "direct_full_render", False) else "0",
+                "HAIRGPU_N01_ASYNC_COUNTER_FEEDBACK": "1" if getattr(args, "async_counters", False) else "0",
                 "HAIRGPU_N01_DESIGN_SCENARIO": scenario,
                 "HAIRGPU_N01_TIMELINE_OWNS_EXTERNAL_INPUTS": "1",
                 "HAIRGPU_SCENARIO_INPUT_SHA256": str(scenario_input["timelineSha256"]),
@@ -1404,6 +1405,7 @@ def main() -> int:
     parser.add_argument("--recovery-frames", type=int, choices=(0, 16, 32, 64), default=0)
     parser.add_argument("--sparse-render", action="store_true")
     parser.add_argument("--direct-full-render", action="store_true")
+    parser.add_argument("--async-counters", action="store_true", help="Opt-in nonblocking P Performance feedback; validate separately.")
     parser.add_argument("--decision-audit", action="store_true",
                         help="Record route-decision evidence separately from the formal gate.")
     args = parser.parse_args()
