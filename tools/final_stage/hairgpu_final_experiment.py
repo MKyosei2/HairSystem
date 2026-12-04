@@ -37,15 +37,19 @@ def write_json(path, value):
     tmp.replace(path)
 
 
-def plan(phase):
+def plan(phase, selected_arm="optimized"):
     if phase == "diagnostic":
         return [(name, "smoke", "B0,P", DIAGNOSTIC_SCENARIOS, "1", 1, controls)
                 for name, controls in ARMS.items()]
+    if phase == "feedback":
+        return [(name, "performance", "B0,P", "S01,S14,S15", "1", 1, controls)
+                for name, controls in (("serial", ARMS[selected_arm]),
+                    ("async", [*ARMS[selected_arm], "--async-counters"]))]
     if phase == "sensitivity":
         common = ARMS["optimized"]
         return (
             [(f"payload{p}", "smoke", "P", "S01,S11,S14,S15", "1", 1,
-              [*common, "--payload-percent", str(p)]) for p in (25, 50, 75, 100)]
+              ["--payload-percent", str(p), *common[2:]]) for p in (25, 50, 75, 100)]
             + [(f"block{b}", "smoke", "P", "S01,S11,S14,S15", "1", 1,
                 [*common, "--block-size", str(b)]) for b in (16, 32, 64)]
             + [(f"threshold{t}", "smoke", "P", "S01,S11,S14,S15", "1", 1,
@@ -60,7 +64,7 @@ def plan(phase):
     if phase == "confirmation":
         return [(p, p, "B0,P", "all" if p in ("formal", "performance") else "S14,S15",
                  "1,2,3" if p in ("formal", "performance") else "1",
-                 3 if p != "soak" else 1, ARMS["optimized"])
+                 3 if p != "soak" else 1, ARMS[selected_arm])
                 for p in ("formal", "performance", "determinism", "soak")]
     raise ValueError(phase)
 
@@ -71,7 +75,9 @@ def main():
     ap.add_argument("--viewer", type=Path)
     ap.add_argument("--template", type=Path)
     ap.add_argument("--output", required=True, type=Path)
-    ap.add_argument("--phase", choices=("diagnostic", "sensitivity", "ablation", "confirmation"), required=True)
+    ap.add_argument("--phase", choices=("diagnostic", "sensitivity", "feedback", "ablation", "confirmation"), required=True)
+    ap.add_argument("--arm", choices=tuple(ARMS), default="optimized",
+                    help="Provisional confirmation/feedback arm; select using diagnostic results before measuring.")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--continue-on-error", action="store_true")
     args = ap.parse_args()
@@ -93,7 +99,7 @@ def main():
                 "viewer_sha256": digest(viewer) if viewer.is_file() else None,
                 "template_sha256": digest(template), "matrix_sha256": digest(matrix),
                 "dry_run": args.dry_run, "arms": []}
-    for name, profile, variants, scenarios, seeds, repetitions, controls in plan(args.phase):
+    for name, profile, variants, scenarios, seeds, repetitions, controls in plan(args.phase, args.arm):
         command = [sys.executable, str(matrix), "--repo", str(repo), "--viewer", str(viewer),
                    "--template", str(template), "--output", str(root / name),
                    "--profile", profile, "--variants", variants, "--scenarios", scenarios,
