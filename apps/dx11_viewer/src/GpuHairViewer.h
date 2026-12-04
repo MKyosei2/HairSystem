@@ -71,6 +71,8 @@ namespace hairgpu::viewer
         void StepNovelty01SingleFrame();
         void StepNovelty01SingleFrameCore();
         void ExecuteNovelty01Complete(float dt);
+        void WriteNovelty01AppliedInputs(float dt);
+        bool m_n01SuppressAppliedInputAudit = false;
         bool EnsureNovelty01Runtime(float dt);
         void ResetNovelty01RuntimeIfNeeded();
         void RunNovelty01PartialSimulation(float dt);
