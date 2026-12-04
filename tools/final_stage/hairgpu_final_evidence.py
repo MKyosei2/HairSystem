@@ -58,6 +58,7 @@ def read_frames(path, expected):
 
 def read_novelty(path, first, stop):
     current, sources, values = {}, {}, {name: [] for name in COUNTERS}
+    seen_frames = set()
     last_quality = None
     with path.open(encoding="utf-8-sig") as stream:
         for line in stream:
@@ -65,8 +66,9 @@ def read_novelty(path, first, stop):
             frame = row["frame"]
             if type(frame) is not int or frame < 0:
                 raise ValueError("invalid novelty frame ID")
-            if frame in current:
+            if frame in seen_frames:
                 raise ValueError(f"duplicate novelty row {frame}")
+            seen_frames.add(frame)
             if first <= frame < stop:
                 current[frame] = row
                 if type(row.get("used_full_dynamic")) is not bool:
@@ -107,7 +109,8 @@ def read_novelty(path, first, stop):
             "follower_reference_samples_cumulative": quality.get("follower_reference_samples"),
             "invalid_follower_reference_samples_cumulative": quality.get("invalid_follower_reference_samples"),
             "follower_max_error_mm_cumulative": quality.get("follower_error_mm"),
-            "quality_scope": "cumulative one-step legacy-reference samples; includes warm-up; not a trajectory oracle"}
+            "quality_scope": "cumulative one-step legacy-reference samples; includes warm-up; not a trajectory oracle",
+            "counter_scope": "sum/max of observed distinct partial source frames only; not extrapolated to missing frames"}
 
 
 def pair_stats(deltas):
@@ -118,6 +121,11 @@ def pair_stats(deltas):
     return {"n": len(deltas), "mean": statistics.mean(deltas), "median": statistics.median(deltas),
             "bootstrap_ci95": [quantile(draws, .025), quantile(draws, .975)] if draws else None,
             "unit": "paired run; not individual frames"}
+
+
+def difference(left, right, key):
+    a, b = left.get(key), right.get(key)
+    return a - b if a is not None and b is not None else None
 
 
 def analyze(root):
@@ -178,6 +186,8 @@ def analyze(root):
                               "seed": key[1], "repetition": key[2], "control": variant,
                               "delta_p95_ms_P_minus_control": p["performance"]["p95"] - other["performance"]["p95"],
                               "delta_median_ms_P_minus_control": p["performance"]["median"] - other["performance"]["median"],
+                              "delta_peak_private_mib_P_minus_control": difference(p["memory"], other["memory"], "peakProcessPrivateMiB"),
+                              "delta_peak_dxgi_mib_P_minus_control": difference(p["memory"], other["memory"], "peakDxgiLocalUsageMiB"),
                               "input_scope": "materialized timeline hash, not independently captured solver input"})
     groups = {}
     for pair in pairs:
