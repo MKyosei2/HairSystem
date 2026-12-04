@@ -1496,8 +1496,8 @@ void N01ScanBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     else if (gPassKind == 2u)
     {
         N01Counters[N01_COUNTER_DIRTY_FOLLOWERS] = running.x;
-        N01Counters[N01_COUNTER_DIRTY_RENDER_POINTS] =
-            running.x * gParticlesPerStrand;
+        // y contains the number of points in each follower's dirty range.
+        N01Counters[N01_COUNTER_DIRTY_RENDER_POINTS] = running.y;
     }
     else
     {
@@ -1532,6 +1532,15 @@ void N01ScatterListsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const uint4 blockOffset =
         N01BlockOffsetsIn[index / 256u];
     const uint4 outputIndex = prefix + blockOffset;
+
+    // Follower indices are local to the follower array, but RootBind and
+    // FollowerLocal consume global strand IDs. Other UAVs are not bound here.
+    if (gPassKind == 2u)
+    {
+        if (flags.x != 0u)
+            N01DynamicList[outputIndex.x] = gGuideCount + index;
+        return;
+    }
 
     if (flags.x != 0u)
     {
@@ -3261,6 +3270,8 @@ StructuredBuffer<float4> N01PreviousScalp : register(t4);
 StructuredBuffer<TriangleData> N01ScalpTriangles : register(t5);
 StructuredBuffer<RootBindingData> N01RootBindings : register(t6);
 StructuredBuffer<FollowerDirtyRange> N01FollowerDirtyRanges : register(t7);
+StructuredBuffer<uint4> N01FollowerPointPrefix : register(t8);
+StructuredBuffer<uint4> N01FollowerPointBlockOffsets : register(t9);
 
 RWStructuredBuffer<float4> N01Positions : register(u0);
 RWStructuredBuffer<float4> N01PreviousPositions : register(u1);
@@ -3354,46 +3365,57 @@ void N01RootBindCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         float4(currentRoot, 1.0f);
 }
 
-[numthreads(256, 1, 1)]
-void N01FollowerLocalCS(uint3 dispatchThreadId : SV_DispatchThreadID)
+bool N01UpdateFollowerPoint(uint pointDispatchIndex)
 {
-    const uint followerDirtyCount =
-        N01Counters[N01_COUNTER_DIRTY_FOLLOWERS];
-    const uint pointDispatchIndex = dispatchThreadId.x;
-    const uint totalPointCount =
-        followerDirtyCount * gParticlesPerStrand;
-    if (pointDispatchIndex >= totalPointCount)
+    if (gParticlesPerStrand < 2u) return false;
+    uint strandIndex;
+    uint localPointIndex;
+    if (gSolverPhase == 1u)
     {
-        return;
+        const uint total = N01Counters[N01_COUNTER_DIRTY_RENDER_POINTS];
+        if (pointDispatchIndex >= total || gFollowerCount == 0u) return false;
+        // Exclusive prefix of dirty-point counts, searched in global order.
+        // Repeated starts (zero-length ranges) are skipped by upper-bound.
+        uint lo = 0u;
+        uint hi = gFollowerCount;
+        [loop]
+        while (lo < hi)
+        {
+            const uint mid = lo + (hi - lo) / 2u;
+            const uint offset = N01FollowerPointPrefix[mid].y +
+                N01FollowerPointBlockOffsets[mid / 256u].y;
+            if (offset <= pointDispatchIndex) lo = mid + 1u;
+            else hi = mid;
+        }
+        if (lo == 0u) return false;
+        const uint follower = lo - 1u;
+        const uint offset = N01FollowerPointPrefix[follower].y +
+            N01FollowerPointBlockOffsets[follower / 256u].y;
+        const FollowerDirtyRange interval = N01FollowerDirtyRanges[follower];
+        if (interval.segmentBegin == N01_INVALID) return false;
+        strandIndex = gGuideCount + follower;
+        localPointIndex = interval.segmentBegin + pointDispatchIndex - offset;
     }
-
-    const uint dirtyFollowerIndex =
-        pointDispatchIndex / gParticlesPerStrand;
-    const uint localPointIndex =
-        pointDispatchIndex % gParticlesPerStrand;
-    if (localPointIndex == 0u)
+    else
     {
-        return;
+        const uint followerDirtyCount = N01Counters[N01_COUNTER_DIRTY_FOLLOWERS];
+        const uint totalPointCount = followerDirtyCount * gParticlesPerStrand;
+        if (pointDispatchIndex >= totalPointCount) return false;
+        const uint dirtyFollowerIndex = pointDispatchIndex / gParticlesPerStrand;
+        localPointIndex = pointDispatchIndex % gParticlesPerStrand;
+        strandIndex = N01FollowerList[dirtyFollowerIndex];
     }
-
-    const uint strandIndex =
-        N01FollowerList[dirtyFollowerIndex];
-    const uint followerIndex =
-        strandIndex >= gGuideCount
-        ? strandIndex - gGuideCount
-        : N01_INVALID;
-    if (followerIndex == N01_INVALID ||
-        followerIndex >= gFollowerCount)
-    {
-        return;
-    }
+    if (localPointIndex == 0u || localPointIndex >= gParticlesPerStrand ||
+        strandIndex < gGuideCount || strandIndex - gGuideCount >= gFollowerCount)
+        return false;
+    const uint followerIndex = strandIndex - gGuideCount;
 
     const FollowerDirtyRange dirtyRange =
         N01FollowerDirtyRanges[followerIndex];
     if (dirtyRange.dependencyVersion != gDependencyVersion ||
         dirtyRange.segmentBegin == N01_INVALID)
     {
-        return;
+        return false;
     }
     const uint pointBegin = dirtyRange.segmentBegin;
     const uint pointEnd =
@@ -3401,14 +3423,14 @@ void N01FollowerLocalCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     if (localPointIndex < pointBegin ||
         localPointIndex > pointEnd)
     {
-        return;
+        return false;
     }
 
     const FollowData follow = N01FollowData[strandIndex];
     if (follow.parentGuide < 0 ||
         uint(follow.parentGuide) >= gGuideCount)
     {
-        return;
+        return false;
     }
 
     const uint parentGuide = uint(follow.parentGuide);
@@ -3547,6 +3569,25 @@ void N01FollowerLocalCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         float4(predicted, 1.0f);
     N01PreviousPositions[pointIndex] =
         float4(current, 1.0f);
+    return true;
+}
+
+// Count actual successful non-root point writes with one global atomic per group.
+groupshared uint N01FollowerGroupWrites;
+[numthreads(256, 1, 1)]
+void N01FollowerLocalCS(uint3 dispatchThreadId : SV_DispatchThreadID,
+                        uint groupIndex : SV_GroupIndex)
+{
+    if (groupIndex == 0u) N01FollowerGroupWrites = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (N01UpdateFollowerPoint(dispatchThreadId.x))
+    {
+        uint ignored;
+        InterlockedAdd(N01FollowerGroupWrites, 1u, ignored);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (groupIndex == 0u && N01FollowerGroupWrites > 0u)
+        N01CounterAdd(N01_COUNTER_FOLLOWER_REBUILT_POINTS, N01FollowerGroupWrites);
 }
 
 #endif // mode 4
@@ -4244,13 +4285,16 @@ void N01PropagateFollowerRenderRangesCS(
                 renderRange.pointEnd >= renderRange.pointBegin
                 ? renderRange.pointEnd - renderRange.pointBegin + 1u
                 : 0u;
-            N01RangeCounter(N01_COUNTER_FOLLOWER_REBUILT_POINTS, dirtyPoints);
+            // Actual non-root writes are counted by N01FollowerLocalCS.
             N01RangeCounter(
                 N01_COUNTER_RENDER_REGENERATED_VERTICES,
                 dirtyPoints * 2u);
         }
     }
 
+    if (activeFlag.x != 0u && renderRange.pointBegin != N01_INVALID &&
+        renderRange.pointEnd >= renderRange.pointBegin)
+        activeFlag.y = renderRange.pointEnd - renderRange.pointBegin + 1u;
     N01FollowerRangesOut[followerIndex] = followerRange;
     N01RenderRangesOut[followerIndex] = renderRange;
     N01RangeFollowerFlags[followerIndex] = activeFlag;
@@ -4539,7 +4583,9 @@ void N01BuildIndirectArgumentsCS(
         48u,
         uint3(
             N01DispatchGroupCount(
-                followerCount * gParticlesPerStrand,
+                gSolverPhase == 1u
+                    ? N01ArgumentCounters[N01_COUNTER_DIRTY_RENDER_POINTS]
+                    : followerCount * gParticlesPerStrand,
                 256u),
             1u,
             1u));
