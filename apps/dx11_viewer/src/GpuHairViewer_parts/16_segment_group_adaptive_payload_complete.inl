@@ -473,6 +473,8 @@
         uint32_t groupsPerBlock = hairgpu::novelty01::kDefaultGroupsPerBlock;
         uint32_t runtimeInitializationCount = 0u;
         bool gpuOnlyTimingPolicy = false;
+        uint32_t recoveryProbeLength = 0u;
+        uint32_t recoveryProbeRemaining = 0u;
         uint32_t payloadReadIndex = 0u;
         uint32_t initialFullDynamicFramesRemaining = 8u;
         uint32_t fullDynamicHoldFrames = 0u;
@@ -647,6 +649,7 @@
             uint32_t runtimeFlags = 0u;
             float dynamicRatioThreshold = 0.0f;
             bool gpuOnlyTiming = false;
+            uint32_t recoveryProbeRemaining = 0u;
             std::array<uint32_t, hairgpu::novelty01::kCounterCount> counters = {};
             uint64_t groundTruthSamples = 0u;
             uint64_t falseStaticSamples = 0u;
@@ -703,7 +706,7 @@
                         "follower_error_mm,render_error_mm,full_dynamic_reason_mask,"
                         "decision_counter_source_frame,decision_counter_valid,counters_valid,"
                         "group_count,block_count,payload_capacity,groups_per_block,initialization_count,"
-                        "runtime_flags,dynamic_ratio_threshold,gpu_only_timing\n";
+                        "runtime_flags,dynamic_ratio_threshold,gpu_only_timing,recovery_probe_remaining\n";
                     for (const FormalTelemetryRow& row : formalTelemetryRows)
                     {
                         csv <<
@@ -725,7 +728,7 @@
                              (row.decisionCounterValid ? 1u : 0u) << ',' <<
                              (row.countersValid ? 1u : 0u) << ',' << row.groupCount << ',' << row.blockCount << ',' <<
                              row.payloadCapacity << ',' << row.groupsPerBlock << ',' << row.initializationCount << ',' <<
-                             row.runtimeFlags << ',' << row.dynamicRatioThreshold << ',' << (row.gpuOnlyTiming ? 1u : 0u) << '\n';
+                             row.runtimeFlags << ',' << row.dynamicRatioThreshold << ',' << (row.gpuOnlyTiming ? 1u : 0u) << ',' << row.recoveryProbeRemaining << '\n';
                     }
                 }
 
@@ -752,6 +755,7 @@
                             ",\"initialization_count\":" << row.initializationCount << ",\"runtime_flags\":" << row.runtimeFlags <<
                             ",\"dynamic_ratio_threshold\":" << row.dynamicRatioThreshold <<
                             ",\"gpu_only_timing\":" << (row.gpuOnlyTiming ? "true" : "false") <<
+                            ",\"recovery_probe_remaining\":" << row.recoveryProbeRemaining <<
                             ",\"follower_error_mm\":" << row.followerErrorMm << ",\"render_error_mm\":" << row.renderErrorMm <<
                             ",\"ground_truth\":{\"samples\":" << row.groundTruthSamples <<
                             ",\"false_static\":" << row.falseStaticSamples <<
@@ -899,6 +903,10 @@
         }
         // Optional experiment controls; default preserves the frozen workload.
         runtime->gpuOnlyTimingPolicy = N01EnvironmentEnabled(L"HAIRGPU_N01_GPU_ONLY_TIMING", false);
+        const std::wstring recoveryText = GetEnvironmentVariableString(L"HAIRGPU_N01_RECOVERY_FRAMES");
+        if (recoveryText == L"16") runtime->recoveryProbeLength = 16u;
+        if (recoveryText == L"32") runtime->recoveryProbeLength = 32u;
+        if (recoveryText == L"64") runtime->recoveryProbeLength = 64u;
         const std::wstring blockText = GetEnvironmentVariableString(L"HAIRGPU_N01_BLOCK_SIZE");
         if (blockText == L"16") runtime->groupsPerBlock = 16u;
         if (blockText == L"32") runtime->groupsPerBlock = 32u;
@@ -2463,7 +2471,8 @@
             decisionCounterValid = true;
             decisionCounterSourceFrame = runtime.latestCounterSourceFrame;
             uint32_t counterReasons = 0u;
-            if (dynamicRatio >= runtime.dynamicRatioThreshold) counterReasons |= 1u << 7u;
+            if (dynamicRatio >= runtime.dynamicRatioThreshold && runtime.recoveryProbeRemaining == 0u)
+                counterReasons |= 1u << 7u;
             if (runtime.latestCounters.Get(hairgpu::novelty01::Counter_PayloadOverflow) > 0u) counterReasons |= 1u << 8u;
             if (runtime.latestCounters.Get(hairgpu::novelty01::Counter_FullDynamicRequested) > 0u) counterReasons |= 1u << 9u;
             if (runtime.latestCounters.Get(hairgpu::novelty01::Counter_RepairFailure) > 0u) counterReasons |= 1u << 10u;
@@ -2477,9 +2486,10 @@
         }
         const bool scheduledProposalProbe =
             (m_globalFrameIndex % 120u) == 0u;
+        const bool recoveryProbe = runtime.recoveryProbeRemaining > 0u;
         if ((runtime.featureMask &
              hairgpu::novelty01::Feature_FullDynamicFastPath) != 0u &&
-            !scheduledProposalProbe &&
+            !scheduledProposalProbe && !recoveryProbe &&
             runtime.proposalMillisecondsEwma > 0.0f &&
             runtime.fullDynamicMillisecondsEwma > 0.0f &&
             runtime.proposalMillisecondsEwma >=
@@ -2503,6 +2513,7 @@
             runtime.lastFrameUsedFullDynamic = true;
             runtime.forceAllFollowers = true;
             runtime.initialized = false;
+            runtime.recoveryProbeRemaining = 0u;
             runtime.payloadReadIndex = 0u;
             m_noveltyTelemetry.fallbackCount += 1u;
             m_noveltyTelemetry.physicsFallbackCount += 1u;
@@ -2511,7 +2522,10 @@
         }
         else
         {
+            if (!runtime.initialized)
+                runtime.recoveryProbeRemaining = runtime.recoveryProbeLength;
             RunNovelty01PartialSimulation(dt);
+            if (runtime.recoveryProbeRemaining > 0u) --runtime.recoveryProbeRemaining;
             runtime.lastFrameUsedFullDynamic = false;
         }
 
