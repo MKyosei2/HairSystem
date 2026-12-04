@@ -1229,7 +1229,13 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                 ),
                 "HAIRGPU_N01_FORMAL_TELEMETRY": "1",
                 "HAIRGPU_N01_TELEMETRY_DIR": str(case_output),
-                "HAIRGPU_N01_PAYLOAD_PERCENT": "5" if scenario == "S17" else "50",
+                "HAIRGPU_N01_PAYLOAD_PERCENT": str(getattr(args, "payload_percent", None) or (5 if scenario == "S17" else 50)),
+                "HAIRGPU_N01_BLOCK_SIZE": str(getattr(args, "block_size", 32)),
+                "HAIRGPU_N01_DYNAMIC_RATIO_PERCENT": str(getattr(args, "dynamic_ratio_percent", 65)),
+                "HAIRGPU_N01_GPU_ONLY_TIMING": "1" if getattr(args, "gpu_only_timing", False) else "0",
+                "HAIRGPU_N01_RECOVERY_FRAMES": str(getattr(args, "recovery_frames", 0)),
+                "HAIRGPU_N01_SPARSE_RENDER": "1" if getattr(args, "sparse_render", False) else "0",
+                "HAIRGPU_N01_DIRECT_FULL_RENDER": "1" if getattr(args, "direct_full_render", False) else "0",
                 "HAIRGPU_N01_DESIGN_SCENARIO": scenario,
                 "HAIRGPU_N01_TIMELINE_OWNS_EXTERNAL_INPUTS": "1",
                 "HAIRGPU_SCENARIO_INPUT_SHA256": str(scenario_input["timelineSha256"]),
@@ -1239,6 +1245,13 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                 "HAIRGPU_N01_SEED": str(seed),
                 "HAIRGPU_RANDOM_SEED": str(seed),
             }
+        )
+        # Keep actual runtime controls adjacent to raw evidence. These settings
+        # are experimental controls, not a modification of the frozen contract.
+        case_output.mkdir(parents=True, exist_ok=True)
+        (case_output / "final_runtime_controls.json").write_text(
+            json.dumps({k: v for k, v in env.items() if k.startswith("HAIRGPU_N01_")}, indent=2) + "\n",
+            encoding="utf-8",
         )
         with environment(env):
             try:
@@ -1384,6 +1397,13 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--continue-on-error", action="store_true")
     parser.add_argument("--require-fxc", action="store_true")
+    parser.add_argument("--payload-percent", type=int, choices=range(5, 101))
+    parser.add_argument("--block-size", type=int, choices=(16, 32, 64), default=32)
+    parser.add_argument("--dynamic-ratio-percent", type=int, choices=range(1, 101), default=65)
+    parser.add_argument("--gpu-only-timing", action="store_true")
+    parser.add_argument("--recovery-frames", type=int, choices=(0, 16, 32, 64), default=0)
+    parser.add_argument("--sparse-render", action="store_true")
+    parser.add_argument("--direct-full-render", action="store_true")
     parser.add_argument("--decision-audit", action="store_true",
                         help="Record route-decision evidence separately from the formal gate.")
     args = parser.parse_args()
