@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -81,12 +82,14 @@ def main():
     ap.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
     ap.add_argument("--viewer", type=Path)
     ap.add_argument("--template", type=Path)
+    ap.add_argument("--asset-manifest", type=Path, help="Existing frozen 100k asset bundle manifest.")
     ap.add_argument("--output", required=True, type=Path)
     ap.add_argument("--phase", choices=("diagnostic", "sensitivity", "feedback", "reference", "fault", "ablation", "confirmation"), required=True)
     ap.add_argument("--arm", choices=tuple(ARMS), default="optimized",
                     help="Provisional confirmation/feedback arm; select using diagnostic results before measuring.")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--continue-on-error", action="store_true")
+    ap.add_argument("--resume", action="store_true", help="Resume only untouched planned arms; preserve every failed/incomplete arm.")
     args = ap.parse_args()
     repo = args.repo.resolve()
     viewer = (args.viewer or repo / "bin/Release/HairSystem/HairSystem.exe").resolve()
@@ -95,14 +98,23 @@ def main():
     if not matrix.is_file() or not template.is_file() or (not args.dry_run and not viewer.is_file()):
         ap.error("matrix, template or built Release viewer is missing")
     root = args.output.resolve()
-    root.mkdir(parents=True, exist_ok=False)
+    root.mkdir(parents=True, exist_ok=args.resume)
+    manifest_path = root / "final_plan.json"
     revision = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
                               capture_output=True, text=True, check=True).stdout.strip()
     dirty = subprocess.run(["git", "-C", str(repo), "status", "--porcelain",
                            "--untracked-files=no"], capture_output=True, text=True, check=True).stdout
     if dirty and not args.dry_run:
         ap.error("tracked source changes must be committed before measuring")
-    manifest = {"schema": "sgapt-final-plan-v1", "phase": args.phase, "commit": revision,
+    manifest_value = args.asset_manifest or os.environ.get("HAIRGPU_FROZEN_ASSET_MANIFEST")
+    if not manifest_value:
+        configured = json.loads(template.read_text(encoding="utf-8-sig"))["source"]["asset_manifest"]
+        manifest_value = template.parent / configured
+    asset = Path(manifest_value).resolve()
+    if not asset.is_file():
+        ap.error("frozen asset manifest missing: " + str(asset) + "; use --asset-manifest")
+    env = dict(os.environ, HAIRGPU_FROZEN_ASSET_MANIFEST=str(asset))
+    manifest = {"schema": "sgapt-final-plan-v1", "phase": args.phase, "commit": revision, "asset_manifest": str(asset), "asset_sha256": digest(asset),
                 "viewer_sha256": digest(viewer) if viewer.is_file() else None,
                 "template_sha256": digest(template), "matrix_sha256": digest(matrix),
                 "dry_run": args.dry_run, "arms": []}
@@ -117,13 +129,29 @@ def main():
         if args.continue_on_error or args.phase == "fault":
             command.append("--continue-on-error")
         manifest["arms"].append({"name": name, "command": command, "status": "planned"})
-    write_json(root / "final_plan.json", manifest)
+    if args.resume:
+        previous = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for key in ("schema", "phase", "commit", "viewer_sha256", "template_sha256", "matrix_sha256", "asset_sha256", "dry_run"):
+            if manifest.get(key) != previous.get(key):
+                ap.error("resume identity mismatch: " + key)
+        if [a["command"] for a in previous["arms"]] != [a["command"] for a in manifest["arms"]]:
+            ap.error("resume plan mismatch")
+        manifest = previous
+    write_json(manifest_path, manifest)
     failed = False
     for arm in manifest["arms"]:
+        if arm["status"] != "planned":
+            failed |= arm["status"] != "completed"
+            continue
+        if (root / arm["name"]).exists():
+            arm["status"] = "incomplete"
+            failed = True
+            write_json(manifest_path, manifest)
+            continue
         arm["status"] = "running"
         write_json(root / "final_plan.json", manifest)
         with (root / (arm["name"] + ".log")).open("w", encoding="utf-8") as log:
-            result = subprocess.run(arm["command"], cwd=repo, stdout=log, stderr=subprocess.STDOUT)
+            result = subprocess.run(arm["command"], cwd=repo, env=env, stdout=log, stderr=subprocess.STDOUT)
         arm["exit_code"] = result.returncode
         arm["status"] = "completed" if result.returncode == 0 else "failed"
         failed |= result.returncode != 0
