@@ -4368,14 +4368,14 @@ void N01CompareGroundTruthCS(uint3 dispatchThreadId : SV_DispatchThreadID)
                     followerValid = false;
                     break;
                 }
-                const uint point = strand * gParticlesPerStrand + core.localGroupIndex + 1u;
-                if (point >= proposalSize || point >= truthSize)
+                const uint followerPointIndex = strand * gParticlesPerStrand + core.localGroupIndex + 1u;
+                if (followerPointIndex >= proposalSize || followerPointIndex >= truthSize)
                 {
                     followerValid = false;
                     break;
                 }
-                const float3 p = N01ProposalPositions[point].xyz;
-                const float3 q = N01GroundTruthPositions[point].xyz;
+                const float3 p = N01ProposalPositions[followerPointIndex].xyz;
+                const float3 q = N01GroundTruthPositions[followerPointIndex].xyz;
                 if (!N01Finite3(p) || !N01Finite3(q))
                 {
                     followerValid = false;
