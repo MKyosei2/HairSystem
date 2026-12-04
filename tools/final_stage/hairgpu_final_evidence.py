@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import random
@@ -73,6 +74,10 @@ def read_novelty(path, first, stop):
     current, sources, values = {}, {}, {name: [] for name in COUNTERS}
     seen_frames = set()
     last_quality = None
+    admission = []
+    guard_costs = []
+    reference_bad = reference_rows = 0
+    reasons = {}
     with path.open(encoding="utf-8-sig") as stream:
         for line in stream:
             row = json.loads(line)
@@ -82,7 +87,26 @@ def read_novelty(path, first, stop):
             if frame in seen_frames:
                 raise ValueError(f"duplicate novelty row {frame}")
             seen_frames.add(frame)
+            if 8 <= frame < stop:
+                reference_rows += 1
+                if (row.get("used_full_dynamic") is not False or row.get("pre_solve_counts_valid") is not True
+                    or row.get("pre_solve_dynamic_count") != row.get("group_count")
+                    or row.get("pre_solve_repair_count") != 0):
+                    reference_bad += 1
             if first <= frame < stop:
+                if row.get("pre_solve_counts_valid") is True:
+                    count, total = row.get("pre_solve_dynamic_count"), row.get("group_count")
+                    if type(count) is not int or type(total) is not int or not 0 <= count <= total or total <= 0:
+                        raise ValueError("invalid pre-solve counts")
+                    admission.append(count/total)
+                    cost = number(row.get("capacity_guard_ms"))
+                    if cost is not None and cost >= 0:
+                        guard_costs.append(cost)
+                mask = row.get("full_dynamic_reason_mask")
+                if type(mask) is int and mask >= 0:
+                    for bit in range(14):
+                        if mask & (1 << bit):
+                            reasons[str(bit)] = reasons.get(str(bit),0)+1
                 current[frame] = row
                 if type(row.get("used_full_dynamic")) is not bool:
                     raise ValueError("missing route evidence")
@@ -128,6 +152,12 @@ def read_novelty(path, first, stop):
                 "compact_follower_points", "same_follower_reference", "forced_dynamic_floor_percent")},
             "observed_dynamic_ratio_mean": (sum(values["dynamic"]) / len(values["dynamic"]) / quality["group_count"]
                                             if values["dynamic"] and quality.get("group_count", 0) > 0 else None),
+            "admission_samples": len(admission),
+            "admission_dynamic_ratio_mean": statistics.mean(admission) if admission else None,
+            "capacity_guard_p95_ms": quantile(guard_costs,.95),
+            "fallback_reason_counts": reasons,
+            "reference_all_update_verified": reference_rows == max(stop-8,0) and reference_bad == 0,
+            "reference_ineligible_frames": reference_bad,
             "fault": {**controls, "detector_observed": fault_detected},
             "quality_cumulative": quality.get("ground_truth"),
             "follower_reference_samples_cumulative": quality.get("follower_reference_samples"),
@@ -198,8 +228,47 @@ def read_fault_case(directory, case_id):
     return read_novelty(path, first, stop).get("fault")
 
 
+def canonical_hash(payload):
+    return hashlib.sha256(json.dumps(payload,ensure_ascii=False,sort_keys=True,
+                          separators=(",",":"),allow_nan=False).encode("utf-8")).hexdigest()
+
+def file_hash(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for data in iter(lambda: stream.read(1024*1024), b""):
+            h.update(data)
+    return h.hexdigest()
+
+def verify_manifest(case_dir,case_id,result):
+    manifest = load(case_dir/(case_id+"_artifact_manifest.json"))
+    if manifest.pop("manifestSha256",None) != canonical_hash(manifest):
+        raise ValueError("artifact manifest digest mismatch")
+    if not manifest.get("executionFingerprint") or manifest["executionFingerprint"] != (result.get("result") or {}).get("executionFingerprint"):
+        raise ValueError("execution fingerprint mismatch")
+    seen = set()
+    for entry in manifest.get("artifacts",[]):
+        name = entry["path"]
+        if Path(name).name != name or name in seen or not name:
+            raise ValueError("invalid manifest member")
+        seen.add(name)
+        path = case_dir/name
+        if not path.is_file() or path.stat().st_size != entry["sizeBytes"] or file_hash(path) != entry["sha256"]:
+            raise ValueError("artifact integrity failure: "+name)
+    if not {case_id+"_case.json",case_id+"_frames.csv",case_id+"_validation.json"} <= seen:
+        raise ValueError("required evidence absent from manifest")
+    identity = manifest.get("sourceIdentity")
+    if identity is not None:
+        for key in ("commit","viewer_sha256","asset_sha256","shader_sha256"):
+            value = identity.get(key)
+            if not isinstance(value,str) or len(value)!=(40 if key=="commit" else 64) or any(c not in "0123456789abcdef" for c in value.lower()):
+                raise ValueError("invalid source identity: "+key)
+        for name in (case_id+"_novelty01.jsonl",case_id+"_n01_buffers.csv",case_id+"_render_cache_stats.json","guide_trajectory.bin","applied_input_audit.csv","final_runtime_controls.json"):
+            if (case_dir/name).is_file() and name not in seen:
+                raise ValueError("unbound primary evidence: "+name)
+    return identity
+
 def analyze(root):
-    rows, errors, pairs = [], [], []
+    rows, errors, pairs, trajectories = [], [], [], []
     for summary_path in sorted(root.rglob("novelty01_matrix_summary.json")):
         summary = load(summary_path)
         if summary.get("dryRun"):
@@ -227,7 +296,11 @@ def analyze(root):
                     record["fault_evidence_error"] = str(exc)
                 continue
             try:
+                record["source_identity"] = verify_manifest(case_dir,case_id,result)
                 case = load(case_dir / (case_id + "_case.json"))
+                record["runtime_controls"] = case.get("n01_runtime_controls")
+                record["quality_gate_passed"] = (result.get("result") or {}).get("qualityGatePassed")
+                record["trajectory_path"] = str(case_dir/"guide_trajectory.bin") if (case_dir/"guide_trajectory.bin").is_file() else None
                 frames = read_frames(case_dir / (case_id + "_frames.csv"), int(case["measurement_frames"]))
                 record["performance"] = frames
                 actual_inputs = read_applied_inputs(case_dir / "applied_input_audit.csv", frames["first"], frames["stop"])
@@ -263,8 +336,20 @@ def analyze(root):
                 if not ph or not th or ph != oh or th != ot:
                     errors.append(f"{p['case']} vs {other['case']}: input contract mismatch")
                     continue
+                if p.get("source_identity") is None or p["source_identity"] != other.get("source_identity"):
+                    errors.append(f"{p['case']} vs {other['case']}: source identity absent or mismatch")
+                    continue
                 applied_mismatches = (sum(pa.get(i) != oa.get(i) for i in set(pa) | set(oa))
                                       if pa is not None and oa is not None else None)
+                if variant == "A12" and p.get("trajectory_path") and other.get("trajectory_path"):
+                    try:
+                        if applied_mismatches != 0 or not (other.get("novelty") or {}).get("reference_all_update_verified"):
+                            raise ValueError("reference route or actual input parity not qualified")
+                        from hairgpu_guide_trajectory import compare
+                        traj = compare(p["trajectory_path"],other["trajectory_path"],p["performance"]["first"],p["performance"]["stop"])
+                        trajectories.append({"proposal":p["case"],"reference":other["case"],"arm":p["arm"],"seed":key[1],"scenario":key[0],"status":"OBSERVED",**traj})
+                    except (ValueError,OSError,KeyError) as exc:
+                        trajectories.append({"proposal":p["case"],"reference":other["case"],"status":"INCONCLUSIVE","reason":str(exc)})
                 pairs.append({"arm": p["arm"], "profile": p["profile"], "scenario": key[0],
                               "seed": key[1], "repetition": key[2], "control": variant,
                               "delta_p95_ms_P_minus_control": p["performance"]["p95"] - other["performance"]["p95"],
@@ -272,6 +357,7 @@ def analyze(root):
                               "delta_peak_private_mib_P_minus_control": difference(p["memory"], other["memory"], "peakProcessPrivateMiB"),
                               "delta_peak_dxgi_mib_P_minus_control": difference(p["memory"], other["memory"], "peakDxgiLocalUsageMiB"),
                               "actual_input_mismatch_frames": applied_mismatches,
+                              "source_identity": p["source_identity"],
                               "gpu_pass_p95_delta_ms": {key: difference(
                                   {"value": p["performance"]["gpu_passes"][key]["p95"]},
                                   {"value": other["performance"]["gpu_passes"][key]["p95"]}, "value")
@@ -286,6 +372,7 @@ def analyze(root):
     from hairgpu_hypothesis_gate import evaluate
     return {"schema": "sgapt-final-evidence-v2", "runs": rows, "paired_runs": pairs,
             "paired_p95_statistics": statistics_rows, "errors": errors,
+            "guide_trajectory_comparisons": trajectories,
             "hypotheses": evaluate(rows, pairs),
             "note": "Raw observations do not automatically prove a hypothesis."}
 

@@ -2309,17 +2309,27 @@ def validate_outputs(case: Mapping[str, Any], paths: Mapping[str, Path],
     }
 
 
-def _artifact_manifest(paths: Mapping[str, Path], case: Mapping[str, Any], fingerprint: str) -> dict[str, Any]:
+def _artifact_manifest(paths: Mapping[str, Path], case: Mapping[str, Any], fingerprint: str, identity: Mapping[str, Any] | None = None) -> dict[str, Any]:
     artifacts: list[dict[str, Any]] = []
     for key in ("frames", "jsonl", "settings", "summary", "environment", "process_samples", "validation", "stdout", "stderr", "case", "visual", "visual_metrics"):
         path = paths[key]
         if path.is_file():
             artifacts.append({"kind": key, "path": path.name, "sizeBytes": path.stat().st_size, "sha256": sha256_file(path)})
+    base = paths["frames"].parent
+    run = str(case["run_name"])
+    for name in (run+"_novelty01.csv",run+"_novelty01.jsonl",run+"_novelty01_summary.json",
+                 run+"_n01_buffers.csv",run+"_render_cache_stats.json","guide_trajectory.bin",
+                 "applied_input_audit.csv","final_runtime_controls.json"):
+        path = base/name
+        if path.is_file():
+            artifacts.append({"kind":"sgapt_evidence","path":name,"sizeBytes":path.stat().st_size,"sha256":sha256_file(path)})
     payload = {
         "manifestVersion": "hairgpu-artifacts-v3.9",
         "runName": case["run_name"], "executionFingerprint": fingerprint,
         "createdUtc": utc_now(), "artifacts": artifacts,
     }
+    if identity is not None:
+        payload["sourceIdentity"] = dict(identity)
     payload["manifestSha256"] = canonical_json_sha256(payload)
     return payload
 
@@ -2455,7 +2465,13 @@ def execute_case(case: Mapping[str, Any], viewer_exe: Path, output_dir: Path,
             write_json(paths["validation"], validation)
             if not validation["valid"]:
                 raise FormalRunError("Output integrity validation failed.", EXIT_OUTPUT_INTEGRITY_FAILURE, validation.get("issues", []))
-            write_json(paths["manifest"], _artifact_manifest(paths, normalized, fingerprint))
+            identity = {
+                "commit": git_value(repo_root, "rev-parse", "HEAD"),
+                "viewer_sha256": executable_hash,
+                "asset_sha256": sha256_file(asset_manifest_path),
+                "shader_sha256": sha256_tree([shader_root], base_path=repo_root) if shader_root and shader_root.exists() else "",
+            }
+            write_json(paths["manifest"], _artifact_manifest(paths, normalized, fingerprint, identity))
             complete = {
                 "state": "COMPLETE", "runName": normalized["run_name"],
                 "executionFingerprint": fingerprint, "completedUtc": utc_now(),
