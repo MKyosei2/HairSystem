@@ -514,6 +514,14 @@
         row.decisionCounterSourceFrame = runtime.fullDynamicDecisionCounterSourceFrame;
         row.decisionCounterValid = runtime.fullDynamicDecisionCounterValid;
         row.countersValid = runtime.latestCountersValid;
+        row.groupCount = runtime.groupCount;
+        row.blockCount = runtime.blockCount;
+        row.payloadCapacity = runtime.payloadCapacity;
+        row.groupsPerBlock = runtime.groupsPerBlock;
+        row.initializationCount = runtime.runtimeInitializationCount;
+        row.runtimeFlags = runtime.constants.runtimeFlags;
+        row.dynamicRatioThreshold = runtime.dynamicRatioThreshold;
+        row.gpuOnlyTiming = runtime.gpuOnlyTimingPolicy;
         row.counters = runtime.latestCounters.values;
         row.groundTruthSamples = runtime.formalAggregate.sampleCount;
         row.falseStaticSamples = runtime.formalAggregate.falseStaticCount;
