@@ -285,6 +285,9 @@
             return false;
         }
 
+        D3D11_BUFFER_DESC renderDesc = {};
+        state->renderPositions.buffer->GetDesc(&renderDesc);
+        runtime->renderCacheAllocatedBytes = renderDesc.ByteWidth;
         state->totalPointCount = expectedPointCount;
         state->observedSimulationResetVersion = m_simulationResetVersion;
         state->observedTopologyVersion =
