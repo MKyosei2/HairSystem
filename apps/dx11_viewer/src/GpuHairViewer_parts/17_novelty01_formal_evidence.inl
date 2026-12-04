@@ -401,7 +401,7 @@
             runtime.usesResampledRestPositions
                 ? runtime.proposalRestPositions.srv.Get()
                 : m_restPositions.srv.Get(),
-            nullptr,
+            runtime.groundTruthFollowerMap.srv.Get(),
             runtime.extensions.srv.Get(),
             runtime.payloadOwners[runtime.payloadReadIndex].srv.Get()
         };
@@ -523,6 +523,8 @@
         row.dynamicRatioThreshold = runtime.dynamicRatioThreshold;
         row.gpuOnlyTiming = runtime.gpuOnlyTimingPolicy;
         row.recoveryProbeRemaining = runtime.recoveryProbeRemaining;
+        row.followerReferenceSamples = runtime.groundTruthFollowerSamples;
+        row.invalidFollowerReferenceSamples = runtime.groundTruthInvalidFollowerSamples;
         row.counters = runtime.latestCounters.values;
         row.groundTruthSamples = runtime.formalAggregate.sampleCount;
         row.falseStaticSamples = runtime.formalAggregate.falseStaticCount;
