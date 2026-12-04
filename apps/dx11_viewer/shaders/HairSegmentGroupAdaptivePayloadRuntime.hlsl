@@ -4285,6 +4285,7 @@ void N01FinalizeGuideDirtyRangeCountersCS(
 StructuredBuffer<float4> N01ProposalPositions : register(t0);
 StructuredBuffer<float4> N01GroundTruthPositions : register(t1);
 StructuredBuffer<float4> N01FormalRestPositions : register(t2);
+StructuredBuffer<uint> N01FormalFollowerMap : register(t3);
 StructuredBuffer<CoreExtension> N01FormalExtensions : register(t4);
 StructuredBuffer<PayloadOwner> N01FormalOwners : register(t5);
 
@@ -4340,6 +4341,51 @@ void N01CompareGroundTruthCS(uint3 dispatchThreadId : SV_DispatchThreadID)
             (proposalEnd - proposalStart) -
             (truthEnd - truthStart)) *
         1000.0f;
+    // Compare every mapped follower endpoint for this guide segment.
+    // The root is not included; it is bound by a separate pass.
+    uint mapSize, mapStride;
+    N01FormalFollowerMap.GetDimensions(mapSize, mapStride);
+    uint proposalSize, proposalStride, truthSize, truthStride;
+    N01ProposalPositions.GetDimensions(proposalSize, proposalStride);
+    N01GroundTruthPositions.GetDimensions(truthSize, truthStride);
+    float followerMax = 0.0f;
+    bool followerValid = core.strandId < gGuideCount &&
+        mapSize >= gGuideCount + 1u &&
+        core.localGroupIndex + 1u < gParticlesPerStrand;
+    if (followerValid)
+    {
+        const uint first = N01FormalFollowerMap[core.strandId];
+        const uint last = N01FormalFollowerMap[core.strandId + 1u];
+        followerValid = first <= last && last <= mapSize - (gGuideCount + 1u);
+        if (followerValid)
+        {
+            [loop]
+            for (uint entry = first; entry < last; ++entry)
+            {
+                const uint strand = N01FormalFollowerMap[gGuideCount + 1u + entry];
+                if (strand < gGuideCount || strand - gGuideCount >= gFollowerCount)
+                {
+                    followerValid = false;
+                    break;
+                }
+                const uint point = strand * gParticlesPerStrand + core.localGroupIndex + 1u;
+                if (point >= proposalSize || point >= truthSize)
+                {
+                    followerValid = false;
+                    break;
+                }
+                const float3 p = N01ProposalPositions[point].xyz;
+                const float3 q = N01GroundTruthPositions[point].xyz;
+                if (!N01Finite3(p) || !N01Finite3(q))
+                {
+                    followerValid = false;
+                    break;
+                }
+                followerMax = max(followerMax, length(p - q) * 1000.0f);
+            }
+        }
+    }
+    metric.followerPositionErrorMm = followerValid ? followerMax : -1.0f;
     metric.staticGroup =
         core.state <= N01_STATE_STATIC_TRANSFORM ? 1u : 0u;
     metric.falseStatic =
