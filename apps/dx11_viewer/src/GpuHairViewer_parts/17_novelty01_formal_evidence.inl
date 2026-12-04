@@ -510,6 +510,10 @@
         row.proposalMillisecondsEwma = runtime.proposalMillisecondsEwma;
         row.fullDynamicMillisecondsEwma = runtime.fullDynamicMillisecondsEwma;
         row.usedFullDynamic = runtime.lastFrameUsedFullDynamic ? 1u : 0u;
+        row.fullDynamicDecisionReasons = runtime.fullDynamicDecisionReasons;
+        row.decisionCounterSourceFrame = runtime.fullDynamicDecisionCounterSourceFrame;
+        row.decisionCounterValid = runtime.fullDynamicDecisionCounterValid;
+        row.countersValid = runtime.latestCountersValid;
         row.counters = runtime.latestCounters.values;
         row.groundTruthSamples = runtime.formalAggregate.sampleCount;
         row.falseStaticSamples = runtime.formalAggregate.falseStaticCount;
