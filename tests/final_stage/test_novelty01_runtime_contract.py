@@ -110,6 +110,14 @@ class Novelty01RuntimeContractTests(unittest.TestCase):
         self.assertNotIn("git push", source.lower())
         self.assertNotIn("git commit", source.lower())
 
+    def test_render_checklist_matches_current_shader_and_consumer(self) -> None:
+        module = load_module("n01_preflight_render_checklist", ROOT / "tools/final_stage/hairgpu_novelty01_preflight.py")
+        header = (ROOT / "include/hairgpu/SegmentGroupAdaptivePayload.h").read_text(encoding="utf-8")
+        consumer = (ROOT / "apps/dx11_viewer/src/GpuHairViewer_parts/18_novelty01_render_dirty_range_consumer.inl").read_text(encoding="utf-8")
+        shader = (ROOT / "apps/dx11_viewer/shaders/HairNovelty01RenderDirtyCache.hlsl").read_text(encoding="utf-8")
+        for marker in module.CHECKLIST["render_dirty_range"]:
+            self.assertIn(marker, header + consumer + shader)
+
     def test_preflight_records_real_git_identity(self) -> None:
         module = load_module(
             "n01_preflight_runtime",

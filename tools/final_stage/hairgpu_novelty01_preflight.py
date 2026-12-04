@@ -155,7 +155,8 @@ CHECKLIST = {
         "Counter_RenderRegeneratedVertices",
         "N01CopyFollowerRenderCacheCS",
         "runtime->renderDirtyRanges.srv.Get()",
-        "linearPointIndex / gParticlesPerStrand",
+        "const uint followerIndex = dispatchThreadId.x;",
+        "localPointIndex <= pointEnd",
         "N01DispatchGroups(m_asset.followerStrandCount, 256u)",
         "D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION",
     ),
@@ -279,11 +280,11 @@ def collect_git_identity(root: Path, findings: list[Finding], require_clean: boo
     identity["head"] = head.lower()
 
     allowed_branch = (
-        branch in {"Novelty01", "main"}
+        branch in {"Novelty01", "main", "sgapt-v2-qualification-dec04"}
         or branch.startswith("integration/novelty01-safe")
     )
     if not allowed_branch:
-        findings.append(Finding("error", "E_GIT_BRANCH", f"Novelty01, main, or integration/novelty01-safe* is required; current branch is {branch!r}.", str(root)))
+        findings.append(Finding("error", "E_GIT_BRANCH", f"Novelty01, main, integration/novelty01-safe*, or the explicit SG-APT qualification branch is required; current branch is {branch!r}.", str(root)))
 
     ancestor = run(["git", "-C", str(root), "merge-base", "--is-ancestor", SOURCE_BASELINE_COMMIT, "HEAD"])
     identity["sourceBaselineIsAncestor"] = ancestor.returncode == 0
