@@ -607,6 +607,10 @@
         row.invalidFollowerReferenceSamples = runtime.groundTruthInvalidFollowerSamples;
         row.counters = runtime.latestCounters.values;
         row.groundTruthSamples = runtime.formalAggregate.sampleCount;
+        row.groundTruthStaticSamples = runtime.groundTruthStaticSamples;
+        row.groundTruthInvalidSamples = runtime.groundTruthInvalidSamples;
+        row.referenceIssuedFrames = runtime.referenceIssuedFrames;
+        row.referenceResolvedFrames = runtime.referenceResolvedFrames;
         row.falseStaticSamples = runtime.formalAggregate.falseStaticCount;
         row.falseDynamicSamples = runtime.latestCounters.Get(
             hairgpu::novelty01::Counter_FalseDynamic);

@@ -594,6 +594,10 @@
         StructuredBuffer groundTruthMetrics;
         StructuredBuffer groundTruthFollowerMap;
         uint64_t groundTruthFollowerSamples = 0u;
+        uint64_t groundTruthStaticSamples = 0u;
+        uint64_t groundTruthInvalidSamples = 0u;
+        uint64_t referenceIssuedFrames = 0u;
+        uint64_t referenceResolvedFrames = 0u;
         uint64_t groundTruthInvalidFollowerSamples = 0u;
         StructuredBuffer groundTruthPositions[2];
         StructuredBuffer groundTruthPreviousPositions[2];
@@ -696,6 +700,10 @@
             uint32_t forcedDynamicFloorPercent = 0u;
             std::array<uint32_t, hairgpu::novelty01::kCounterCount> counters = {};
             uint64_t groundTruthSamples = 0u;
+            uint64_t groundTruthStaticSamples = 0u;
+            uint64_t groundTruthInvalidSamples = 0u;
+            uint64_t referenceIssuedFrames = 0u;
+            uint64_t referenceResolvedFrames = 0u;
             uint64_t followerReferenceSamples = 0u;
             uint64_t invalidFollowerReferenceSamples = 0u;
             uint64_t falseStaticSamples = 0u;
@@ -815,7 +823,11 @@
                             ",\"pre_solve_repair_count\":" << row.preSolveRepairCount <<
                             ",\"baseline_rebase_count\":" << row.baselineRebaseCount <<
                             ",\"capacity_guard_ms\":" << row.capacityGuardMs <<
+                            ",\"reference_issued_frames\":" << row.referenceIssuedFrames <<
+                            ",\"reference_resolved_frames\":" << row.referenceResolvedFrames <<
                             ",\"ground_truth\":{\"samples\":" << row.groundTruthSamples <<
+                            ",\"static_samples\":" << row.groundTruthStaticSamples <<
+                            ",\"invalid_samples\":" << row.groundTruthInvalidSamples <<
                             ",\"false_static\":" << row.falseStaticSamples <<
                             ",\"false_dynamic\":" << row.falseDynamicSamples <<
                             ",\"rmse_mm\":" << row.positionRmseMm <<
@@ -2084,6 +2096,7 @@
                 if (formalResult == S_OK)
                 {
                     formalMapped = true;
+                    ++runtime.referenceResolvedFrames;
                     const N01GroundTruthMetric* metrics =
                         static_cast<const N01GroundTruthMetric*>(
                             formalMap.pData);
@@ -2098,11 +2111,13 @@
                             !std::isfinite(
                                 metric.maximumPositionErrorMm))
                         {
+                            ++runtime.groundTruthInvalidSamples;
                             continue;
                         }
                         if (!runtime.sameFollowerReference)
                         {
                             ++runtime.formalAggregate.sampleCount;
+                            if (metric.staticGroup != 0u) ++runtime.groundTruthStaticSamples;
                             runtime.formalAggregate.falseStaticCount +=
                                 metric.falseStatic != 0u ? 1u : 0u;
                             runtime.formalAggregate.squaredPositionErrorMm2 +=
@@ -3765,6 +3780,7 @@
         if (runtime.formalGroundTruthValidThisFrame)
         {
             CompareNovelty01GroundTruth();
+            ++runtime.referenceIssuedFrames;
         }
 
         // Include invariant results in the same source-frame readback.

@@ -61,6 +61,29 @@ class FinalEvidenceTests(unittest.TestCase):
         self.assertEqual(result["bootstrap_ci95"], [-2.0, -2.0])
         self.assertIsNone(evidence.pair_stats([-2.0])["bootstrap_ci95"])
 
+    def test_seed_clusters_and_trajectory(self):
+        import struct
+        guide = module("hairgpu_guide_trajectory")
+        rows = [{"seed": 1, "repetition": i, "delta_p95_ms_P_minus_control": -2}
+                for i in range(3)]
+        self.assertIsNone(evidence.seed_pair_stats(rows)["bootstrap_ci95"])
+        rows.extend({"seed": i, "repetition": 0, "delta_p95_ms_P_minus_control": -2}
+                    for i in (2, 3))
+        self.assertEqual(evidence.seed_pair_stats(rows)["bootstrap_ci95"], [-2, -2])
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d)/"a.bin", Path(d)/"b.bin"
+            header = guide.HEADER.pack(guide.MAGIC, 120, 2, 2, 1)
+            vectors = struct.pack("<8f", 0,0,0,1, .001,0,0,1)
+            zero = struct.pack("<8f", *([0]*8))
+            a.write_bytes(header+vectors+zero)
+            b.write_bytes(header+zero+zero)
+            result = guide.compare(a,b,120,121)
+            self.assertAlmostEqual(result["position_max_mm"],1,places=5)
+            self.assertAlmostEqual(result["velocity_max_mm_per_s"],60,places=4)
+            b.write_bytes(header+zero)
+            with self.assertRaises(ValueError):
+                guide.compare(a,b,120,121)
+
     def test_inventory_and_zero_evidence(self):
         gate = module("hairgpu_hypothesis_gate")
         self.assertTrue(all(gate.evaluate([], [])[h]["status"] == "INCONCLUSIVE"

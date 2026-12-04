@@ -160,6 +160,8 @@ def read_novelty(path, first, stop):
             "reference_ineligible_frames": reference_bad,
             "fault": {**controls, "detector_observed": fault_detected},
             "quality_cumulative": quality.get("ground_truth"),
+            "reference_issued_frames": quality.get("reference_issued_frames"),
+            "reference_resolved_frames": quality.get("reference_resolved_frames"),
             "follower_reference_samples_cumulative": quality.get("follower_reference_samples"),
             "invalid_follower_reference_samples_cumulative": quality.get("invalid_follower_reference_samples"),
             "follower_max_error_mm_cumulative": quality.get("follower_error_mm"),
@@ -176,6 +178,23 @@ def pair_stats(deltas):
     return {"n": len(deltas), "mean": statistics.mean(deltas), "median": statistics.median(deltas),
             "bootstrap_ci95": [quantile(draws, .025), quantile(draws, .975)] if draws else None,
             "unit": "paired run; not individual frames"}
+
+
+def seed_pair_stats(pairs, field="delta_p95_ms_P_minus_control"):
+    """Bootstrap seed means; repetitions of a seed are not independent seeds."""
+    clusters = {}
+    seen = set()
+    for p in pairs:
+        identity = (p["seed"], p["repetition"])
+        if identity in seen:
+            raise ValueError("duplicate paired seed/repetition")
+        seen.add(identity)
+        v = p.get(field)
+        if type(v) in (int, float) and math.isfinite(v):
+            clusters.setdefault(p["seed"], []).append(v)
+    stats = pair_stats([statistics.mean(v) for _, v in sorted(clusters.items())])
+    return {**stats, "n_seeds": len(clusters), "n_runs": sum(map(len, clusters.values())),
+            "unit": "independent seed; paired repetitions averaged within seed"}
 
 
 def read_applied_inputs(path, first, stop):
@@ -366,9 +385,9 @@ def analyze(root):
     groups = {}
     for pair in pairs:
         key = (pair["arm"], pair["profile"], pair["scenario"], pair["control"])
-        groups.setdefault(key, []).append(pair["delta_p95_ms_P_minus_control"])
+        groups.setdefault(key, []).append(pair)
     statistics_rows = [{"arm": k[0], "profile": k[1], "scenario": k[2], "control": k[3],
-                        **pair_stats(v)} for k, v in sorted(groups.items())]
+                        **seed_pair_stats(v)} for k, v in sorted(groups.items())]
     from hairgpu_hypothesis_gate import evaluate
     return {"schema": "sgapt-final-evidence-v2", "runs": rows, "paired_runs": pairs,
             "paired_p95_statistics": statistics_rows, "errors": errors,
