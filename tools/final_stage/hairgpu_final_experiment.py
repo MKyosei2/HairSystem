@@ -104,7 +104,7 @@ def main():
                    "--template", str(template), "--output", str(root / name),
                    "--profile", profile, "--variants", variants, "--scenarios", scenarios,
                    "--seeds", seeds, "--repetitions", str(repetitions), "--decision-audit",
-                   *controls]
+                   "--applied-input-audit", *controls]
         if args.dry_run:
             command.append("--dry-run")
         if args.continue_on_error:
