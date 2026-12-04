@@ -728,7 +728,8 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
         // Match the former asynchronous controller's effective feedback cadence
         // without carrying any D3D11 staging/query work across frame boundaries.
         const bool feedbackFrame = ((m_globalFrameIndex + 1u) % 2u) == 0u;
-        if (feedbackFrame && (!asyncCounterFeedback || !runtime->lastFrameUsedFullDynamic))
+        // Full-dynamic fallback does not produce fresh SG-APT counters.
+        if (feedbackFrame && !runtime->lastFrameUsedFullDynamic)
         {
             HairGpuN01PerformanceCounterReadbackState& state =
                 HairGpuN01PerformanceCounterReadbacks()[this];
