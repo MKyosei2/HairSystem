@@ -3342,8 +3342,9 @@ void N01RootBindCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const bool followerPass = gPassKind != 0u;
     const uint followerDirtyCount =
         N01Counters[N01_COUNTER_DIRTY_FOLLOWERS];
+    const bool fullFollowerReference = followerPass && gSolverPhase == 2u;
     const uint total = followerPass
-        ? followerDirtyCount
+        ? (fullFollowerReference ? gFollowerCount : followerDirtyCount)
         : gGuideCount;
     if (index >= total)
     {
@@ -3351,7 +3352,7 @@ void N01RootBindCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint strandIndex = followerPass
-        ? N01FollowerList[index]
+        ? (fullFollowerReference ? gGuideCount + index : N01FollowerList[index])
         : index;
 
     const uint rootPoint =
@@ -3370,7 +3371,15 @@ bool N01UpdateFollowerPoint(uint pointDispatchIndex)
     if (gParticlesPerStrand < 2u) return false;
     uint strandIndex;
     uint localPointIndex;
-    if (gSolverPhase == 1u)
+    if (gSolverPhase == 2u)
+    {
+        // Independent full-follower reference on copies of the pre-follower
+        // current/previous positions, using the exact same integration kernel.
+        if (pointDispatchIndex >= gFollowerCount * gParticlesPerStrand) return false;
+        strandIndex = gGuideCount + pointDispatchIndex / gParticlesPerStrand;
+        localPointIndex = pointDispatchIndex % gParticlesPerStrand;
+    }
+    else if (gSolverPhase == 1u)
     {
         const uint total = N01Counters[N01_COUNTER_DIRTY_RENDER_POINTS];
         if (pointDispatchIndex >= total || gFollowerCount == 0u) return false;
@@ -3412,18 +3421,15 @@ bool N01UpdateFollowerPoint(uint pointDispatchIndex)
 
     const FollowerDirtyRange dirtyRange =
         N01FollowerDirtyRanges[followerIndex];
-    if (dirtyRange.dependencyVersion != gDependencyVersion ||
-        dirtyRange.segmentBegin == N01_INVALID)
+    if (gSolverPhase != 2u)
     {
-        return false;
-    }
-    const uint pointBegin = dirtyRange.segmentBegin;
-    const uint pointEnd =
-        min(dirtyRange.segmentEnd + 1u, gParticlesPerStrand - 1u);
-    if (localPointIndex < pointBegin ||
-        localPointIndex > pointEnd)
-    {
-        return false;
+        if (dirtyRange.dependencyVersion != gDependencyVersion ||
+            dirtyRange.segmentBegin == N01_INVALID)
+            return false;
+        const uint pointBegin = dirtyRange.segmentBegin;
+        const uint pointEnd = min(dirtyRange.segmentEnd + 1u, gParticlesPerStrand - 1u);
+        if (localPointIndex < pointBegin || localPointIndex > pointEnd)
+            return false;
     }
 
     const FollowData follow = N01FollowData[strandIndex];
@@ -3586,7 +3592,7 @@ void N01FollowerLocalCS(uint3 dispatchThreadId : SV_DispatchThreadID,
         InterlockedAdd(N01FollowerGroupWrites, 1u, ignored);
     }
     GroupMemoryBarrierWithGroupSync();
-    if (groupIndex == 0u && N01FollowerGroupWrites > 0u)
+    if (groupIndex == 0u && N01FollowerGroupWrites > 0u && gSolverPhase != 2u)
         N01CounterAdd(N01_COUNTER_FOLLOWER_REBUILT_POINTS, N01FollowerGroupWrites);
 }
 
@@ -4430,6 +4436,13 @@ void N01CompareGroundTruthCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         }
     }
     metric.followerPositionErrorMm = followerValid ? followerMax : -1.0f;
+    if (gSolverPhase == 2u)
+    {
+        // This reference shares guide positions by construction; no guide
+        // false-static or false-dynamic conclusion may be drawn from it.
+        N01GroundTruthMetrics[groupIndex] = metric;
+        return;
+    }
     metric.staticGroup =
         core.state <= N01_STATE_STATIC_TRANSFORM ? 1u : 0u;
     metric.falseStatic =
