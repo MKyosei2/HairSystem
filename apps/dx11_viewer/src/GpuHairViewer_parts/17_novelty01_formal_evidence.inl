@@ -353,7 +353,10 @@
         m_currentBufferIndex = savedCurrentIndex;
         m_enableActiveSetRuntime = false;
 
+        const bool savedAuditSuppression = m_n01SuppressAppliedInputAudit;
+        m_n01SuppressAppliedInputAudit = true;
         StepSimulation(dt);
+        m_n01SuppressAppliedInputAudit = savedAuditSuppression;
         runtime.groundTruthOutputBufferIndex = m_currentBufferIndex;
 
         std::swap(
