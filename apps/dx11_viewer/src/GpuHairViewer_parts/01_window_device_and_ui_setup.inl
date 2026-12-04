@@ -964,6 +964,14 @@
             }
         }
 
+        if (m_experimentCase.enabled && GetEnvironmentVariableString(L"HAIRGPU_EXPLORATORY_WORKLOAD") == L"1" &&
+            GetEnvironmentVariableString(L"HAIRGPU_EXPLORATORY_SHAPE") == L"4")
+        {
+            m_colliders.spheres.clear();
+            m_colliders.capsules.clear();
+            m_colliders.planes.clear();
+        }
+
         if (!CreateWindowAndDevice(instance, showCommand))
         {
             return false;

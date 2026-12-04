@@ -7,13 +7,13 @@ from hairgpu_final_run import sha256_file, canonical_json_sha256
 
 VERSION = "sgapt-exploratory-v1"
 
-SHAPES = {"canonical":0,"straight":1,"wave":2,"curly":3}
+SHAPES = {"canonical":0,"straight":1,"wave":2,"curly":3,"fiber-patch":4}
 
 def generation(guides, followers, particles, length, shape=0, characters=1):
     if not all(type(x) is int for x in (guides,followers,particles,length,shape,characters)) or not (
             1 <= guides <= 4000 and 1 <= followers <= 64 and 8 <= particles <= 128
-            and guides*(followers+1) <= 100000 and 50 <= length <= 1500 and 0 <= shape <= 3
-            and (shape != 3 or particles >= 32) and characters in (1,2) and guides%characters==0):
+            and guides*(followers+1) <= 100000 and 50 <= length <= 1500 and 0 <= shape <= 4
+            and (shape != 3 or particles >= 32) and characters in (1,2) and guides%characters==0 and (shape!=4 or characters==1)):
         raise ValueError("workload outside exploratory resource bounds")
     return {"primaryGuideStrandCount":guides,"followersPerGuide":followers,
             "displayStrandCount":guides*(followers+1),"particlesPerGuide":particles,

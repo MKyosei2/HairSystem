@@ -42,3 +42,52 @@ uses the low-spec profile on a physical GTX 1660, not a projected result.
 - Do not reinterpret range-derived render counters as actual GPU vertex writes.
 - Cross-size asset generation, hair-shape suites, energy, multi-character and
   LOD/other geometry require further implementation or separate measurement.
+
+
+## Extended evaluation (separate experimental contracts)
+
+All commands require a freshly built Release x64 viewer, committed sources,
+and unique output directories. Use the existing canonical frozen-100k manifest
+for final_experiment phases; set HAIRGPU_FROZEN_ASSET_MANIFEST or pass
+--asset-manifest with the actual existing path. Do not change the historical bundle.
+
+~~~powershell
+python tools/final_stage/hairgpu_final_experiment.py --phase follower-trajectory --output out/follower_trajectory --arm qualified --continue-on-error
+python tools/final_stage/hairgpu_final_experiment.py --phase crossover --output out/crossover --arm qualified --continue-on-error
+python tools/final_stage/hairgpu_final_experiment.py --phase power --output out/power --arm qualified --continue-on-error
+python tools/final_stage/hairgpu_final_experiment.py --phase lod --output out/lod --arm qualified --continue-on-error
+python tools/final_stage/hairgpu_final_experiment.py --phase fault --output out/fault --continue-on-error
+python tools/final_stage/hairgpu_exploratory_suite.py --phase scale --output out/scale --quality
+python tools/final_stage/hairgpu_exploratory_suite.py --phase shape --output out/shape --quality
+python tools/final_stage/hairgpu_exploratory_suite.py --phase multi-scalp --output out/multi_scalp --quality
+python tools/final_stage/hairgpu_exploratory_suite.py --phase fiber-patch --output out/fiber_patch --quality
+python tools/final_stage/hairgpu_final_evidence.py --session out --output out/extended_evidence.json
+~~~
+
+- Scale: 25k/50k/100k displayed strands; 32/64/128 points. Exploratory
+  manifest schema, native export+validation and hashes; not the frozen
+  canonical 70.31/70.32 dataset. Shape length is a generator reference value,
+  not a claim that every strand has that exact physical arc length.
+- Shape: reference 100/500/1000 mm and synthetic straight/wave/helix.
+- Follower trajectory: deterministic stratified sample of up to 128 followers,
+  current and previous positions, every 120 frames; full-update reference
+  must pass route and observed-write checks. Not exhaustive all-frame quality.
+- Fault recovery: three consecutive observed clean partial counter frames.
+  Missing source frames cannot establish recovery or geometric correctness.
+- Energy: integrate adjacent single-board nvidia-smi samples with bounded
+  gaps. Board energy during sampled process lifetime including warm-up;
+  not isolated HairSystem energy or whole-PC consumption.
+- Crossover: report only measured negative-to-positive p95 brackets at
+  observed dynamic ratios, matched configuration and at least three seeds.
+  Missing brackets are inconclusive; no automatic policy calibration.
+- LOD: true instanced-ribbon draw reduction (all guides and strided followers);
+  fixed levels and 120-frame switching. Physics workload remains full.
+  This is render LOD, not a simulation topology/particle LOD transition.
+- Multi-scalp: two separate scalp islands with remapped root triangles and
+  Guide/Follower indices in one scene, shared animation rig; S01 only.
+  Independent character animation and arbitrarily many characters are not supported.
+- Fiber patch: suspended straight fibers rooted to a planar two-triangle surface,
+  same solver, no head/body colliders. This is a transfer prototype, not a
+  calibrated textile, fur or woven-cloth material model.
+- GPU measurement, native asset roundtrip, CI and hypothesis validation are
+  separate gates. No synthetic test constitutes experimental evidence.

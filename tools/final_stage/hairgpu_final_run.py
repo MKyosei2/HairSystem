@@ -1445,6 +1445,7 @@ def _build_environment(case: Mapping[str, Any], paths: Mapping[str, Path], repo_
         "HAIRGPU_EXPERIMENT_MODE": 1,
         "HAIRGPU_EXPLORATORY_WORKLOAD": int(bool(case.get("exploratory_generation"))),
         "HAIRGPU_EXPLORATORY_CHARACTERS": int((case.get("exploratory_generation") or {}).get("characters",1)),
+        "HAIRGPU_EXPLORATORY_SHAPE": int((case.get("exploratory_generation") or {}).get("shape",0)),
         "HAIRGPU_CASE_JSON": str(paths["case"]),
         "HAIRGPU_CASE_ID": case["case_id"],
         "HAIRGPU_EXPERIMENT_CASE_ID": case["case_id"],
