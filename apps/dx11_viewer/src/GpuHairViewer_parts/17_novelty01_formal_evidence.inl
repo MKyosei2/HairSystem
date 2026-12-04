@@ -527,6 +527,10 @@
         row.dynamicRatioThreshold = runtime.dynamicRatioThreshold;
         row.gpuOnlyTiming = runtime.gpuOnlyTimingPolicy;
         row.recoveryProbeRemaining = runtime.recoveryProbeRemaining;
+        row.faultKind = runtime.faultKind;
+        row.faultSubmittedFrame = runtime.faultSubmittedFrame;
+        row.compactFollowerPoints = runtime.compactFollowerPoints && runtime.indirectDispatchReady &&
+            (runtime.featureMask & hairgpu::novelty01::Feature_IndirectDispatch) != 0u;
         row.followerReferenceSamples = runtime.groundTruthFollowerSamples;
         row.invalidFollowerReferenceSamples = runtime.groundTruthInvalidFollowerSamples;
         row.counters = runtime.latestCounters.values;
