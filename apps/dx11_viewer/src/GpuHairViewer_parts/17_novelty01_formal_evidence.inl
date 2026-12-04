@@ -391,6 +391,7 @@
 
         Novelty01RuntimeState& runtime = *runtimePointer;
         N01Constants constants = runtime.constants;
+        constants.solverPhase = runtime.sameFollowerReference ? 2u : 0u;
         constants.payloadGeneration = runtime.payloadReadIndex;
         m_context->UpdateSubresource(
             runtime.constantBuffer.Get(), 0u, nullptr, &constants, 0u, 0u);
@@ -528,6 +529,7 @@
         row.gpuOnlyTiming = runtime.gpuOnlyTimingPolicy;
         row.recoveryProbeRemaining = runtime.recoveryProbeRemaining;
         row.faultKind = runtime.faultKind;
+        row.sameFollowerReference = runtime.sameFollowerReference;
         row.faultSubmittedFrame = runtime.faultSubmittedFrame;
         row.compactFollowerPoints = runtime.compactFollowerPoints && runtime.indirectDispatchReady &&
             (runtime.featureMask & hairgpu::novelty01::Feature_IndirectDispatch) != 0u;
