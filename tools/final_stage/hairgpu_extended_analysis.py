@@ -54,7 +54,7 @@ def fault_recovery(current,sources,submitted,detected,required=3):
     return {"status":"INCONCLUSIVE","reason":"no consecutive clean observed partial frames after fault"}
 
 def crossover(rows,pairs):
-    """Measured A12 local-versus-B0 full comparisons, not nominal load floors."""
+    """Measured P local-versus-B0 full comparisons, not nominal load floors."""
     index={(r["arm"],r["scenario"],r["seed"],r["repetition"],r["variant"]):r
            for r in rows if r.get("status")=="OBSERVED"}
     buckets=defaultdict(list)
@@ -72,24 +72,26 @@ def crossover(rows,pairs):
                 or (n.get("counter_coverage_of_partial") or 0)<.25
                 or not finite(pair.get("delta_p95_ms_P_minus_control"))):
             continue
-        buckets[(pair["scenario"],floor)].append((pair["seed"],ratio,pair["delta_p95_ms_P_minus_control"]))
+        controls=p.get("runtime_controls") or {}
+        signature=json.dumps({"source":p.get("source_identity"),"workload":p.get("workload"),"controls":{k:v for k,v in controls.items() if k!="HAIRGPU_N01_DYNAMIC_FLOOR_PERCENT"}},sort_keys=True)
+        buckets[(pair["scenario"],signature,floor)].append((pair["seed"],ratio,pair["delta_p95_ms_P_minus_control"]))
     data=defaultdict(list)
-    for (scenario,floor),items in sorted(buckets.items()):
+    for (scenario,signature,floor),items in sorted(buckets.items()):
         by_seed=defaultdict(list)
         for seed,r,d in items: by_seed[seed].append((r,d))
         if len(by_seed)<3: continue
         means=[(statistics.mean(r for r,d in v),statistics.mean(d for r,d in v)) for v in by_seed.values()]
-        data[scenario].append({"floor_percent":floor,"actual_ratio":statistics.mean(r for r,d in means),
+        data[(scenario,signature)].append({"floor_percent":floor,"actual_ratio":statistics.mean(r for r,d in means),
                                "delta_p95_ms":statistics.mean(d for r,d in means),"independent_seeds":len(means)})
     result={}
-    for scenario,points in data.items():
+    for (scenario,signature),points in data.items():
         points.sort(key=lambda r:r["actual_ratio"])
         brackets=[]
         for a,b in zip(points,points[1:]):
             if a["actual_ratio"]<b["actual_ratio"] and a["delta_p95_ms"]<0<b["delta_p95_ms"]:
                 brackets.append([a["actual_ratio"],b["actual_ratio"]])
-        result[scenario]={"status":"OBSERVED" if brackets else "INCONCLUSIVE","points":points,
-                          "brackets":brackets,"scope":"descriptive P local-route vs B0 full p95 crossover bracket; no extrapolation or automatic threshold change"}
+        result.setdefault(scenario,[]).append({"status":"OBSERVED" if brackets else "INCONCLUSIVE","configuration":json.loads(signature),"points":points,
+                          "brackets":brackets,"scope":"descriptive P local-route vs B0 full p95 crossover bracket; no extrapolation or automatic threshold change"})
     return result
 
 def lod_summary(path, first, stop, stride, cycle=False):

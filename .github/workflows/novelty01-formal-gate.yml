@@ -111,9 +111,10 @@ jobs:
       - name: Exploratory asset native round trip
         shell: pwsh
         run: |
-          & .\bin\Release\HairSystem\HairSystem.exe --export-exploratory-source artifacts/exploratory_native 32 2 32 300 3
+          $assetDir = Join-Path $PWD "artifacts/exploratory_native"
+          & .\bin\Release\HairSystem\HairSystem.exe --export-exploratory-source $assetDir 32 2 32 300 3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .\bin\Release\HairSystem\HairSystem.exe --validate-exploratory-source artifacts/exploratory_native 32 2 32 300 3
+          & .\bin\Release\HairSystem\HairSystem.exe --validate-exploratory-source $assetDir 32 2 32 300 3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Baseline shader self-test

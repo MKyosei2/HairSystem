@@ -2,6 +2,7 @@
 
 #include "hairgpu/AssetIO.h"
 #include "hairgpu/Types.h"
+#include "hairgpu/Validation.h"
 
 #include <windows.h>
 

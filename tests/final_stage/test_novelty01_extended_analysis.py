@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"tools/final_stage"))
-from hairgpu_extended_analysis import power_summary,fault_recovery,crossover
+from hairgpu_extended_analysis import power_summary,fault_recovery,crossover,lod_summary
 
 class ExtendedAnalysisTests(unittest.TestCase):
     def test_power(self):
@@ -24,3 +24,11 @@ class ExtendedAnalysisTests(unittest.TestCase):
         self.assertEqual(fault_recovery(routes,counters,1,True)["status"],"INCONCLUSIVE")
     def test_no_crossover_without_evidence(self):
         self.assertEqual(crossover([],[]),{})
+
+    def test_lod(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"lod.csv"
+            p.write_text("frame,stride,guide_count,follower_count,submitted_instances,vertices_per_strand\n120,4,4000,96000,28000,256\n")
+            self.assertAlmostEqual(lod_summary(p,120,121,4)["draw_ratio_mean"],.28)
+            with self.assertRaises(ValueError):
+                lod_summary(p,120,122,4)
