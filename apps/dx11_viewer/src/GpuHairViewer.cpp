@@ -532,6 +532,8 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
 
     const bool performanceMode =
         m_experimentCase.measurementMode == MeasurementMode::Performance;
+    const bool asyncCounterFeedback = performanceMode &&
+        N01EnvironmentEnabled(L"HAIRGPU_N01_ASYNC_COUNTER_FEEDBACK", false);
 
     if (performanceMode)
     {
@@ -601,10 +603,11 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
                 slot.completionQuery.Get(),
                 &copyCompleted,
                 static_cast<UINT>(sizeof(copyCompleted)),
-                0u);
+                asyncCounterFeedback ? D3D11_ASYNC_GETDATA_DONOTFLUSH : 0u);
             if (completionResult == S_FALSE ||
                 (completionResult == S_OK && !copyCompleted))
             {
+                if (asyncCounterFeedback) continue;
                 SetFatalExperimentFailure(
                     1512u,
                     L"Performance SG-APT serialized readback escaped its frame.");
@@ -623,8 +626,9 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
                 slot.counters.Get(),
                 0u,
                 D3D11_MAP_READ,
-                0u,
+                asyncCounterFeedback ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0u,
                 &mapped);
+            if (asyncCounterFeedback && mapResult == DXGI_ERROR_WAS_STILL_DRAWING) continue;
             if (FAILED(mapResult) || !mapped.pData)
             {
                 if (SUCCEEDED(mapResult) && mapped.pData)
@@ -693,7 +697,7 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
         // Match the former asynchronous controller's effective feedback cadence
         // without carrying any D3D11 staging/query work across frame boundaries.
         const bool feedbackFrame = ((m_globalFrameIndex + 1u) % 2u) == 0u;
-        if (feedbackFrame)
+        if (feedbackFrame && (!asyncCounterFeedback || !runtime->lastFrameUsedFullDynamic))
         {
             HairGpuN01PerformanceCounterReadbackState& state =
                 HairGpuN01PerformanceCounterReadbacks()[this];
@@ -701,6 +705,8 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
 
             if (slot.issued)
             {
+                // Never overwrite or Map an in-flight staging resource.
+                if (asyncCounterFeedback) return;
                 SetFatalExperimentFailure(
                     1512u,
                     L"Performance SG-APT serialized slot was still issued.");
@@ -771,6 +777,13 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
                 slot.counters.Get(),
                 runtime->counters.buffer.Get());
             m_context->End(slot.completionQuery.Get());
+            if (asyncCounterFeedback)
+            {
+                slot.issued = true;
+                slot.ageFrames = 0u;
+                // Normal render/present submits work; next ticks poll without flushing.
+                return;
+            }
             m_context->Flush();
 
             HairGpuAppendFormalDiagnosticCheckpoint(
