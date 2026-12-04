@@ -1,0 +1,74 @@
+"""Synthetic regression fixtures for final evidence; not GPU experiment results."""
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def module(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "tools/final_stage" / (name + ".py"))
+    result = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(result)
+    return result
+
+
+evidence = module("hairgpu_final_evidence")
+runner = module("hairgpu_final_experiment")
+
+
+class FinalEvidenceTests(unittest.TestCase):
+    def test_frame_continuity(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "frames.csv"
+            p.write_text("sourceFrameIndex,frameMilliseconds\n5,10\n6,20\n", encoding="utf-8")
+            result = evidence.read_frames(p, 2)
+            self.assertEqual(result["median"], 15)
+            self.assertEqual(result["budget_ratio"], 0.5)
+            p.write_text("sourceFrameIndex,frameMilliseconds\n5,10\n7,20\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                evidence.read_frames(p, 2)
+
+    def test_delayed_partial_counter_deduplication(self):
+        counters = [0] * 64
+        counters[1] = 42
+        rows = [
+            dict(frame=5, used_full_dynamic=False, counters_valid=False),
+            dict(frame=6, used_full_dynamic=True, counters_valid=True, source_frame=5, counters=counters),
+            dict(frame=7, used_full_dynamic=True, counters_valid=True, source_frame=5, counters=counters),
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "novelty.jsonl"
+            p.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            result = evidence.read_novelty(p, 5, 8)
+            self.assertEqual(result["partial_frames"], 1)
+            self.assertEqual(result["distinct_partial_counter_frames"], 1)
+            self.assertEqual(result["counter_sum"]["static_reuse"], 42)
+            self.assertEqual(result["counter_coverage_of_partial"], 1)
+
+    def test_full_dynamic_is_not_zero_reuse_evidence(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "novelty.jsonl"
+            p.write_text(json.dumps(dict(frame=5, used_full_dynamic=True, counters_valid=False)), encoding="utf-8")
+            result = evidence.read_novelty(p, 5, 6)
+            self.assertIsNone(result["counter_sum"]["static_reuse"])
+            self.assertIsNone(result["counter_coverage_of_partial"])
+
+    def test_bootstrap_does_not_treat_frames_as_runs(self):
+        result = evidence.pair_stats([-2.0, -2.0, -2.0])
+        self.assertEqual(result["bootstrap_ci95"], [-2.0, -2.0])
+        self.assertIsNone(evidence.pair_stats([-2.0])["bootstrap_ci95"])
+
+    def test_plan_controls_are_independent(self):
+        self.assertEqual(len(runner.plan("diagnostic")), 4)
+        self.assertEqual(len(runner.plan("sensitivity")), 10)
+        for arm in runner.plan("sensitivity"):
+            self.assertEqual(arm[-1].count("--payload-percent"), 1)
+        self.assertNotIn("--async-counters", runner.plan("feedback")[0][-1])
+        self.assertIn("--async-counters", runner.plan("feedback")[1][-1])
+
+
+if __name__ == "__main__":
+    unittest.main()
