@@ -4803,6 +4803,27 @@ void N01InjectDesignScenarioCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         }
     }
 
+    // Independently injected lifecycle faults: no detector counter is
+    // incremented here. The normal validator must detect the fault.
+    if ((gScenarioFlags & (64u | 128u)) != 0u && groupIndex == gScenarioTargetGroup)
+    {
+        SegmentGroupCore core = N01ScenarioCores[groupIndex];
+        CoreExtension extension = N01ScenarioExtensions[groupIndex];
+        core.state = N01_STATE_DYNAMIC;
+        core.flags |= N01_CORE_PAYLOAD_VALID;
+        if ((gScenarioFlags & 64u) != 0u)
+            extension.payloadIndex = gPayloadCapacity;
+        else
+        {
+            // Use a valid physical slot but deliberately inconsistent ownership/version.
+            extension.payloadIndex = 0u;
+            extension.payloadVersion ^= 0x5a5a5a5au;
+            extension.topologyVersion ^= 0x5a5a5a5au;
+        }
+        N01ScenarioCores[groupIndex] = core;
+        N01ScenarioExtensions[groupIndex] = extension;
+    }
+
     if ((gScenarioFlags & 32u) != 0u && groupIndex == gScenarioTargetGroup)
     {
         SegmentGroupCore core = N01ScenarioCores[groupIndex];
