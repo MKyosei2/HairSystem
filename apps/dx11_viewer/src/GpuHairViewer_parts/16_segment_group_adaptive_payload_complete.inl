@@ -2480,9 +2480,8 @@
             runtime.fullDynamicHoldFrames = 2u;
         }
 
-        if ((runtime.featureMask &
-             hairgpu::novelty01::Feature_FullDynamicFastPath) != 0u &&
-            runtime.latestCountersValid &&
+        // A12 removes the adaptive optimization, never the safety fallback.
+        if (runtime.latestCountersValid &&
             runtime.latestCounterSourceFrame !=
                 runtime.lastFastPathDecisionSourceFrame)
         {
@@ -2495,7 +2494,8 @@
             decisionCounterValid = true;
             decisionCounterSourceFrame = runtime.latestCounterSourceFrame;
             uint32_t counterReasons = 0u;
-            if (dynamicRatio >= runtime.dynamicRatioThreshold && runtime.recoveryProbeRemaining == 0u)
+            if ((runtime.featureMask & hairgpu::novelty01::Feature_FullDynamicFastPath) != 0u &&
+                dynamicRatio >= runtime.dynamicRatioThreshold && runtime.recoveryProbeRemaining == 0u)
                 counterReasons |= 1u << 7u;
             if (runtime.latestCounters.Get(hairgpu::novelty01::Counter_PayloadOverflow) > 0u) counterReasons |= 1u << 8u;
             if (runtime.latestCounters.Get(hairgpu::novelty01::Counter_FullDynamicRequested) > 0u) counterReasons |= 1u << 9u;
