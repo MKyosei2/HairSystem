@@ -75,6 +75,11 @@ def plan(phase, selected_arm="optimized"):
         return [(f"floor{p:03}", "smoke", "P,A12", "S11,S15", "1", 1,
                  [*ARMS["optimized"], "--dynamic-floor-percent", str(p)])
                 for p in (0, 1, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100)]
+    if phase == "lod":
+        return [(f"lod{s}", "performance", "B0,P", "S01,S15", "1,2,3", 1,
+                 [*ARMS[selected_arm],"--render-lod-stride",str(s)]) for s in (1,2,4)] + [
+                 ("lod_cycle","performance","B0,P","S01,S15","1,2,3",1,
+                  [*ARMS[selected_arm],"--render-lod-stride","1","--render-lod-cycle"])]
     if phase == "power":
         return [("power", "performance", "B0,P", "S01,S11,S15", "1,2,3", 1, ARMS[selected_arm])]
     if phase == "reference":
@@ -119,7 +124,7 @@ def main():
     ap.add_argument("--template", type=Path)
     ap.add_argument("--asset-manifest", type=Path, help="Existing frozen 100k asset bundle manifest.")
     ap.add_argument("--output", required=True, type=Path)
-    ap.add_argument("--phase", choices=("qualification", "dense-qualification", "diagnostic", "sensitivity", "feedback", "ratio", "crossover", "power", "reference", "guide-reference", "follower-trajectory", "fault", "memory", "ablation", "mechanisms", "low-spec", "confirmation"), required=True)
+    ap.add_argument("--phase", choices=("qualification", "dense-qualification", "diagnostic", "sensitivity", "feedback", "ratio", "crossover", "power", "lod", "reference", "guide-reference", "follower-trajectory", "fault", "memory", "ablation", "mechanisms", "low-spec", "confirmation"), required=True)
     ap.add_argument("--arm", choices=tuple(ARMS), default="optimized",
                     help="Provisional confirmation/feedback arm; select using diagnostic results before measuring.")
     ap.add_argument("--dry-run", action="store_true")

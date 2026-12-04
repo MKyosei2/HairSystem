@@ -737,6 +737,8 @@ namespace hairgpu::viewer
             uint32_t requestedDisplayStrandCount = kFixedDisplayStrandCount;
             uint32_t requestedParticlesPerGuide = kFixedParticlesPerStrand;
             uint32_t requestedSolverIterations = kFixedSolverIterations;
+            uint32_t requestedRenderLodStride = 0u;
+            bool requestedRenderLodCycle = false;
             uint32_t presentSyncInterval = 0u;
             uint32_t gpuTimestampDelayFrames = 4u;
             uint32_t scenarioAssertionMinAppliedEvents = 0u;
@@ -1875,6 +1877,7 @@ namespace hairgpu::viewer
         uint64_t m_lastCurrentHairVertexCount = 0u;
         uint64_t m_lastCurrentHairPrimitiveCount = 0u;
         uint32_t m_lastCurrentHairInstanceCount = 0u;
+        std::vector<std::array<uint32_t, 6u>> m_experimentalRenderLodRows;
         uint32_t m_lastTotalDrawCalls = 0u;
         float m_lastGpuFrameMilliseconds = 0.0f;
         float m_lastGpuSimulationMilliseconds = 0.0f;

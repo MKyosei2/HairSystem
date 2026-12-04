@@ -125,6 +125,20 @@ void GpuHairViewer::FillRenderConstants(RenderConstants& constants, const Mat4& 
         constants.renderStrandAlpha = 1.0f;
     }
     constants.renderPadding0 = 0.0f;
+    if (IsExperimentModeEnabled() && m_experimentCase.requestedRenderLodStride != 0u)
+    {
+        uint32_t stride = m_experimentCase.requestedRenderLodStride;
+        if (m_experimentCase.requestedRenderLodCycle)
+        {
+            constexpr uint32_t cycle[] = {1u, 2u, 4u, 2u};
+            const uint32_t frame = m_globalFrameIndex >= m_experimentCase.warmupFrames
+                ? m_globalFrameIndex - m_experimentCase.warmupFrames : 0u;
+            stride = cycle[(frame / 120u) % 4u];
+        }
+        // Spare ABI float, exact for these small integers. Only instanced ribbon
+        // uses it; other shaders retain their original layout and behavior.
+        constants.renderPadding0 = static_cast<float>(stride);
+    }
 }
 
 void GpuHairViewer::SyncActiveSetGpuBuffers()

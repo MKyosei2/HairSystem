@@ -1094,6 +1094,15 @@ return true;
         m_experimentCase.requestedDisplayStrandCount = envUInt(L"HAIRGPU_DISPLAY_STRAND_COUNT", root.UInt({ "display_strand_count" }, 100000u));
         m_experimentCase.requestedParticlesPerGuide = envUInt(L"HAIRGPU_PARTICLES_PER_GUIDE", root.UInt({ "particles_per_guide", "particles_per_strand" }, 128u));
         m_experimentCase.requestedSolverIterations = envUInt(L"HAIRGPU_SOLVER_ITERATIONS", root.UInt({ "solver_iterations" }, 12u));
+        m_experimentCase.requestedRenderLodStride = envUInt(L"HAIRGPU_N01_RENDER_LOD_STRIDE", 0u);
+        m_experimentCase.requestedRenderLodCycle = envBool(L"HAIRGPU_N01_RENDER_LOD_CYCLE", false);
+        const uint32_t lodStride = m_experimentCase.requestedRenderLodStride;
+        if ((lodStride != 0u && lodStride != 1u && lodStride != 2u && lodStride != 4u) ||
+            (m_experimentCase.requestedRenderLodCycle && lodStride == 0u))
+        {
+            m_experimentFailureMessage = L"Invalid exploratory ribbon LOD stride.";
+            return false;
+        }
 
         // Formal 100k contract: all guides must own the same follower count.
         // The canonical layout is 4,000 guides + 96,000 followers

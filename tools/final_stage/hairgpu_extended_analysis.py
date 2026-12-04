@@ -91,3 +91,20 @@ def crossover(rows,pairs):
         result[scenario]={"status":"OBSERVED" if brackets else "INCONCLUSIVE","points":points,
                           "brackets":brackets,"scope":"descriptive P local-route vs B0 full p95 crossover bracket; no extrapolation or automatic threshold change"}
     return result
+
+def lod_summary(path, first, stop, stride, cycle=False):
+    import csv
+    observed=[]
+    with Path(path).open(encoding="utf-8-sig",newline="") as stream:
+        for row in csv.DictReader(stream):
+            f,s,g,n,instances,v=(int(row[k]) for k in ("frame","stride","guide_count","follower_count","submitted_instances","vertices_per_strand"))
+            expected=(1,2,4,2)[((f-first)//120)%4] if cycle else stride
+            if not first<=f<stop or s!=expected or g<1 or n<0 or v<2 or instances!=g+(n+s-1)//s:
+                raise ValueError("invalid observed LOD draw")
+            observed.append((f,s,instances,g+n))
+    if [r[0] for r in observed]!=list(range(first,stop)):
+        raise ValueError("LOD draw evidence missing or repeated")
+    return {"status":"OBSERVED","frames":len(observed),"min_instances":min(r[2] for r in observed),
+            "max_instances":max(r[2] for r in observed),"draw_ratio_mean":statistics.mean(r[2]/r[3] for r in observed),
+            "switches":sum(a[1]!=b[1] for a,b in zip(observed,observed[1:])),
+            "scope":"actual ribbon DrawInstanced submission; full simulation topology remains unchanged"}

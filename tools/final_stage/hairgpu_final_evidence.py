@@ -283,7 +283,7 @@ def verify_manifest(case_dir,case_id,result):
             value = identity.get(key)
             if not isinstance(value,str) or len(value)!=(40 if key=="commit" else 64) or any(c not in "0123456789abcdef" for c in value.lower()):
                 raise ValueError("invalid source identity: "+key)
-        for name in (case_id+"_novelty01.jsonl",case_id+"_n01_buffers.csv",case_id+"_render_cache_stats.json","guide_trajectory.bin","follower_trajectory.bin","applied_input_audit.csv","final_runtime_controls.json"):
+        for name in (case_id+"_novelty01.jsonl",case_id+"_n01_buffers.csv",case_id+"_render_cache_stats.json","guide_trajectory.bin","follower_trajectory.bin","applied_input_audit.csv","final_runtime_controls.json","render_lod.csv"):
             if (case_dir/name).is_file() and name not in seen:
                 raise ValueError("unbound primary evidence: "+name)
     return identity
@@ -340,6 +340,11 @@ def analyze(root):
                     "peakProcessPrivateMiB", "peakDxgiLocalUsageMiB")}
                 from hairgpu_extended_analysis import power_summary
                 record["board_power"] = power_summary(case_dir / (case_id + "_process_memory.jsonl"))
+                controls=case.get("n01_runtime_controls") or {}
+                lod_stride=int(controls.get("HAIRGPU_N01_RENDER_LOD_STRIDE",0))
+                if lod_stride:
+                    from hairgpu_extended_analysis import lod_summary
+                    record["render_lod"]=lod_summary(case_dir/"render_lod.csv",frames["first"],frames["stop"],lod_stride,controls.get("HAIRGPU_N01_RENDER_LOD_CYCLE")=="1")
                 record["status"] = "OBSERVED"
                 key = (record["scenario"], record["seed"], record["repetition"])
                 bucket = group.setdefault(key, {})

@@ -2338,7 +2338,7 @@ def _artifact_manifest(paths: Mapping[str, Path], case: Mapping[str, Any], finge
     run = str(case["run_name"])
     for name in (run+"_novelty01.csv",run+"_novelty01.jsonl",run+"_novelty01_summary.json",
                  run+"_n01_buffers.csv",run+"_render_cache_stats.json","guide_trajectory.bin","follower_trajectory.bin",
-                 "applied_input_audit.csv","final_runtime_controls.json"):
+                 "applied_input_audit.csv","final_runtime_controls.json","render_lod.csv"):
         path = base/name
         if path.is_file():
             artifacts.append({"kind":"sgapt_evidence","path":name,"sizeBytes":path.stat().st_size,"sha256":sha256_file(path)})
