@@ -475,6 +475,7 @@
         bool gpuOnlyTimingPolicy = false;
         bool compactFollowerPoints = false;
         bool sameFollowerReference = false;
+        uint32_t forcedDynamicFloorPercent = 0u;
         uint32_t faultKind = 0u;
         uint32_t faultSubmittedFrame = 0xffffffffu;
         uint64_t renderCacheAllocatedBytes = 0u;
@@ -673,6 +674,7 @@
             uint32_t faultSubmittedFrame = 0xffffffffu;
             bool compactFollowerPoints = false;
             bool sameFollowerReference = false;
+            uint32_t forcedDynamicFloorPercent = 0u;
             std::array<uint32_t, hairgpu::novelty01::kCounterCount> counters = {};
             uint64_t groundTruthSamples = 0u;
             uint64_t followerReferenceSamples = 0u;
@@ -732,7 +734,7 @@
                         "decision_counter_source_frame,decision_counter_valid,counters_valid,"
                         "group_count,block_count,payload_capacity,groups_per_block,initialization_count,"
                         "runtime_flags,dynamic_ratio_threshold,gpu_only_timing,recovery_probe_remaining,"
-                        "follower_reference_samples,invalid_follower_reference_samples,fault_kind,fault_submitted_frame,compact_follower_points,same_follower_reference\n";
+                        "follower_reference_samples,invalid_follower_reference_samples,fault_kind,fault_submitted_frame,compact_follower_points,same_follower_reference,forced_dynamic_floor_percent\n";
                     for (const FormalTelemetryRow& row : formalTelemetryRows)
                     {
                         csv <<
@@ -754,7 +756,7 @@
                              (row.decisionCounterValid ? 1u : 0u) << ',' <<
                              (row.countersValid ? 1u : 0u) << ',' << row.groupCount << ',' << row.blockCount << ',' <<
                              row.payloadCapacity << ',' << row.groupsPerBlock << ',' << row.initializationCount << ',' <<
-                             row.runtimeFlags << ',' << row.dynamicRatioThreshold << ',' << (row.gpuOnlyTiming ? 1u : 0u) << ',' << row.recoveryProbeRemaining << ',' << row.followerReferenceSamples << ',' << row.invalidFollowerReferenceSamples << ',' << row.faultKind << ',' << row.faultSubmittedFrame << ',' << (row.compactFollowerPoints ? 1u : 0u) << ',' << (row.sameFollowerReference ? 1u : 0u) << '\n';
+                             row.runtimeFlags << ',' << row.dynamicRatioThreshold << ',' << (row.gpuOnlyTiming ? 1u : 0u) << ',' << row.recoveryProbeRemaining << ',' << row.followerReferenceSamples << ',' << row.invalidFollowerReferenceSamples << ',' << row.faultKind << ',' << row.faultSubmittedFrame << ',' << (row.compactFollowerPoints ? 1u : 0u) << ',' << (row.sameFollowerReference ? 1u : 0u) << ',' << row.forcedDynamicFloorPercent << '\n';
                     }
                 }
 
@@ -788,6 +790,7 @@
                             ",\"fault_kind\":" << row.faultKind << ",\"fault_submitted_frame\":" << row.faultSubmittedFrame <<
                             ",\"compact_follower_points\":" << (row.compactFollowerPoints ? "true" : "false") <<
                             ",\"same_follower_reference\":" << (row.sameFollowerReference ? "true" : "false") <<
+                            ",\"forced_dynamic_floor_percent\":" << row.forcedDynamicFloorPercent <<
                             ",\"ground_truth\":{\"samples\":" << row.groundTruthSamples <<
                             ",\"false_static\":" << row.falseStaticSamples <<
                             ",\"false_dynamic\":" << row.falseDynamicSamples <<
@@ -1029,6 +1032,14 @@
         {
             SetFatalExperimentFailure(1519u, L"Same-equation follower reference requires Quality resources.");
             return false;
+        }
+        const std::wstring floorText = GetEnvironmentVariableString(L"HAIRGPU_N01_DYNAMIC_FLOOR_PERCENT");
+        if (!floorText.empty())
+        {
+            wchar_t* end = nullptr;
+            const unsigned long value = std::wcstoul(floorText.c_str(), &end, 10);
+            if (end != floorText.c_str() && *end == L'\0' && value <= 100ul)
+                runtime->forcedDynamicFloorPercent = static_cast<uint32_t>(value);
         }
         const std::wstring fault = GetEnvironmentVariableString(L"HAIRGPU_N01_FAULT");
         if (fault == L"invalid-index") runtime->faultKind = 64u;
@@ -2456,6 +2467,11 @@
         constants.scenarioTick = m_simulationTickIndex;
         constants.scenarioFlags = runtime.scenarioFlags;
         constants.scenarioTargetGroup = runtime.scenarioTargetGroup;
+        if (runtime.forcedDynamicFloorPercent > 0u && runtime.faultKind == 0u)
+        {
+            constants.scenarioFlags |= 256u;
+            constants.scenarioTargetGroup = static_cast<uint32_t>((static_cast<uint64_t>(runtime.groupCount) * runtime.forcedDynamicFloorPercent + 99u) / 100u);
+        }
         constants.useSdfCollider = m_colliders.sdfGrids.empty() ? 0u : 1u;
         constants.sdfValueCount = m_colliders.sdfGrids.empty()
             ? 0u
@@ -3004,7 +3020,7 @@
             constants.scenarioTargetGroup = runtime.groupCount / 2u;
             runtime.faultSubmittedFrame = m_globalFrameIndex;
         }
-        if (constants.scenarioFlags != 0u && runtime.injectDesignScenarioCS)
+        if ((constants.scenarioFlags & 255u) != 0u && runtime.injectDesignScenarioCS)
         {
             updateConstants(0u, 0u, 0u);
             ID3D11UnorderedAccessView* scenarioUavs[6] =
