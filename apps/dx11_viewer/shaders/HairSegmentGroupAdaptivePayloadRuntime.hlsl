@@ -4433,7 +4433,11 @@ void N01PropagateFollowerRenderRangesCS(
         follow.parentGuide >= 0 &&
         uint(follow.parentGuide) < gGuideCount;
 
-    if (!dependencyValid)
+    // The independently executed all-update reference must reconstruct
+    // every follower even if a parent happened to produce a clean range.
+    const bool allUpdateReference = (gScenarioFlags & 256u) != 0u &&
+                                    gScenarioTargetGroup == gGroupCount;
+    if (!dependencyValid || allUpdateReference)
     {
         followerRange.segmentBegin = 0u;
         followerRange.segmentEnd =

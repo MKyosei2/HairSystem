@@ -45,6 +45,9 @@ def plan(phase, selected_arm="optimized"):
     if phase == "dense-qualification":
         return [(name, "smoke", "B0,P", "S01,S11,S15,S17", "1", 1, ARMS[name])
                 for name in ("optimized", "qualified")]
+    if phase == "follower-trajectory":
+        return [("follower_trajectory", "smoke", "P,A12", "S01,S11,S15", "1,2,3", 1,
+                 [*ARMS["qualified"], "--guide-trajectory", "--follower-trajectory"])]
     if phase == "guide-reference":
         return [("trajectory", "smoke", "P,A12", "S01,S08,S11,S14,S15,S16", "1,2,3", 1,
                  [*ARMS["qualified"], "--guide-trajectory"])]
@@ -116,7 +119,7 @@ def main():
     ap.add_argument("--template", type=Path)
     ap.add_argument("--asset-manifest", type=Path, help="Existing frozen 100k asset bundle manifest.")
     ap.add_argument("--output", required=True, type=Path)
-    ap.add_argument("--phase", choices=("qualification", "dense-qualification", "diagnostic", "sensitivity", "feedback", "ratio", "crossover", "power", "reference", "guide-reference", "fault", "memory", "ablation", "mechanisms", "low-spec", "confirmation"), required=True)
+    ap.add_argument("--phase", choices=("qualification", "dense-qualification", "diagnostic", "sensitivity", "feedback", "ratio", "crossover", "power", "reference", "guide-reference", "follower-trajectory", "fault", "memory", "ablation", "mechanisms", "low-spec", "confirmation"), required=True)
     ap.add_argument("--arm", choices=tuple(ARMS), default="optimized",
                     help="Provisional confirmation/feedback arm; select using diagnostic results before measuring.")
     ap.add_argument("--dry-run", action="store_true")

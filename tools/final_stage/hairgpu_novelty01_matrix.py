@@ -1249,6 +1249,7 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                 "HAIRGPU_N01_REBASE_HISTORY": "1" if getattr(args, "rebase_history", False) else "0",
                 "HAIRGPU_N01_STRICT_CAPACITY": "1" if getattr(args, "strict_capacity", False) else "0",
                 "HAIRGPU_N01_GUIDE_TRAJECTORY": "1" if getattr(args, "guide_trajectory", False) else "0",
+                "HAIRGPU_N01_FOLLOWER_TRAJECTORY": "1" if getattr(args, "follower_trajectory", False) else "0",
                 "HAIRGPU_N01_RECOVERY_FRAMES": str(getattr(args, "recovery_frames", 0)),
                 "HAIRGPU_N01_SPARSE_RENDER": "1" if getattr(args, "sparse_render", False) else "0",
                 "HAIRGPU_N01_DIRECT_FULL_RENDER": "1" if getattr(args, "direct_full_render", False) else "0",
@@ -1434,6 +1435,7 @@ def main() -> int:
     parser.add_argument("--dense-payload", action="store_true")
     parser.add_argument("--rebase-history", action="store_true")
     parser.add_argument("--strict-capacity", action="store_true")
+    parser.add_argument("--follower-trajectory", action="store_true")
     parser.add_argument("--guide-trajectory", action="store_true", help="Independent quality P/A12 runs: all Guide candidates forced dynamic in A12; no legacy reference.")
     parser.add_argument("--compact-follower-points", action="store_true")
     parser.add_argument("--same-follower-reference", action="store_true")
@@ -1443,6 +1445,8 @@ def main() -> int:
     parser.add_argument("--decision-audit", action="store_true",
                         help="Record route-decision evidence separately from the formal gate.")
     args = parser.parse_args()
+    if args.follower_trajectory and not args.guide_trajectory:
+        parser.error("follower trajectory requires --guide-trajectory")
     if args.guide_trajectory and (args.profile not in {"smoke", "pilot"} or set(parse_csv_values(args.variants, ALL_VARIANTS)) != {"P", "A12"} or args.payload_percent != 100 or not args.strict_capacity or not args.applied_input_audit or args.fault or args.same_follower_reference or args.dynamic_floor_percent):
         parser.error("guide trajectory requires P,A12, smoke/pilot, full capacity, strict admission, applied input audit and no other fault/reference/floor controls")
     if args.same_follower_reference and (args.profile not in {"smoke", "pilot", "formal"} or args.variants != "P"):

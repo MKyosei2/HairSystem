@@ -475,6 +475,9 @@
         bool gpuOnlyTimingPolicy = false;
         bool rebaseHistory = false;
         bool captureGuideTrajectory = false;
+        bool captureFollowerTrajectory = false;
+        bool followerTrajectoryStarted = false;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> followerTrajectoryStaging;
         bool trajectoryStarted = false;
         Microsoft::WRL::ComPtr<ID3D11Buffer> trajectoryStaging;
         bool strictCapacityAdmission = false;
@@ -1063,6 +1066,12 @@
         runtime->gpuOnlyTimingPolicy = N01EnvironmentEnabled(L"HAIRGPU_N01_GPU_ONLY_TIMING", false);
         runtime->rebaseHistory = N01EnvironmentEnabled(L"HAIRGPU_N01_REBASE_HISTORY", false);
         runtime->captureGuideTrajectory = N01EnvironmentEnabled(L"HAIRGPU_N01_GUIDE_TRAJECTORY", false);
+        runtime->captureFollowerTrajectory = N01EnvironmentEnabled(L"HAIRGPU_N01_FOLLOWER_TRAJECTORY", false);
+        if (runtime->captureFollowerTrajectory && !runtime->captureGuideTrajectory)
+        {
+            SetFatalExperimentFailure(1530u, L"Follower trajectory requires the independent Guide trajectory quality run.");
+            return false;
+        }
         if (runtime->captureGuideTrajectory && m_experimentCase.measurementMode != MeasurementMode::Quality)
         {
             SetFatalExperimentFailure(1524u, L"Guide trajectory capture is restricted to independent Quality runs.");

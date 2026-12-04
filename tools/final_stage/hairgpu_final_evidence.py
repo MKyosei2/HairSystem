@@ -283,7 +283,7 @@ def verify_manifest(case_dir,case_id,result):
             value = identity.get(key)
             if not isinstance(value,str) or len(value)!=(40 if key=="commit" else 64) or any(c not in "0123456789abcdef" for c in value.lower()):
                 raise ValueError("invalid source identity: "+key)
-        for name in (case_id+"_novelty01.jsonl",case_id+"_n01_buffers.csv",case_id+"_render_cache_stats.json","guide_trajectory.bin","applied_input_audit.csv","final_runtime_controls.json"):
+        for name in (case_id+"_novelty01.jsonl",case_id+"_n01_buffers.csv",case_id+"_render_cache_stats.json","guide_trajectory.bin","follower_trajectory.bin","applied_input_audit.csv","final_runtime_controls.json"):
             if (case_dir/name).is_file() and name not in seen:
                 raise ValueError("unbound primary evidence: "+name)
     return identity
@@ -322,6 +322,8 @@ def analyze(root):
                 record["runtime_controls"] = case.get("n01_runtime_controls")
                 record["quality_gate_passed"] = (result.get("result") or {}).get("qualityGatePassed")
                 record["trajectory_path"] = str(case_dir/"guide_trajectory.bin") if (case_dir/"guide_trajectory.bin").is_file() else None
+                record["follower_trajectory_path"] = str(case_dir/"follower_trajectory.bin") if (case_dir/"follower_trajectory.bin").is_file() else None
+                record["workload"] = {k:case.get(k) for k in ("guide_strand_count","follower_strand_count","display_strand_count","particles_per_guide","exploratory_generation")}
                 frames = read_frames(case_dir / (case_id + "_frames.csv"), int(case["measurement_frames"]))
                 record["performance"] = frames
                 actual_inputs = read_applied_inputs(case_dir / "applied_input_audit.csv", frames["first"], frames["stop"])
@@ -370,7 +372,28 @@ def analyze(root):
                             raise ValueError("reference route or actual input parity not qualified")
                         from hairgpu_guide_trajectory import compare
                         traj = compare(p["trajectory_path"],other["trajectory_path"],p["performance"]["first"],p["performance"]["stop"])
-                        trajectories.append({"proposal":p["case"],"reference":other["case"],"arm":p["arm"],"seed":key[1],"scenario":key[0],"status":"OBSERVED",**traj})
+                        trajectory={"proposal":p["case"],"reference":other["case"],"arm":p["arm"],"seed":key[1],"scenario":key[0],"status":"OBSERVED",**traj}
+                        if p.get("follower_trajectory_path") and other.get("follower_trajectory_path"):
+                            try:
+                                n=other["novelty"]
+                                followers=int(other["workload"]["follower_strand_count"])
+                                particles=int(other["workload"]["particles_per_guide"])
+                                observed=n["distinct_partial_counter_frames"]
+                                writes=(n.get("counter_sum") or {}).get("follower_written")
+                                if observed<5 or (n.get("counter_coverage_of_partial") or 0)<.25 or writes!=observed*followers*(particles-1):
+                                    raise ValueError("full follower writes not verified on observed reference frames")
+                                ftraj=compare(p["follower_trajectory_path"],other["follower_trajectory_path"],p["performance"]["first"],p["performance"]["stop"])
+                                for sample in ftraj["samples"]:
+                                    if sample["guides"]!=min(128,followers) or sample["particles_per_guide"]!=particles:
+                                        raise ValueError("follower sampling layout mismatch")
+                                    sample_index=sample.pop("worst_guide")
+                                    sample["worst_follower_index"]=sample_index*followers//sample["guides"] if sample_index is not None else None
+                                    sample["sampled_strands"]=sample.pop("guides")
+                                trajectory["follower_trajectory"]={"status":"OBSERVED",**ftraj,"population":followers,
+                                    "scope":"128 stratified follower strands (or all when fewer); positions and velocities; independent reference, observed write coverage only"}
+                            except (ValueError,OSError,KeyError,TypeError) as exc:
+                                trajectory["follower_trajectory"]={"status":"INCONCLUSIVE","reason":str(exc)}
+                        trajectories.append(trajectory)
                     except (ValueError,OSError,KeyError) as exc:
                         trajectories.append({"proposal":p["case"],"reference":other["case"],"status":"INCONCLUSIVE","reason":str(exc)})
                 pairs.append({"arm": p["arm"], "profile": p["profile"], "scenario": key[0],

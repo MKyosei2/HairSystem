@@ -535,6 +535,81 @@
             return;
         }
         runtime->trajectoryStarted = true;
+        if (!runtime->captureFollowerTrajectory) return;
+
+        // Deterministic stratified sample of actual follower strands, all points
+        // and both time levels, in a distinct quality-only evidence stream.
+        const uint32_t followers = m_asset.followerStrandCount;
+        const uint32_t sampleCount = std::min<uint32_t>(128u, followers);
+        const uint32_t particles = m_asset.particlesPerStrand;
+        if (sampleCount == 0u || particles == 0u)
+        {
+            SetFatalExperimentFailure(1531u, L"Follower trajectory requires followers.");
+            return;
+        }
+        const UINT strandBytes = particles * sizeof(GpuParticle);
+        const UINT sampleBytes = sampleCount * strandBytes;
+        if (!runtime->followerTrajectoryStaging)
+        {
+            D3D11_BUFFER_DESC desc = {};
+            desc.ByteWidth = sampleBytes;
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(m_device->CreateBuffer(&desc, nullptr, &runtime->followerTrajectoryStaging)))
+            {
+                SetFatalExperimentFailure(1532u, L"Follower trajectory staging creation failed.");
+                return;
+            }
+        }
+        const auto followerPath = dir / L"follower_trajectory.bin";
+        if (!runtime->followerTrajectoryStarted && std::filesystem::exists(followerPath))
+        {
+            SetFatalExperimentFailure(1533u, L"Follower trajectory output already exists.");
+            return;
+        }
+        std::ofstream followerOut(followerPath, std::ios::binary | std::ios::app);
+        const uint32_t followerHeader[5] = {0x47545231u, m_globalFrameIndex,
+            sampleCount * particles, particles, sampleCount};
+        followerOut.write(reinterpret_cast<const char*>(followerHeader), sizeof(followerHeader));
+        const auto captureFollowers = [&](ID3D11Buffer* source) -> bool
+        {
+            if (!source || !followerOut) return false;
+            D3D11_BUFFER_DESC desc = {};
+            source->GetDesc(&desc);
+            N01UnbindCompute(m_context.Get());
+            for (uint32_t i = 0u; i < sampleCount; ++i)
+            {
+                const uint64_t follower = static_cast<uint64_t>(i) * followers / sampleCount;
+                const uint64_t start = (static_cast<uint64_t>(m_asset.guideStrandCount) + follower) * strandBytes;
+                if (start + strandBytes > desc.ByteWidth) return false;
+                D3D11_BOX box = {};
+                box.left = static_cast<UINT>(start);
+                box.right = box.left + strandBytes;
+                box.bottom = 1u;
+                box.back = 1u;
+                m_context->CopySubresourceRegion(runtime->followerTrajectoryStaging.Get(), 0u,
+                    i * strandBytes, 0u, 0u, source, 0u, &box);
+            }
+            D3D11_MAPPED_SUBRESOURCE mapped = {};
+            if (FAILED(m_context->Map(runtime->followerTrajectoryStaging.Get(), 0u, D3D11_MAP_READ, 0u, &mapped))) return false;
+            const bool valid = mapped.pData != nullptr;
+            if (valid) followerOut.write(static_cast<const char*>(mapped.pData), sampleBytes);
+            m_context->Unmap(runtime->followerTrajectoryStaging.Get(), 0u);
+            return valid && static_cast<bool>(followerOut);
+        };
+        if (!captureFollowers(m_positions[m_currentBufferIndex].buffer.Get()) ||
+            !captureFollowers(m_previousPositions[m_currentBufferIndex].buffer.Get()))
+        {
+            SetFatalExperimentFailure(1534u, L"Follower trajectory capture failed.");
+            return;
+        }
+        followerOut.flush();
+        if (!followerOut)
+        {
+            SetFatalExperimentFailure(1535u, L"Follower trajectory output failed.");
+            return;
+        }
+        runtime->followerTrajectoryStarted = true;
     }
 
     void GpuHairViewer::WriteNovelty01FormalTelemetry()

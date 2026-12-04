@@ -2337,7 +2337,7 @@ def _artifact_manifest(paths: Mapping[str, Path], case: Mapping[str, Any], finge
     base = paths["frames"].parent
     run = str(case["run_name"])
     for name in (run+"_novelty01.csv",run+"_novelty01.jsonl",run+"_novelty01_summary.json",
-                 run+"_n01_buffers.csv",run+"_render_cache_stats.json","guide_trajectory.bin",
+                 run+"_n01_buffers.csv",run+"_render_cache_stats.json","guide_trajectory.bin","follower_trajectory.bin",
                  "applied_input_audit.csv","final_runtime_controls.json"):
         path = base/name
         if path.is_file():
