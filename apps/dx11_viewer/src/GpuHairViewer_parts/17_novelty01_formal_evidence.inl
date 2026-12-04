@@ -522,6 +522,7 @@
         row.runtimeFlags = runtime.constants.runtimeFlags;
         row.dynamicRatioThreshold = runtime.dynamicRatioThreshold;
         row.gpuOnlyTiming = runtime.gpuOnlyTimingPolicy;
+        row.recoveryProbeRemaining = runtime.recoveryProbeRemaining;
         row.counters = runtime.latestCounters.values;
         row.groundTruthSamples = runtime.formalAggregate.sampleCount;
         row.falseStaticSamples = runtime.formalAggregate.falseStaticCount;
