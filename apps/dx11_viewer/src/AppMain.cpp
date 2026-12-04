@@ -147,6 +147,58 @@ namespace
         return output.good();
     }
 
+    bool WriteExploratoryTopology(const std::filesystem::path& outputPath, uint32_t guides, uint32_t followers, uint32_t particles)
+    {
+        const uint32_t blocksPerGuide =
+            ((particles - 1u) + kGroupsPerBlock - 1u) / kGroupsPerBlock;
+        const uint64_t totalGroups64 =
+            static_cast<uint64_t>(guides) * (particles - 1u);
+        const uint64_t totalBlocks64 =
+            static_cast<uint64_t>(guides) * blocksPerGuide;
+        if (totalGroups64 > std::numeric_limits<uint32_t>::max() ||
+            totalBlocks64 > std::numeric_limits<uint32_t>::max())
+        {
+            return false;
+        }
+
+        std::vector<CanonicalGuideTopologyRecord> records;
+        records.reserve(guides);
+        for (uint32_t guide = 0u; guide < guides; ++guide)
+        {
+            CanonicalGuideTopologyRecord record;
+            record.guideIndex = guide;
+            record.firstGroup = guide * (particles - 1u);
+            record.groupCount = (particles - 1u);
+            record.firstBlock = guide * blocksPerGuide;
+            record.blockCount = blocksPerGuide;
+            records.push_back(record);
+        }
+
+        CanonicalTopologyHeader header;
+        std::memcpy(header.magic, kTopologyMagic, sizeof(kTopologyMagic));
+        header.formatVersion = 1u;
+        header.guideStrandCount = guides;
+        header.followerStrandCount = guides * followers;
+        header.displayStrandCount = (guides * (followers + 1u));
+        header.particlesPerStrand = particles;
+        header.groupsPerGuide = (particles - 1u);
+        header.groupsPerBlock = kGroupsPerBlock;
+        header.guideGroupCount = static_cast<uint32_t>(totalGroups64);
+        header.blockCount = static_cast<uint32_t>(totalBlocks64);
+        header.topologyHash = Fnv1a64(records.data(), records.size() * sizeof(records.front()));
+
+        std::ofstream output(outputPath, std::ios::binary | std::ios::trunc);
+        if (!output)
+        {
+            return false;
+        }
+        output.write(reinterpret_cast<const char*>(&header), sizeof(header));
+        output.write(reinterpret_cast<const char*>(records.data()),
+                     static_cast<std::streamsize>(records.size() * sizeof(records.front())));
+        output.flush();
+        return output.good();
+    }
+
     bool WriteGeneratorSettings(const std::filesystem::path& outputPath)
     {
         std::ofstream output(outputPath, std::ios::binary | std::ios::trunc);
@@ -321,6 +373,76 @@ namespace
         const int validationResult = ValidateCanonicalFrozenSource(outputDirectory);
         return validationResult == 0 ? 0 : 70 + validationResult;
     }
+    // Separate CPU-only exploratory export/validation. Do not relax canonical export.
+    int ExploratoryFrozenSource(bool generate)
+    {
+        if (__argc != 7) return 64;
+        uint32_t values[4] = {};
+        for (int i = 0; i < 4; ++i)
+        {
+            wchar_t* end = nullptr;
+            const unsigned long n = std::wcstoul(__wargv[i + 3], &end, 10);
+            if (end == __wargv[i + 3] || *end != L'\0' || n > 100000u) return 64;
+            values[i] = static_cast<uint32_t>(n);
+        }
+        const uint32_t guides = values[0], followers = values[1], particles = values[2], lengthMm = values[3];
+        const uint64_t strands = static_cast<uint64_t>(guides) * (followers + 1u);
+        if (guides < 1u || guides > 4000u || followers < 1u || followers > 64u ||
+            particles < 8u || particles > 128u || strands > 100000u ||
+            strands * particles > 12800000u || lengthMm < 50u || lengthMm > 1500u) return 64;
+        const std::filesystem::path root(__wargv[2]);
+        const auto assetPath = root / L"exploratory.hairbin";
+        const auto topologyPath = root / L"exploratory_topology.bin";
+        const auto settingsPath = root / L"generator_settings.json";
+        std::string error;
+        if (generate)
+        {
+            std::error_code ec;
+            if (!std::filesystem::create_directories(root, ec) || ec) return 65;
+            hairgpu::SetSampleMaskOverridePaths(nullptr, nullptr);
+            hairgpu::SetSampleMaskSourceMode(hairgpu::SampleMaskSourceMode::Procedural);
+            const auto asset = hairgpu::BuildSampleHybridHairAsset(guides, followers, particles,
+                static_cast<float>(lengthMm) / (1000.0f * static_cast<float>(particles - 1u)));
+            if (!hairgpu::SaveHairAssetToHairBinary(assetPath, asset, error) ||
+                !WriteExploratoryTopology(topologyPath, guides, followers, particles)) return 67;
+            std::ofstream out(settingsPath);
+            out << "{\"schemaVersion\":\"sgapt-exploratory-generator-v1\",\"guideStrandCount\":" << guides
+                << ",\"followersPerGuide\":" << followers << ",\"displayStrandCount\":" << strands
+                << ",\"particlesPerStrand\":" << particles << ",\"referenceLengthMm\":" << lengthMm
+                << ",\"solverIterations\":6,\"groupsPerBlock\":32}\n";
+            out.close();
+            if (!out) return 69;
+        }
+        hairgpu::HairAsset asset;
+        if (!hairgpu::LoadHairAssetFromHairBinary(assetPath, asset, error) ||
+            asset.guideStrandCount != guides || asset.followerStrandCount != guides * followers ||
+            asset.particlesPerStrand != particles || asset.strands.size() != strands ||
+            asset.restPoints.size() != strands * particles ||
+            asset.pointWidths.size() != asset.restPoints.size() ||
+            asset.followData.size() != strands || asset.rootBindings.size() != strands) return 72;
+        const auto report = hairgpu::ValidateHairAsset(asset);
+        if (!report.valid || report.invalidGuidePrefixCount || report.invalidFollowerSuffixCount) return 72;
+        std::ifstream in(topologyPath, std::ios::binary);
+        CanonicalTopologyHeader header;
+        const uint32_t groups = particles - 1u, blocks = (groups + kGroupsPerBlock - 1u) / kGroupsPerBlock;
+        if (!in.read(reinterpret_cast<char*>(&header), sizeof(header)) ||
+            std::memcmp(header.magic, kTopologyMagic, sizeof(kTopologyMagic)) != 0 ||
+            header.formatVersion != 1u || header.guideStrandCount != guides ||
+            header.followerStrandCount != guides * followers || header.displayStrandCount != strands ||
+            header.particlesPerStrand != particles || header.groupsPerGuide != groups ||
+            header.groupsPerBlock != kGroupsPerBlock || header.guideGroupCount != guides * groups ||
+            header.blockCount != guides * blocks) return 74;
+        std::vector<CanonicalGuideTopologyRecord> records(guides);
+        if (!in.read(reinterpret_cast<char*>(records.data()), static_cast<std::streamsize>(records.size() * sizeof(records.front()))) ||
+            Fnv1a64(records.data(), records.size() * sizeof(records.front())) != header.topologyHash) return 75;
+        for (uint32_t i = 0; i < guides; ++i)
+            if (records[i].guideIndex != i || records[i].firstGroup != i * groups ||
+                records[i].groupCount != groups || records[i].firstBlock != i * blocks ||
+                records[i].blockCount != blocks) return 76;
+        in.peek();
+        return in.eof() && std::filesystem::is_regular_file(settingsPath) ? 0 : 77;
+    }
+
     struct LocalDebugCaptureOptions
     {
         bool enabled = false;
@@ -998,6 +1120,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
     }
 
     SetCurrentDirectoryW(exeDir.c_str());
+
+    if (ArgumentEquals(1, L"--export-exploratory-source")) return ExploratoryFrozenSource(true);
+    if (ArgumentEquals(1, L"--validate-exploratory-source")) return ExploratoryFrozenSource(false);
 
     if (ArgumentEquals(1, L"--export-frozen-source"))
     {

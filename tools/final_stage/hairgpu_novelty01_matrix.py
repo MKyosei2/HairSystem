@@ -89,6 +89,7 @@ PROFILE_SETTINGS: dict[str, dict[str, Any]] = {
         "repetitions": 1,
         "default_seeds": (1,),
     },
+    "exploratory": {"warmup_frames": 120, "measurement_frames": 600, "measurement_mode": "performance", "ground_truth": False, "repetitions": 1, "default_seeds": (1,2,3)},
     "pilot": {
         "warmup_frames": 300,
         "measurement_frames": 1800,
@@ -1207,6 +1208,16 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
             contract=contract,
             hardware_profile_contract=hardware_profile_contract,
         )
+        if args.profile == "exploratory":
+            from hairgpu_exploratory_asset import validate_generation, VERSION
+            manifest = load_json(Path(template["asset_manifest"]))
+            if manifest.get("manifestVersion") != VERSION:
+                raise ValueError("Exploratory profile requires separate exploratory manifest")
+            g = validate_generation(manifest["generation"])
+            case.update(exploratory_generation=g, guide_strand_count=g["primaryGuideStrandCount"],
+                        display_strand_count=g["displayStrandCount"], followers_per_guide=g["followersPerGuide"],
+                        follower_strand_count=g["displayStrandCount"]-g["primaryGuideStrandCount"],
+                        particles_per_guide=g["particlesPerGuide"], allowed_asset_source_branches=[manifest["sourceBranch"]])
         case_output = output / case["case_id"]
         scenario_input = materialize_seeded_timeline(
             case,

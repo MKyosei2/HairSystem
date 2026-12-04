@@ -1098,7 +1098,16 @@ return true;
         // Formal 100k contract: all guides must own the same follower count.
         // The canonical layout is 4,000 guides + 96,000 followers
         // (24 followers per guide) = exactly 100,000 displayed strands.
-        if (m_experimentCase.requestedDisplayStrandCount != 100000u)
+        const bool exploratory = GetEnvironmentVariableString(L"HAIRGPU_EXPLORATORY_WORKLOAD") == L"1";
+        if (exploratory && (m_experimentCase.requestedGuideCount > 4000u ||
+            m_experimentCase.requestedDisplayStrandCount > 100000u ||
+            m_experimentCase.requestedParticlesPerGuide < 8u || m_experimentCase.requestedParticlesPerGuide > 128u ||
+            static_cast<uint64_t>(m_experimentCase.requestedDisplayStrandCount) * m_experimentCase.requestedParticlesPerGuide > 12800000u))
+        {
+            m_experimentFailureMessage = L"Exploratory workload exceeds supported bounds.";
+            return false;
+        }
+        if (!exploratory && m_experimentCase.requestedDisplayStrandCount != 100000u)
         {
             m_experimentFailureMessage = L"Formal evaluation requires exactly 100,000 displayed strands.";
             return false;
