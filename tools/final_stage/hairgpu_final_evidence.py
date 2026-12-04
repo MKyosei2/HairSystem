@@ -123,6 +123,22 @@ def pair_stats(deltas):
             "unit": "paired run; not individual frames"}
 
 
+def read_applied_inputs(path, first, stop):
+    if not path.is_file():
+        return None
+    rows = {}
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            frame = int(row["frame"])
+            if frame in rows:
+                raise ValueError("duplicate actual input frame")
+            rows[frame] = tuple(int(row[key]) for key in (
+                "scalp_count", "scalp_hash", "force_hash", "collider_hash"))
+    if not all(frame in rows for frame in range(first, stop)):
+        raise ValueError("actual input audit does not cover measured frame range")
+    return {frame - first: rows[frame] for frame in range(first, stop)}
+
+
 def difference(left, right, key):
     a, b = left.get(key), right.get(key)
     return a - b if a is not None and b is not None else None
@@ -154,6 +170,8 @@ def analyze(root):
                 case = load(case_dir / (case_id + "_case.json"))
                 frames = read_frames(case_dir / (case_id + "_frames.csv"), int(case["measurement_frames"]))
                 record["performance"] = frames
+                actual_inputs = read_applied_inputs(case_dir / "applied_input_audit.csv", frames["first"], frames["stop"])
+                record["applied_input_audit_frames"] = len(actual_inputs) if actual_inputs is not None else None
                 novelty = case_dir / (case_id + "_novelty01.jsonl")
                 if novelty.is_file():
                     record["novelty"] = read_novelty(novelty, frames["first"], frames["stop"])
@@ -167,7 +185,7 @@ def analyze(root):
                 if record["variant"] in bucket:
                     raise ValueError("duplicate comparison variant")
                 bucket[record["variant"]] = (record, result.get("physicalScenarioInputSha256"),
-                                              result.get("scenarioInputSha256"))
+                                              result.get("scenarioInputSha256"), actual_inputs)
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 record["status"] = "INVALID"
                 record["reason"] = str(exc)
@@ -175,20 +193,23 @@ def analyze(root):
         for key, bucket in group.items():
             if "P" not in bucket:
                 continue
-            p, ph, th = bucket["P"]
-            for variant, (other, oh, ot) in bucket.items():
+            p, ph, th, pa = bucket["P"]
+            for variant, (other, oh, ot, oa) in bucket.items():
                 if variant == "P" or other["status"] != "OBSERVED" or p["status"] != "OBSERVED":
                     continue
                 if not ph or not th or ph != oh or th != ot:
                     errors.append(f"{p['case']} vs {other['case']}: input contract mismatch")
                     continue
+                applied_mismatches = (sum(pa.get(i) != oa.get(i) for i in set(pa) | set(oa))
+                                      if pa is not None and oa is not None else None)
                 pairs.append({"arm": p["arm"], "profile": p["profile"], "scenario": key[0],
                               "seed": key[1], "repetition": key[2], "control": variant,
                               "delta_p95_ms_P_minus_control": p["performance"]["p95"] - other["performance"]["p95"],
                               "delta_median_ms_P_minus_control": p["performance"]["median"] - other["performance"]["median"],
                               "delta_peak_private_mib_P_minus_control": difference(p["memory"], other["memory"], "peakProcessPrivateMiB"),
                               "delta_peak_dxgi_mib_P_minus_control": difference(p["memory"], other["memory"], "peakDxgiLocalUsageMiB"),
-                              "input_scope": "materialized timeline hash, not independently captured solver input"})
+                              "actual_input_mismatch_frames": applied_mismatches,
+                              "input_scope": "timeline hash plus optional selected CPU solver-entry signatures; not a full GPU input capture"})
     groups = {}
     for pair in pairs:
         key = (pair["arm"], pair["profile"], pair["scenario"], pair["control"])
