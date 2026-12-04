@@ -120,10 +120,16 @@ class Novelty01PerformanceReadbackStabilityTests(unittest.TestCase):
         self.assertIn("15000u", block)
         self.assertIn("1513u", block)
 
-    def test_v3_uses_blocking_map_and_no_do_not_wait_in_wrapper(self) -> None:
+    def test_v3_defaults_to_blocking_map_and_async_is_guarded(self) -> None:
         wrapper = self._wrapper()
         self.assertIn("D3D11_MAP_READ,\n                0u,", wrapper)
-        self.assertNotIn("D3D11_MAP_FLAG_DO_NOT_WAIT", wrapper)
+        # Blocking mode remains the default; nonblocking Map is explicitly opt-in.
+        self.assertIn('N01EnvironmentEnabled(L"HAIRGPU_N01_ASYNC_COUNTER_FEEDBACK", false)', wrapper)
+        self.assertEqual(wrapper.count("D3D11_MAP_FLAG_DO_NOT_WAIT"), 1)
+        self.assertIn("asyncCounterFeedback ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0u", wrapper)
+        self.assertIn("if (asyncCounterFeedback && mapResult == DXGI_ERROR_WAS_STILL_DRAWING) continue;", wrapper)
+        self.assertIn("if (asyncCounterFeedback) return;", wrapper)
+        self.assertIn("if (asyncCounterFeedback)\n            {\n                slot.issued = true;", wrapper)
         self.assertIn(
             'L"p_performance_serial_readback_submitted"',
             wrapper,
