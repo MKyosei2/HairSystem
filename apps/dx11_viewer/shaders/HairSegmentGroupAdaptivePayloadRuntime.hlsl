@@ -963,7 +963,8 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     ReuseDescriptor descriptor = N01Descriptors[groupIndex];
     const BlockDescriptor block = N01Blocks[core.blockIndex];
 
-    if (N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) &&
+    const bool forcedDynamicFloor = (gScenarioFlags & 256u) != 0u && groupIndex < gScenarioTargetGroup;
+    if (!forcedDynamicFloor && N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) &&
         block.validFlags != 0u && block.dirtyFlags == 0u)
     {
         uint4 cachedFlags = uint4(0u, 0u, 0u, 0u);
@@ -1225,6 +1226,10 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
                 : N01_STATE_DYNAMIC;
         }
     }
+
+    // Diagnostic load floor only increases dynamic work; never force unsafe static reuse.
+    if (forcedDynamicFloor && !repairRequired && finite)
+        candidateState = N01_STATE_FORCED_DYNAMIC;
 
     descriptor.positionErrorMm = positionErrorMm;
     descriptor.velocityDisplacementMm = velocityDisplacementMm;
