@@ -2441,13 +2441,6 @@
         }
         runtime.constants = constants;
         runtime.formalGroundTruthValidThisFrame = false;
-        if (runtime.formalGroundTruthEnabled &&
-            (m_globalFrameIndex % runtime.groundTruthIntervalFrames) == 0u &&
-            m_experimentCase.measurementMode != MeasurementMode::Performance)
-        {
-            runtime.formalGroundTruthValidThisFrame =
-                RunNovelty01GroundTruth(dt);
-        }
 
         bool useFullDynamic =
             runtime.variant ==
@@ -2553,6 +2546,14 @@
         }
         else
         {
+            // Reference execution is useful only when a proposal path is
+            // actually going to be compared; do not execute it on fallback.
+            if (runtime.formalGroundTruthEnabled &&
+                (m_globalFrameIndex % runtime.groundTruthIntervalFrames) == 0u &&
+                m_experimentCase.measurementMode != MeasurementMode::Performance)
+            {
+                runtime.formalGroundTruthValidThisFrame = RunNovelty01GroundTruth(dt);
+            }
             if (!runtime.initialized)
                 runtime.recoveryProbeRemaining = runtime.recoveryProbeLength;
             RunNovelty01PartialSimulation(dt);
@@ -2580,7 +2581,6 @@
                 : elapsedMilliseconds;
         }
 
-        ValidateNovelty01FormalInvariants();
         WriteNovelty01FormalTelemetry();
 
         if (runtime.latestCountersValid)
@@ -3423,6 +3423,9 @@
             CompareNovelty01GroundTruth();
         }
 
+        // Include invariant results in the same source-frame readback.
+        // Full-dynamic fallback intentionally has no active SG-APT ownership.
+        ValidateNovelty01FormalInvariants();
         Novelty01RuntimeState::ReadbackSlot& slot =
             runtime.readbacks[runtime.readbackWriteIndex];
         if (!slot.issued)
