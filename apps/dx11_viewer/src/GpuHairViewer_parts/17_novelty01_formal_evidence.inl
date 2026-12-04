@@ -241,6 +241,7 @@
         }
 
         N01Constants constants = runtime.constants;
+        constants.solverPhase = runtime.compactFollowerPoints ? 1u : 0u;
         m_context->UpdateSubresource(
             runtime.constantBuffer.Get(), 0u, nullptr, &constants, 0u, 0u);
         ID3D11Buffer* cb = runtime.constantBuffer.Get();
@@ -257,7 +258,7 @@
             runtime.indirectArgumentsUav.Get(),
             runtime.migratingDynamicCores.uav.Get(),
             runtime.migratingStaticCores.uav.Get(),
-            runtime.counters.uav.Get()
+            nullptr // counters are bound as SRV, not simultaneously as UAV
         };
         m_context->CSSetShaderResources(0u, 4u, srvs);
         m_context->CSSetUnorderedAccessViews(0u, 4u, uavs, nullptr);
