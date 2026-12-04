@@ -442,6 +442,10 @@
         bool latestCountersValid = false;
         bool forceAllFollowers = true;
         bool lastFrameUsedFullDynamic = true;
+        // Current CPU decision; GPU counters may be delayed.
+        uint32_t fullDynamicDecisionReasons = 0u;
+        uint32_t fullDynamicDecisionCounterSourceFrame = 0u;
+        bool fullDynamicDecisionCounterValid = false;
         bool usesResampledRestPositions = false;
         bool formalGroundTruthEnabled = false;
         bool formalTelemetryEnabled = true;
@@ -628,6 +632,10 @@
             float proposalMillisecondsEwma = 0.0f;
             float fullDynamicMillisecondsEwma = 0.0f;
             uint32_t usedFullDynamic = 0u;
+            uint32_t fullDynamicDecisionReasons = 0u;
+            uint32_t decisionCounterSourceFrame = 0u;
+            bool decisionCounterValid = false;
+            bool countersValid = false;
             std::array<uint32_t, hairgpu::novelty01::kCounterCount> counters = {};
             uint64_t groundTruthSamples = 0u;
             uint64_t falseStaticSamples = 0u;
@@ -681,7 +689,8 @@
                     csv <<
                         ",ground_truth_samples,false_static_samples,false_dynamic_samples,"
                         "position_rmse_mm,position_max_mm,"
-                        "follower_error_mm,render_error_mm\n";
+                        "follower_error_mm,render_error_mm,full_dynamic_reason_mask,"
+                        "decision_counter_source_frame,decision_counter_valid,counters_valid\n";
                     for (const FormalTelemetryRow& row : formalTelemetryRows)
                     {
                         csv <<
@@ -698,7 +707,10 @@
                             row.falseStaticSamples << ',' << row.falseDynamicSamples << ',' <<
                             row.positionRmseMm << ',' <<
                             row.positionMaxMm << ',' << row.followerErrorMm << ',' <<
-                            row.renderErrorMm << '\n';
+                            row.renderErrorMm << ',' << row.fullDynamicDecisionReasons << ',' <<
+                             row.decisionCounterSourceFrame << ',' <<
+                             (row.decisionCounterValid ? 1u : 0u) << ',' <<
+                             (row.countersValid ? 1u : 0u) << '\n';
                     }
                 }
 
@@ -716,6 +728,10 @@
                             ",\"full_dynamic_ms_ewma\":" << row.fullDynamicMillisecondsEwma <<
                             ",\"used_full_dynamic\":" <<
                                 (row.usedFullDynamic != 0u ? "true" : "false") <<
+                            ",\"full_dynamic_reason_mask\":" << row.fullDynamicDecisionReasons <<
+                            ",\"decision_counter_source_frame\":" << row.decisionCounterSourceFrame <<
+                            ",\"decision_counter_valid\":" << (row.decisionCounterValid ? "true" : "false") <<
+                            ",\"counters_valid\":" << (row.countersValid ? "true" : "false") <<
                             ",\"ground_truth\":{\"samples\":" << row.groundTruthSamples <<
                             ",\"false_static\":" << row.falseStaticSamples <<
                             ",\"false_dynamic\":" << row.falseDynamicSamples <<
@@ -2363,19 +2379,27 @@
         bool useFullDynamic =
             runtime.variant ==
                 hairgpu::novelty01::ExperimentVariant::B1_OptimizedFullDynamic;
+        // Bits 0..12: B1, warmup, hold, missing warmup counters, topology,
+        // edit, dependency, dynamic ratio, overflow, request, repair, false static, EWMA.
+        uint32_t decisionReasons = useFullDynamic ? (1u << 0u) : 0u;
+        bool decisionCounterValid = false;
+        uint32_t decisionCounterSourceFrame = 0u;
         const bool warmingUp = runtime.initialFullDynamicFramesRemaining > 0u;
         if (warmingUp)
         {
             --runtime.initialFullDynamicFramesRemaining;
+            decisionReasons |= 1u << 1u;
             useFullDynamic = true;
         }
         if (runtime.fullDynamicHoldFrames > 0u)
         {
             --runtime.fullDynamicHoldFrames;
+            decisionReasons |= 1u << 2u;
             useFullDynamic = true;
         }
         if (!runtime.latestCountersValid && warmingUp)
         {
+            decisionReasons |= 1u << 3u;
             useFullDynamic = true;
         }
         if ((runtimeFlags &
@@ -2383,6 +2407,9 @@
               N01RuntimeFlag_EditChanged |
               N01RuntimeFlag_DependencyChanged)) != 0u)
         {
+            if ((runtimeFlags & N01RuntimeFlag_TopologyChanged) != 0u) decisionReasons |= 1u << 4u;
+            if ((runtimeFlags & N01RuntimeFlag_EditChanged) != 0u) decisionReasons |= 1u << 5u;
+            if ((runtimeFlags & N01RuntimeFlag_DependencyChanged) != 0u) decisionReasons |= 1u << 6u;
             useFullDynamic = true;
             runtime.fullDynamicHoldFrames = 2u;
         }
@@ -2399,15 +2426,16 @@
                 static_cast<float>(runtime.latestCounters.Get(
                     hairgpu::novelty01::Counter_Dynamic)) /
                 static_cast<float>(std::max(runtime.groupCount, 1u));
-            if (dynamicRatio >= runtime.dynamicRatioThreshold ||
-                runtime.latestCounters.Get(
-                    hairgpu::novelty01::Counter_PayloadOverflow) > 0u ||
-                runtime.latestCounters.Get(
-                    hairgpu::novelty01::Counter_FullDynamicRequested) > 0u ||
-                runtime.latestCounters.Get(
-                    hairgpu::novelty01::Counter_RepairFailure) > 0u ||
-                runtime.latestCounters.Get(
-                    hairgpu::novelty01::Counter_FalseStatic) > 0u)
+            decisionCounterValid = true;
+            decisionCounterSourceFrame = runtime.latestCounterSourceFrame;
+            uint32_t counterReasons = 0u;
+            if (dynamicRatio >= runtime.dynamicRatioThreshold) counterReasons |= 1u << 7u;
+            if (runtime.latestCounters.Get(hairgpu::novelty01::Counter_PayloadOverflow) > 0u) counterReasons |= 1u << 8u;
+            if (runtime.latestCounters.Get(hairgpu::novelty01::Counter_FullDynamicRequested) > 0u) counterReasons |= 1u << 9u;
+            if (runtime.latestCounters.Get(hairgpu::novelty01::Counter_RepairFailure) > 0u) counterReasons |= 1u << 10u;
+            if (runtime.latestCounters.Get(hairgpu::novelty01::Counter_FalseStatic) > 0u) counterReasons |= 1u << 11u;
+            decisionReasons |= counterReasons;
+            if (counterReasons != 0u)
             {
                 useFullDynamic = true;
                 runtime.fullDynamicHoldFrames = 2u;
@@ -2423,8 +2451,13 @@
             runtime.proposalMillisecondsEwma >=
                 runtime.fullDynamicMillisecondsEwma * 0.98f)
         {
+            decisionReasons |= 1u << 12u;
             useFullDynamic = true;
         }
+
+        runtime.fullDynamicDecisionReasons = decisionReasons;
+        runtime.fullDynamicDecisionCounterSourceFrame = decisionCounterSourceFrame;
+        runtime.fullDynamicDecisionCounterValid = decisionCounterValid;
 
         LARGE_INTEGER begin = {};
         LARGE_INTEGER end = {};
