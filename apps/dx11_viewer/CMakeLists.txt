@@ -8,6 +8,8 @@ set(HAIRGPU_DX11_VIEWER_SHADERS
     HairParticle.hlsl
     HairRibbon.hlsl
     HairSegmentGroupRuntime.hlsl
+    HairNovelty01RenderDirtyCache.hlsl
+    HairSegmentGroupAdaptivePayloadRuntime.hlsl
     HairSim.hlsl
     HairStrandInstanced.hlsl
     HairThesisLocalEditInvalidate.hlsl

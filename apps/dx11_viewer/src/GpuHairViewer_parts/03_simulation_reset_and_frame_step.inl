@@ -1437,8 +1437,10 @@ return true;
         if (m_activeGpuTimingFrameIndex < 0 || !m_context) return;
         GpuTimingFrame& frame = m_gpuTimingFrames[static_cast<size_t>(m_activeGpuTimingFrameIndex)];
         const size_t passIndex = static_cast<size_t>(pass);
-        if (!frame.issued || passIndex >= kGpuPassCount || !frame.passStart[passIndex] || frame.passIssued[passIndex] != 0u) return;
+        if (!frame.issued || passIndex >= kGpuPassCount || !frame.passStart[passIndex] ||
+            frame.passIssued[passIndex] != 0u || frame.passStarted[passIndex] != 0u) return;
         m_context->End(frame.passStart[passIndex].Get());
+        frame.passStarted[passIndex] = 1u;
     }
 
     void GpuHairViewer::EndGpuPassTiming(GpuPassId pass)
@@ -1446,7 +1448,8 @@ return true;
         if (m_activeGpuTimingFrameIndex < 0 || !m_context) return;
         GpuTimingFrame& frame = m_gpuTimingFrames[static_cast<size_t>(m_activeGpuTimingFrameIndex)];
         const size_t passIndex = static_cast<size_t>(pass);
-        if (!frame.issued || passIndex >= kGpuPassCount || !frame.passEnd[passIndex] || frame.passIssued[passIndex] != 0u) return;
+        if (!frame.issued || passIndex >= kGpuPassCount || !frame.passEnd[passIndex] ||
+            frame.passIssued[passIndex] != 0u || frame.passStarted[passIndex] == 0u) return;
         m_context->End(frame.passEnd[passIndex].Get());
         frame.passIssued[passIndex] = 1u;
     }

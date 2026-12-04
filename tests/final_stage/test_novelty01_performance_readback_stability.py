@@ -127,9 +127,12 @@ class Novelty01PerformanceReadbackStabilityTests(unittest.TestCase):
         self.assertIn('N01EnvironmentEnabled(L"HAIRGPU_N01_ASYNC_COUNTER_FEEDBACK", false)', wrapper)
         self.assertEqual(wrapper.count("D3D11_MAP_FLAG_DO_NOT_WAIT"), 1)
         self.assertIn("asyncCounterFeedback ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0u", wrapper)
-        self.assertIn("if (asyncCounterFeedback && mapResult == DXGI_ERROR_WAS_STILL_DRAWING) continue;", wrapper)
+        self.assertIn("if (asyncCounterFeedback && mapResult == DXGI_ERROR_WAS_STILL_DRAWING &&", wrapper)
+        self.assertIn("GetTickCount64() - slot.submittedTick < 15000u", wrapper)
+        self.assertIn("slot.issuedSourceBuffer.Get() != runtime->counters.buffer.Get()", wrapper)
         self.assertIn("if (asyncCounterFeedback) return;", wrapper)
-        self.assertIn("if (asyncCounterFeedback)\n            {\n                slot.issued = true;", wrapper)
+        self.assertIn("slot.issuedSourceBuffer = runtime->counters.buffer;", wrapper)
+        self.assertIn("slot.submittedTick = GetTickCount64();", wrapper)
         self.assertIn(
             'L"p_performance_serial_readback_submitted"',
             wrapper,

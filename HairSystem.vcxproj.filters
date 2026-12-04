@@ -52,6 +52,7 @@
     <ClInclude Include="include\hairgpu\DccInterop.h"><Filter>Header Files\hairgpu</Filter></ClInclude>
     <ClInclude Include="include\hairgpu\GuideCache.h"><Filter>Header Files\hairgpu</Filter></ClInclude>
     <ClInclude Include="include\hairgpu\HairCache.h"><Filter>Header Files\hairgpu</Filter></ClInclude>
+    <ClInclude Include="include\hairgpu\SegmentGroupAdaptivePayload.h"><Filter>Header Files\hairgpu</Filter></ClInclude>
     <ClInclude Include="include\hairgpu\HybridRuntime.h"><Filter>Header Files\hairgpu</Filter></ClInclude>
     <ClInclude Include="include\hairgpu\Lod.h"><Filter>Header Files\hairgpu</Filter></ClInclude>
     <ClInclude Include="include\hairgpu\Math.h"><Filter>Header Files\hairgpu</Filter></ClInclude>
@@ -76,6 +77,8 @@
     <None Include="apps\dx11_viewer\shaders\HairParticle.hlsl"><Filter>Shaders</Filter></None>
     <None Include="apps\dx11_viewer\shaders\HairRibbon.hlsl"><Filter>Shaders</Filter></None>
     <None Include="apps\dx11_viewer\shaders\HairSegmentGroupRuntime.hlsl"><Filter>Shaders</Filter></None>
+    <None Include="apps\dx11_viewer\shaders\HairNovelty01RenderDirtyCache.hlsl"><Filter>Shaders</Filter></None>
+    <None Include="apps\dx11_viewer\shaders\HairSegmentGroupAdaptivePayloadRuntime.hlsl"><Filter>Shaders</Filter></None>
     <None Include="apps\dx11_viewer\shaders\HairSim.hlsl"><Filter>Shaders</Filter></None>
     <None Include="apps\dx11_viewer\shaders\HairStrandInstanced.hlsl"><Filter>Shaders</Filter></None>
     <None Include="apps\dx11_viewer\shaders\HairThesisLocalEditInvalidate.hlsl"><Filter>Shaders</Filter></None>

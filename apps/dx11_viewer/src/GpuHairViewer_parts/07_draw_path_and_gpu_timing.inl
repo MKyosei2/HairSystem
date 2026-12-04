@@ -503,6 +503,8 @@ namespace
            << L"  Local segments/strand: " << (m_asset.particlesPerStrand > 0u ? (m_asset.particlesPerStrand - 1u) : 0u) << L"\n"
            << L"Segment length: " << std::fixed << std::setprecision(4) << m_simConfig.segmentLength << L" m\n"
            << L"Total particles: " << m_asset.restPoints.size() << L"\n"
+           << L"Guide segments: " << uint64_t(m_asset.guideStrandCount) *
+               (m_asset.particlesPerStrand > 0u ? m_asset.particlesPerStrand - 1u : 0u) << L"\n"
            << L"Segments: " << m_renderData.segmentCount << L"\n"
            << L"Import: " << m_lastImportStatus << L"\n"
            << L"Edit stack: " << editStackDisplayName << L"\n"

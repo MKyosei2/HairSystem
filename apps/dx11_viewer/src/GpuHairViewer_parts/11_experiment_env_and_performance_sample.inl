@@ -770,7 +770,7 @@ return sample;
             static_cast<float>(m_gpuTimingValidCount) / static_cast<float>(m_performanceSamples.size());
         const auto nullableRate = [](uint64_t numerator, uint64_t denominator) -> float
         {
-            return denominator > 0u ? static_cast<float>(numerator) / static_cast<float>(denominator)
+            return denominator > 0u && numerator <= denominator ? static_cast<float>(numerator) / static_cast<float>(denominator)
                 : std::numeric_limits<float>::quiet_NaN();
         };
         auto writeNullable = [](std::ostream& stream, float value)

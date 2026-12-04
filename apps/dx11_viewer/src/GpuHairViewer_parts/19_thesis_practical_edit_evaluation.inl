@@ -352,7 +352,20 @@ namespace
             failClosed();
             return;
         }
-        std::vector<uint32_t> upload(state.pendingBlocks.size() + 1u, 0xffffffffu);
+        // A null destination box uploads the complete D3D11 buffer.
+        D3D11_BUFFER_DESC uploadDesc = {};
+        state.blockIndexBuffer->GetDesc(&uploadDesc);
+        if (uploadDesc.ByteWidth != uint64_t(state.blockIndexCapacity) * sizeof(uint32_t) ||
+            std::any_of(state.pendingBlocks.begin(), state.pendingBlocks.end(),
+                [&](uint32_t index) { return index >= runtime->blockCount; }))
+        {
+            failClosed();
+            return;
+        }
+        std::sort(state.pendingBlocks.begin(), state.pendingBlocks.end());
+        state.pendingBlocks.erase(std::unique(state.pendingBlocks.begin(),
+            state.pendingBlocks.end()), state.pendingBlocks.end());
+        std::vector<uint32_t> upload(state.blockIndexCapacity, 0xffffffffu);
         upload[0] = static_cast<uint32_t>(state.pendingBlocks.size());
         std::copy(state.pendingBlocks.begin(), state.pendingBlocks.end(), upload.begin() + 1u);
         m_context->UpdateSubresource(state.blockIndexBuffer.Get(), 0u, nullptr,

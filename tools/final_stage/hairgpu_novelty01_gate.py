@@ -55,7 +55,10 @@ def find_numbers(value: Any, aliases: set[str]) -> list[float]:
     lowered = {item.lower() for item in aliases}
     result: list[float] = []
     for key, child in walk(value):
-        if key.lower() not in lowered or isinstance(child, bool):
+        if key.lower() not in lowered:
+            continue
+        if isinstance(child, bool):
+            result.append(float(child))
             continue
         if isinstance(child, (int, float)) and math.isfinite(float(child)):
             result.append(float(child))
@@ -114,10 +117,10 @@ def validate_matrix(matrix: dict[str, Any] | None, findings: list[GateFinding], 
             findings.append(GateFinding(
                 "error", "E_METRIC_UNAVAILABLE",
                 f"Required hard-zero metric is unavailable: {label}", str(path)))
-        elif max(values) > 0.0:
+        elif any(value != 0.0 for value in values):
             findings.append(GateFinding(
                 "error", "E_HARD_ZERO_VIOLATION",
-                f"{label} must be zero; observed maximum={max(values)}", str(path)))
+                f"{label} must be zero; observed range={min(values)}..{max(values)}", str(path)))
 
     # Independent B1/B8 must explicitly prove that SG-APT representation was not used.
     independent_rows = [row for row in results if isinstance(row, dict) and

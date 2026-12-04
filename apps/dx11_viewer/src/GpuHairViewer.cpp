@@ -165,6 +165,8 @@ namespace
     {
         ComPtr<ID3D11Buffer> counters;
         ComPtr<ID3D11Query> completionQuery;
+        ComPtr<ID3D11Buffer> issuedSourceBuffer;
+        ULONGLONG submittedTick = 0u;
         uint32_t sourceFrame = 0u;
         uint32_t ageFrames = 0u;
         bool issued = false;
@@ -638,7 +640,7 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
             if (completionResult == S_FALSE ||
                 (completionResult == S_OK && !copyCompleted))
             {
-                if (asyncCounterFeedback) continue;
+                if (asyncCounterFeedback && GetTickCount64() - slot.submittedTick < 15000u) continue;
                 SetFatalExperimentFailure(
                     1512u,
                     L"Performance SG-APT serialized readback escaped its frame.");
@@ -652,6 +654,16 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
                 return;
             }
 
+            // Discard completed snapshots from a retired runtime, never use them as fresh evidence.
+            if (asyncCounterFeedback && slot.issuedSourceBuffer.Get() != runtime->counters.buffer.Get())
+            {
+                slot.issued = false;
+                slot.ageFrames = 0u;
+                slot.issuedSourceBuffer.Reset();
+                slot.counters.Reset();
+                continue;
+            }
+
             D3D11_MAPPED_SUBRESOURCE mapped = {};
             const HRESULT mapResult = m_context->Map(
                 slot.counters.Get(),
@@ -659,7 +671,8 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
                 D3D11_MAP_READ,
                 asyncCounterFeedback ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0u,
                 &mapped);
-            if (asyncCounterFeedback && mapResult == DXGI_ERROR_WAS_STILL_DRAWING) continue;
+            if (asyncCounterFeedback && mapResult == DXGI_ERROR_WAS_STILL_DRAWING &&
+                GetTickCount64() - slot.submittedTick < 15000u) continue;
             if (FAILED(mapResult) || !mapped.pData)
             {
                 if (SUCCEEDED(mapResult) && mapped.pData)
@@ -687,6 +700,7 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
             runtime->activeFollowers.assign(dirtyFollowers, 0u);
             slot.issued = false;
             slot.ageFrames = 0u;
+            slot.issuedSourceBuffer.Reset();
             ++m_counterReadbackResolvedCount;
         }
     }
@@ -811,6 +825,8 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
             m_context->End(slot.completionQuery.Get());
             if (asyncCounterFeedback)
             {
+                slot.issuedSourceBuffer = runtime->counters.buffer;
+                slot.submittedTick = GetTickCount64();
                 slot.issued = true;
                 slot.ageFrames = 0u;
                 // Normal render/present submits work; next ticks poll without flushing.

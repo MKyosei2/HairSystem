@@ -150,7 +150,7 @@
                 runtime.cores.srv.Get(),
                 m_followBuffer.srv.Get(),
                 runtime.guideDirtyRanges.srv.Get(),
-                runtime.counters.srv.Get()
+                nullptr
             };
             ID3D11UnorderedAccessView* uavs[5] =
             {
@@ -178,7 +178,7 @@
                 runtime.cores.srv.Get(),
                 m_followBuffer.srv.Get(),
                 runtime.guideDirtyRanges.srv.Get(),
-                runtime.counters.srv.Get()
+                nullptr
             };
             ID3D11UnorderedAccessView* uavs[5] =
             {
@@ -205,7 +205,7 @@
                 runtime.cores.srv.Get(),
                 m_followBuffer.srv.Get(),
                 runtime.guideDirtyRanges.srv.Get(),
-                runtime.counters.srv.Get()
+                nullptr
             };
             ID3D11UnorderedAccessView* uavs[5] =
             {
@@ -246,22 +246,11 @@
             runtime.constantBuffer.Get(), 0u, nullptr, &constants, 0u, 0u);
         ID3D11Buffer* cb = runtime.constantBuffer.Get();
         m_context->CSSetConstantBuffers(0u, 1u, &cb);
-        ID3D11ShaderResourceView* srvs[4] =
-        {
-            runtime.counters.srv.Get(),
-            runtime.dynamicList.srv.Get(),
-            runtime.staticList.srv.Get(),
-            runtime.cores.srv.Get()
-        };
-        ID3D11UnorderedAccessView* uavs[4] =
-        {
-            runtime.indirectArgumentsUav.Get(),
-            runtime.migratingDynamicCores.uav.Get(),
-            runtime.migratingStaticCores.uav.Get(),
-            nullptr // counters are bound as SRV, not simultaneously as UAV
-        };
-        m_context->CSSetShaderResources(0u, 4u, srvs);
-        m_context->CSSetUnorderedAccessViews(0u, 4u, uavs, nullptr);
+        // Indirect arguments read only t0 and write only u0; do not bind unrelated resources.
+        ID3D11ShaderResourceView* srvs[1] = { runtime.counters.srv.Get() };
+        ID3D11UnorderedAccessView* uavs[1] = { runtime.indirectArgumentsUav.Get() };
+        m_context->CSSetShaderResources(0u, 1u, srvs);
+        m_context->CSSetUnorderedAccessViews(0u, 1u, uavs, nullptr);
         m_context->CSSetShader(
             runtime.buildIndirectArgumentsCS.Get(), nullptr, 0u);
         m_context->Dispatch(1u, 1u, 1u);

@@ -1179,7 +1179,8 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
 
     variants = parse_csv_values(args.variants, ALL_VARIANTS)
     scenarios = parse_csv_values(args.scenarios, SCENARIOS)
-    repetitions = args.repetitions or int(PROFILE_SETTINGS[args.profile]["repetitions"])
+    repetitions = (int(PROFILE_SETTINGS[args.profile]["repetitions"])
+                   if args.repetitions is None else args.repetitions)
     if repetitions <= 0:
         raise ValueError("--repetitions must be greater than zero")
     seeds = parse_positive_int_csv(
