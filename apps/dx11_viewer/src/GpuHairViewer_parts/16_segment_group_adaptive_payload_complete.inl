@@ -561,6 +561,9 @@
         StructuredBuffer migratingDynamicCores;
         StructuredBuffer migratingStaticCores;
         StructuredBuffer groundTruthMetrics;
+        StructuredBuffer groundTruthFollowerMap;
+        uint64_t groundTruthFollowerSamples = 0u;
+        uint64_t groundTruthInvalidFollowerSamples = 0u;
         StructuredBuffer groundTruthPositions[2];
         StructuredBuffer groundTruthPreviousPositions[2];
         StructuredBuffer groundTruthDistanceLambdas;
@@ -652,6 +655,8 @@
             uint32_t recoveryProbeRemaining = 0u;
             std::array<uint32_t, hairgpu::novelty01::kCounterCount> counters = {};
             uint64_t groundTruthSamples = 0u;
+            uint64_t followerReferenceSamples = 0u;
+            uint64_t invalidFollowerReferenceSamples = 0u;
             uint64_t falseStaticSamples = 0u;
             uint64_t falseDynamicSamples = 0u;
             double positionRmseMm = 0.0;
@@ -706,7 +711,8 @@
                         "follower_error_mm,render_error_mm,full_dynamic_reason_mask,"
                         "decision_counter_source_frame,decision_counter_valid,counters_valid,"
                         "group_count,block_count,payload_capacity,groups_per_block,initialization_count,"
-                        "runtime_flags,dynamic_ratio_threshold,gpu_only_timing,recovery_probe_remaining\n";
+                        "runtime_flags,dynamic_ratio_threshold,gpu_only_timing,recovery_probe_remaining,"
+                        "follower_reference_samples,invalid_follower_reference_samples\n";
                     for (const FormalTelemetryRow& row : formalTelemetryRows)
                     {
                         csv <<
@@ -728,7 +734,7 @@
                              (row.decisionCounterValid ? 1u : 0u) << ',' <<
                              (row.countersValid ? 1u : 0u) << ',' << row.groupCount << ',' << row.blockCount << ',' <<
                              row.payloadCapacity << ',' << row.groupsPerBlock << ',' << row.initializationCount << ',' <<
-                             row.runtimeFlags << ',' << row.dynamicRatioThreshold << ',' << (row.gpuOnlyTiming ? 1u : 0u) << ',' << row.recoveryProbeRemaining << '\n';
+                             row.runtimeFlags << ',' << row.dynamicRatioThreshold << ',' << (row.gpuOnlyTiming ? 1u : 0u) << ',' << row.recoveryProbeRemaining << ',' << row.followerReferenceSamples << ',' << row.invalidFollowerReferenceSamples << '\n';
                     }
                 }
 
@@ -757,6 +763,8 @@
                             ",\"gpu_only_timing\":" << (row.gpuOnlyTiming ? "true" : "false") <<
                             ",\"recovery_probe_remaining\":" << row.recoveryProbeRemaining <<
                             ",\"follower_error_mm\":" << row.followerErrorMm << ",\"render_error_mm\":" << row.renderErrorMm <<
+                            ",\"follower_reference_samples\":" << row.followerReferenceSamples <<
+                            ",\"invalid_follower_reference_samples\":" << row.invalidFollowerReferenceSamples <<
                             ",\"ground_truth\":{\"samples\":" << row.groundTruthSamples <<
                             ",\"false_static\":" << row.falseStaticSamples <<
                             ",\"false_dynamic\":" << row.falseDynamicSamples <<
@@ -1385,6 +1393,15 @@
 
         if (runtime->formalGroundTruthEnabled)
         {
+            std::vector<uint32_t> followerMap = runtime->followerOffsets;
+            followerMap.insert(followerMap.end(), runtime->followerEntries.begin(), runtime->followerEntries.end());
+            runtime->groundTruthFollowerMap = CreateStructuredBuffer(
+                sizeof(uint32_t), static_cast<UINT>(followerMap.size()), followerMap.data(), false);
+            if (!runtime->groundTruthFollowerMap.srv)
+            {
+                SetFatalExperimentFailure(1415u, L"Novelty 01 follower reference map allocation failed.");
+                return false;
+            }
             std::vector<GpuParticle> groundTruthInitial =
                 m_initialParticles;
             if (groundTruthInitial.empty())
@@ -1917,10 +1934,24 @@
                             metric.segmentLengthErrorRatio;
                         runtime.formalAggregate.boundaryErrorMm +=
                             metric.boundaryErrorMm;
-                        runtime.formalAggregate.followerPositionErrorMm +=
-                            metric.followerPositionErrorMm;
-                        runtime.formalAggregate.renderGeometryErrorMm +=
-                            metric.renderGeometryErrorMm;
+                        // Per-group metric is the maximum follower endpoint error.
+                        // A negative value denotes at least one non-finite endpoint.
+                        const uint32_t guide = runtime.cpuCores[groupIndex].strandId;
+                        if (guide + 1u < runtime.followerOffsets.size())
+                        {
+                            const uint32_t count = runtime.followerOffsets[guide + 1u] - runtime.followerOffsets[guide];
+                            if (std::isfinite(metric.followerPositionErrorMm) && metric.followerPositionErrorMm >= 0.0f)
+                            {
+                                runtime.groundTruthFollowerSamples += count;
+                                runtime.formalAggregate.followerPositionErrorMm = std::max(
+                                    runtime.formalAggregate.followerPositionErrorMm,
+                                    static_cast<double>(metric.followerPositionErrorMm));
+                            }
+                            else
+                            {
+                                runtime.groundTruthInvalidFollowerSamples += count;
+                            }
+                        }
                     }
                 }
             }
