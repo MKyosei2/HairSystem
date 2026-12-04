@@ -465,6 +465,78 @@
         N01RuntimeInstances().erase(this);
     }
 
+    void GpuHairViewer::CaptureNovelty01GuideTrajectory()
+    {
+        const auto runtime = N01FindRuntime(this);
+        if (!runtime || !runtime->captureGuideTrajectory ||
+            m_globalFrameIndex < m_experimentCase.warmupFrames ||
+            (m_globalFrameIndex % 120u) != 0u) return;
+        static_assert(sizeof(GpuParticle) == 16u);
+        const uint64_t points64 = static_cast<uint64_t>(m_asset.guideStrandCount) * m_asset.particlesPerStrand;
+        const uint64_t bytes64 = points64 * sizeof(GpuParticle);
+        if (points64 == 0u || bytes64 > (std::numeric_limits<UINT>::max)())
+        {
+            SetFatalExperimentFailure(1525u, L"Invalid Guide snapshot workload.");
+            return;
+        }
+        const UINT bytes = static_cast<UINT>(bytes64);
+        if (!runtime->trajectoryStaging)
+        {
+            D3D11_BUFFER_DESC desc = {};
+            desc.ByteWidth = bytes;
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(m_device->CreateBuffer(&desc, nullptr, &runtime->trajectoryStaging)))
+            {
+                SetFatalExperimentFailure(1526u, L"Guide snapshot staging creation failed.");
+                return;
+            }
+        }
+        const std::filesystem::path dir = GetEnvironmentVariableString(L"HAIRGPU_N01_TELEMETRY_DIR");
+        const auto path = dir / L"guide_trajectory.bin";
+        if (dir.empty() || (!runtime->trajectoryStarted && std::filesystem::exists(path)))
+        {
+            SetFatalExperimentFailure(1527u, L"Guide trajectory requires a fresh evidence directory.");
+            return;
+        }
+        std::ofstream out(path, std::ios::binary | std::ios::app);
+        const uint32_t header[5] = {0x47545231u, m_globalFrameIndex,
+            static_cast<uint32_t>(points64), m_asset.particlesPerStrand, m_asset.guideStrandCount};
+        out.write(reinterpret_cast<const char*>(header), sizeof(header));
+        const auto capture = [&](ID3D11Buffer* source) -> bool
+        {
+            if (!source || !out) return false;
+            D3D11_BUFFER_DESC sourceDesc = {};
+            source->GetDesc(&sourceDesc);
+            if (sourceDesc.ByteWidth < bytes) return false;
+            D3D11_BOX box = {};
+            box.right = bytes;
+            box.bottom = 1u;
+            box.back = 1u;
+            N01UnbindCompute(m_context.Get());
+            m_context->CopySubresourceRegion(runtime->trajectoryStaging.Get(), 0u, 0u, 0u, 0u, source, 0u, &box);
+            D3D11_MAPPED_SUBRESOURCE mapped = {};
+            if (FAILED(m_context->Map(runtime->trajectoryStaging.Get(), 0u, D3D11_MAP_READ, 0u, &mapped))) return false;
+            const bool valid = mapped.pData != nullptr;
+            if (valid) out.write(static_cast<const char*>(mapped.pData), bytes);
+            m_context->Unmap(runtime->trajectoryStaging.Get(), 0u);
+            return valid && static_cast<bool>(out);
+        };
+        if (!capture(m_positions[m_currentBufferIndex].buffer.Get()) ||
+            !capture(m_previousPositions[m_currentBufferIndex].buffer.Get()))
+        {
+            SetFatalExperimentFailure(1528u, L"Guide trajectory capture failed.");
+            return;
+        }
+        out.flush();
+        if (!out)
+        {
+            SetFatalExperimentFailure(1529u, L"Guide trajectory output failed.");
+            return;
+        }
+        runtime->trajectoryStarted = true;
+    }
+
     void GpuHairViewer::WriteNovelty01FormalTelemetry()
     {
         const N01RuntimePointer runtimePointer = N01FindRuntime(this);

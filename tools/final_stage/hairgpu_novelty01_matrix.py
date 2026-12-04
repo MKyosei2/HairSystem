@@ -1222,7 +1222,7 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                 "HAIRGPU_N01_VARIANT": "P" if variant == "B0" else variant,
                 "HAIRGPU_N01_GROUND_TRUTH": (
                     "1"
-                    if settings.get("ground_truth") and variant not in {"B0", "B1"}
+                    if settings.get("ground_truth") and variant not in {"B0", "B1"} and not getattr(args, "guide_trajectory", False)
                     else "0"
                 ),
                 "HAIRGPU_N01_GROUND_TRUTH_INTERVAL": str(
@@ -1234,6 +1234,10 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                 "HAIRGPU_N01_BLOCK_SIZE": str(getattr(args, "block_size", 32)),
                 "HAIRGPU_N01_DYNAMIC_RATIO_PERCENT": str(getattr(args, "dynamic_ratio_percent", 65)),
                 "HAIRGPU_N01_GPU_ONLY_TIMING": "1" if getattr(args, "gpu_only_timing", False) else "0",
+                "HAIRGPU_N01_DENSE_PAYLOAD": "1" if getattr(args, "dense_payload", False) else "0",
+                "HAIRGPU_N01_REBASE_HISTORY": "1" if getattr(args, "rebase_history", False) else "0",
+                "HAIRGPU_N01_STRICT_CAPACITY": "1" if getattr(args, "strict_capacity", False) else "0",
+                "HAIRGPU_N01_GUIDE_TRAJECTORY": "1" if getattr(args, "guide_trajectory", False) else "0",
                 "HAIRGPU_N01_RECOVERY_FRAMES": str(getattr(args, "recovery_frames", 0)),
                 "HAIRGPU_N01_SPARSE_RENDER": "1" if getattr(args, "sparse_render", False) else "0",
                 "HAIRGPU_N01_DIRECT_FULL_RENDER": "1" if getattr(args, "direct_full_render", False) else "0",
@@ -1241,7 +1245,7 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                 "HAIRGPU_N01_COMPACT_FOLLOWER_POINTS": "1" if getattr(args, "compact_follower_points", False) else "0",
                 "HAIRGPU_N01_SAME_FOLLOWER_REFERENCE": "1" if getattr(args, "same_follower_reference", False) else "0",
                 "HAIRGPU_N01_FAULT": getattr(args, "fault", None) or "",
-                "HAIRGPU_N01_DYNAMIC_FLOOR_PERCENT": str(getattr(args, "dynamic_floor_percent", 0)),
+                "HAIRGPU_N01_DYNAMIC_FLOOR_PERCENT": str(100 if getattr(args, "guide_trajectory", False) and variant == "A12" else getattr(args, "dynamic_floor_percent", 0)),
                 "HAIRGPU_N01_APPLIED_INPUT_AUDIT": "1" if getattr(args, "applied_input_audit", False) and settings["measurement_mode"] != "performance" else "0",
                 "HAIRGPU_N01_DESIGN_SCENARIO": scenario,
                 "HAIRGPU_N01_TIMELINE_OWNS_EXTERNAL_INPUTS": "1",
@@ -1253,6 +1257,10 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                 "HAIRGPU_RANDOM_SEED": str(seed),
             }
         )
+        # Bind controls into the normalized case/fingerprint, not only an unbound sidecar.
+        case["n01_runtime_controls"] = {k: v for k, v in env.items()
+                                        if k.startswith("HAIRGPU_N01_") and k != "HAIRGPU_N01_TELEMETRY_DIR"}
+        case.pop("settings_hash", None)
         # Keep actual runtime controls adjacent to raw evidence. These settings
         # are experimental controls, not a modification of the frozen contract.
         case_output.mkdir(parents=True, exist_ok=True)
@@ -1412,6 +1420,10 @@ def main() -> int:
     parser.add_argument("--sparse-render", action="store_true")
     parser.add_argument("--direct-full-render", action="store_true")
     parser.add_argument("--async-counters", action="store_true", help="Opt-in nonblocking P Performance feedback; validate separately.")
+    parser.add_argument("--dense-payload", action="store_true")
+    parser.add_argument("--rebase-history", action="store_true")
+    parser.add_argument("--strict-capacity", action="store_true")
+    parser.add_argument("--guide-trajectory", action="store_true", help="Independent quality P/A12 runs: all Guide candidates forced dynamic in A12; no legacy reference.")
     parser.add_argument("--compact-follower-points", action="store_true")
     parser.add_argument("--same-follower-reference", action="store_true")
     parser.add_argument("--dynamic-floor-percent", type=int, choices=range(101), default=0)
@@ -1420,6 +1432,8 @@ def main() -> int:
     parser.add_argument("--decision-audit", action="store_true",
                         help="Record route-decision evidence separately from the formal gate.")
     args = parser.parse_args()
+    if args.guide_trajectory and (args.profile not in {"smoke", "pilot"} or set(parse_csv_values(args.variants, ALL_VARIANTS)) != {"P", "A12"} or args.payload_percent != 100 or not args.strict_capacity or not args.applied_input_audit or args.fault or args.same_follower_reference or args.dynamic_floor_percent):
+        parser.error("guide trajectory requires P,A12, smoke/pilot, full capacity, strict admission, applied input audit and no other fault/reference/floor controls")
     if args.same_follower_reference and (args.profile not in {"smoke", "pilot", "formal"} or args.variants != "P"):
         parser.error("--same-follower-reference requires a P-only quality profile")
     if args.dynamic_floor_percent and (args.profile != "smoke" or args.fault or any(v not in {"P", "A12"} for v in args.variants.split(","))):

@@ -19,6 +19,9 @@ ARMS = {
     "recovery": ["--payload-percent", "100", "--gpu-only-timing", "--recovery-frames", "32"],
     "optimized": ["--payload-percent", "100", "--gpu-only-timing", "--recovery-frames", "32",
                   "--sparse-render", "--direct-full-render", "--compact-follower-points"],
+    "qualified": ["--payload-percent", "100", "--gpu-only-timing", "--recovery-frames", "32",
+                  "--sparse-render", "--direct-full-render", "--compact-follower-points",
+                  "--dense-payload", "--strict-capacity", "--rebase-history"],
 }
 ABLATIONS = "B0,P,A1,A7,A8,A10,A11,A12"
 DIAGNOSTIC_SCENARIOS = "S01,S08,S11,S12,S14,S15,S16,S17"
@@ -39,6 +42,18 @@ def write_json(path, value):
 
 
 def plan(phase, selected_arm="optimized"):
+    if phase == "dense-qualification":
+        return [(name, "smoke", "B0,P", "S01,S11,S15,S17", "1", 1, ARMS[name])
+                for name in ("optimized", "qualified")]
+    if phase == "guide-reference":
+        return [("trajectory", "smoke", "P,A12", "S01,S08,S11,S14,S15,S16", "1,2,3", 1,
+                 [*ARMS["qualified"], "--guide-trajectory"])]
+    if phase == "mechanisms":
+        return [(p, p, "B0,B2,B3,B5,B6,B7,P," + ",".join(f"A{i}" for i in range(1,16)),
+                 "S01,S11,S15", "1,2,3", 1, ARMS["qualified"])
+                for p in ("formal", "performance")]
+    if phase == "low-spec":
+        return [("gtx1660", "gtx1660", "B0,P", "S01,S11,S15,S17", "1,2,3", 1, ARMS[selected_arm])]
     if phase == "qualification":
         return [("qualify", "smoke", "B0,P", "S01,S15", "1", 1, ARMS[selected_arm])]
     if phase == "memory":
@@ -48,7 +63,7 @@ def plan(phase, selected_arm="optimized"):
                 for profile in ("formal", "performance") for p in (25, 50)]
     if phase == "diagnostic":
         return [(name, "smoke", "B0,P", DIAGNOSTIC_SCENARIOS, "1", 1, controls)
-                for name, controls in ARMS.items()]
+                for name, controls in ARMS.items() if name != "qualified"]
     if phase == "ratio":
         return [(f"floor{p:03}", "smoke", "P,A12", "S11,S15", "1", 1,
                  [*ARMS["optimized"], "--dynamic-floor-percent", str(p)])
@@ -95,7 +110,7 @@ def main():
     ap.add_argument("--template", type=Path)
     ap.add_argument("--asset-manifest", type=Path, help="Existing frozen 100k asset bundle manifest.")
     ap.add_argument("--output", required=True, type=Path)
-    ap.add_argument("--phase", choices=("qualification", "diagnostic", "sensitivity", "feedback", "ratio", "reference", "fault", "memory", "ablation", "confirmation"), required=True)
+    ap.add_argument("--phase", choices=("qualification", "dense-qualification", "diagnostic", "sensitivity", "feedback", "ratio", "reference", "guide-reference", "fault", "memory", "ablation", "mechanisms", "low-spec", "confirmation"), required=True)
     ap.add_argument("--arm", choices=tuple(ARMS), default="optimized",
                     help="Provisional confirmation/feedback arm; select using diagnostic results before measuring.")
     ap.add_argument("--dry-run", action="store_true")
@@ -106,7 +121,7 @@ def main():
     viewer = (args.viewer or repo / "bin/Release/HairSystem/HairSystem.exe").resolve()
     template = (args.template or repo / "docs/sample_assets/final_runtime_suite_template.json").resolve()
     matrix = repo / "tools/final_stage/hairgpu_novelty01_matrix.py"
-    if not matrix.is_file() or not template.is_file() or (not args.dry_run and not viewer.is_file()):
+    if not matrix.is_file() or not template.is_file() or not viewer.is_file():
         ap.error("matrix, template or built Release viewer is missing")
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=args.resume)

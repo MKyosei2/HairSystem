@@ -474,6 +474,9 @@
         uint32_t runtimeInitializationCount = 0u;
         bool gpuOnlyTimingPolicy = false;
         bool rebaseHistory = false;
+        bool captureGuideTrajectory = false;
+        bool trajectoryStarted = false;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> trajectoryStaging;
         bool strictCapacityAdmission = false;
         bool preSolveCountsValid = false;
         uint32_t preSolveDynamicCount = 0u;
@@ -1047,6 +1050,12 @@
         // Optional experiment controls; default preserves the frozen workload.
         runtime->gpuOnlyTimingPolicy = N01EnvironmentEnabled(L"HAIRGPU_N01_GPU_ONLY_TIMING", false);
         runtime->rebaseHistory = N01EnvironmentEnabled(L"HAIRGPU_N01_REBASE_HISTORY", false);
+        runtime->captureGuideTrajectory = N01EnvironmentEnabled(L"HAIRGPU_N01_GUIDE_TRAJECTORY", false);
+        if (runtime->captureGuideTrajectory && m_experimentCase.measurementMode != MeasurementMode::Quality)
+        {
+            SetFatalExperimentFailure(1524u, L"Guide trajectory capture is restricted to independent Quality runs.");
+            return false;
+        }
         runtime->strictCapacityAdmission = N01EnvironmentEnabled(L"HAIRGPU_N01_STRICT_CAPACITY", false);
         const uint64_t denseRequirements = hairgpu::novelty01::Feature_OptionalPayload |
             hairgpu::novelty01::Feature_StableCompaction | hairgpu::novelty01::Feature_PayloadOwnerCheck;
@@ -2779,6 +2788,7 @@
                 : elapsedMilliseconds;
         }
 
+        CaptureNovelty01GuideTrajectory();
         WriteNovelty01FormalTelemetry();
 
         if (runtime.latestCountersValid)

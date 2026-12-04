@@ -1344,6 +1344,13 @@ def collect_hardware_probe(profile_name: str = "", phase: str = "") -> dict[str,
 def _build_environment(case: Mapping[str, Any], paths: Mapping[str, Path], repo_root: Path,
                        viewer_exe: Path, asset_manifest: Mapping[str, Any]) -> dict[str, str]:
     env = dict(os.environ)
+    controls = case.get("n01_runtime_controls", {})
+    if not isinstance(controls, Mapping) or any(
+        not isinstance(k, str) or not k.startswith("HAIRGPU_N01_") or not isinstance(v, str)
+        for k, v in controls.items()
+    ):
+        raise ValueError("Invalid case-bound SG-APT runtime controls")
+    env.update(controls)
     timeline_path = resolve_path(case.get("scenario_timeline"), repo_root)
     manifest_path = resolve_path(case.get("asset_manifest"), repo_root)
     shader_root = resolve_path(case.get("shader_root"), repo_root)
