@@ -125,7 +125,9 @@ def read_novelty(path, first, stop):
             "actual_controls": {k: quality.get(k) for k in (
                 "group_count", "block_count", "payload_capacity", "groups_per_block",
                 "dynamic_ratio_threshold", "gpu_only_timing", "initialization_count",
-                "compact_follower_points", "same_follower_reference")},
+                "compact_follower_points", "same_follower_reference", "forced_dynamic_floor_percent")},
+            "observed_dynamic_ratio_mean": (sum(values["dynamic"]) / len(values["dynamic"]) / quality["group_count"]
+                                            if values["dynamic"] and quality.get("group_count", 0) > 0 else None),
             "fault": {**controls, "detector_observed": fault_detected},
             "quality_cumulative": quality.get("ground_truth"),
             "follower_reference_samples_cumulative": quality.get("follower_reference_samples"),
