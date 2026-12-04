@@ -14,7 +14,13 @@ COUNTERS = {"dynamic": 0, "static_reuse": 1, "dirty_blocks": 8,
             "dirty_groups": 9, "payload_active": 13, "overflow": 14,
             "false_static": 15, "dirty_followers": 18, "block_skipped": 39,
             "follower_written": 43, "render_written": 44,
-            "owner_mismatch": 35, "owner_duplicate": 37, "invalid_payload": 38}
+            "owner_mismatch": 35, "owner_duplicate": 37, "invalid_payload": 38,
+            "version_mismatch": 36, "descriptor_violation": 62, "nan": 59, "inf": 60,
+            "repair_failure": 22, "dirty_render_points": 19, "full_dynamic_requested": 23}
+GPU_PASSES = ("gpuHairMilliseconds", "blockClassificationGpuMilliseconds",
+              "groupClassificationGpuMilliseconds", "compactionGpuMilliseconds",
+              "dynamicSolveGpuMilliseconds", "followerReconstructionGpuMilliseconds",
+              "renderPreparationGpuMilliseconds")
 
 
 def load(path):
@@ -40,6 +46,7 @@ def quantile(values, p):
 
 def read_frames(path, expected):
     ids, times = [], []
+    pass_times = {key: [] for key in GPU_PASSES}
     with path.open(encoding="utf-8-sig", newline="") as stream:
         for row in csv.DictReader(stream):
             ids.append(int(row["sourceFrameIndex"]))
@@ -47,13 +54,19 @@ def read_frames(path, expected):
             if value is None or value <= 0:
                 raise ValueError("invalid frame duration")
             times.append(value)
+            for key in GPU_PASSES:
+                gpu = number(row.get(key))
+                if gpu is not None and gpu > 0:
+                    pass_times[key].append(gpu)
     if expected <= 0 or len(ids) != expected or ids != list(range(ids[0], ids[0] + expected)):
         raise ValueError("frame count or continuity mismatch")
     return {"first": ids[0], "stop": ids[-1] + 1, "count": len(ids),
             "median": statistics.median(times), "p95": quantile(times, .95),
             "p99": quantile(times, .99), "maximum": max(times),
             "fps": 1000 / statistics.mean(times),
-            "budget_ratio": sum(x <= BUDGET for x in times) / len(times)}
+            "budget_ratio": sum(x <= BUDGET for x in times) / len(times),
+            "gpu_passes": {key: {"p95": quantile(v, .95), "count": len(v),
+                                  "coverage": len(v) / len(times)} for key, v in pass_times.items()}}
 
 
 def read_novelty(path, first, stop):
@@ -96,6 +109,13 @@ def read_novelty(path, first, stop):
                 raise ValueError(f"invalid counter: {name}")
             values[name].append(value)
     quality = last_quality or {}
+    controls = {k: quality.get(k) for k in ("fault_kind", "fault_submitted_frame")}
+    fault_source = controls["fault_submitted_frame"]
+    fault_counter = sources.get(fault_source) if fault_source in observed else None
+    fault_detected = None
+    if controls["fault_kind"] in (64, 128) and fault_counter is not None:
+        indices = [38] if controls["fault_kind"] == 64 else [35, 36]
+        fault_detected = any(fault_counter[i] > 0 for i in indices)
     return {"route_rows": len(current), "expected_route_rows": stop - first,
             "partial_frames": len(partial), "full_dynamic_frames": len(current) - len(partial),
             "distinct_partial_counter_frames": len(observed),
@@ -104,12 +124,15 @@ def read_novelty(path, first, stop):
             "counter_sum": {k: sum(v) if v else None for k, v in values.items()},
             "actual_controls": {k: quality.get(k) for k in (
                 "group_count", "block_count", "payload_capacity", "groups_per_block",
-                "dynamic_ratio_threshold", "gpu_only_timing", "initialization_count")},
+                "dynamic_ratio_threshold", "gpu_only_timing", "initialization_count",
+                "compact_follower_points", "same_follower_reference")},
+            "fault": {**controls, "detector_observed": fault_detected},
             "quality_cumulative": quality.get("ground_truth"),
             "follower_reference_samples_cumulative": quality.get("follower_reference_samples"),
             "invalid_follower_reference_samples_cumulative": quality.get("invalid_follower_reference_samples"),
             "follower_max_error_mm_cumulative": quality.get("follower_error_mm"),
-            "quality_scope": "cumulative one-step legacy-reference samples; includes warm-up; not a trajectory oracle",
+            "quality_scope": ("same-equation full follower one-step reference; guide not independently evaluated"
+                              if quality.get("same_follower_reference") else "one-step legacy reference") + "; cumulative including warm-up; not a trajectory oracle",
             "counter_scope": "sum/max of observed distinct partial source frames only; not extrapolated to missing frames"}
 
 
@@ -144,6 +167,35 @@ def difference(left, right, key):
     return a - b if a is not None and b is not None else None
 
 
+def read_buffer_inventory(path):
+    if not path.is_file():
+        return None
+    buffers = {}
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            name = row["buffer"]
+            size = int(row["byte_width"])
+            if not name or name in buffers or size <= 0:
+                raise ValueError("invalid allocation inventory")
+            buffers[name] = size
+    if not buffers:
+        raise ValueError("empty allocation inventory")
+    return {"requested_bytes": sum(buffers.values()), "buffers": buffers,
+            "payload_bytes": sum(v for k, v in buffers.items() if k.startswith("payload_") and not k.startswith("payload_owner_")),
+            "owner_bytes": sum(v for k, v in buffers.items() if k.startswith("payload_owner_")),
+            "scope": "SG-APT buffers at shutdown; descriptor ByteWidth, not residency; external performance staging excluded"}
+
+
+def read_fault_case(directory, case_id):
+    path = directory / (case_id + "_novelty01.jsonl")
+    if not path.is_file():
+        return None
+    case = load(directory / (case_id + "_case.json"))
+    first = int(case["warmup_frames"])
+    stop = first + int(case["measurement_frames"])
+    return read_novelty(path, first, stop).get("fault")
+
+
 def analyze(root):
     rows, errors, pairs = [], [], []
     for summary_path in sorted(root.rglob("novelty01_matrix_summary.json")):
@@ -158,14 +210,20 @@ def analyze(root):
                       "variant": result.get("variant"), "scenario": result.get("scenario"),
                       "seed": result.get("seed"), "repetition": result.get("repetition")}
             rows.append(record)
-            if result.get("ok") is not True:
-                record["status"] = "INVALID"
-                record["reason"] = result.get("error", "runner failed")
-                continue
             if Path(case_id).name != case_id or not case_id:
                 record["status"] = "INVALID"
                 continue
             case_dir = summary_path.parent / case_id
+            if result.get("ok") is not True:
+                record["status"] = "INVALID"
+                record["reason"] = result.get("error", "runner failed")
+                # Intentional fault tests may fail the unchanged formal integrity gate.
+                # Preserve and inspect their raw detector evidence, without treating failure as success.
+                try:
+                    record["fault_evidence"] = read_fault_case(case_dir, case_id)
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    record["fault_evidence_error"] = str(exc)
+                continue
             try:
                 case = load(case_dir / (case_id + "_case.json"))
                 frames = read_frames(case_dir / (case_id + "_frames.csv"), int(case["measurement_frames"]))
@@ -175,6 +233,9 @@ def analyze(root):
                 novelty = case_dir / (case_id + "_novelty01.jsonl")
                 if novelty.is_file():
                     record["novelty"] = read_novelty(novelty, frames["first"], frames["stop"])
+                record["allocation_inventory"] = read_buffer_inventory(case_dir / (case_id + "_n01_buffers.csv"))
+                render = case_dir / (case_id + "_render_cache_stats.json")
+                record["render_cache"] = load(render) if render.is_file() else None
                 payload = result.get("result") or {}
                 process = payload.get("processMemory") or {}
                 record["memory"] = {k: number(process.get(k)) for k in (
@@ -209,6 +270,10 @@ def analyze(root):
                               "delta_peak_private_mib_P_minus_control": difference(p["memory"], other["memory"], "peakProcessPrivateMiB"),
                               "delta_peak_dxgi_mib_P_minus_control": difference(p["memory"], other["memory"], "peakDxgiLocalUsageMiB"),
                               "actual_input_mismatch_frames": applied_mismatches,
+                              "gpu_pass_p95_delta_ms": {key: difference(
+                                  {"value": p["performance"]["gpu_passes"][key]["p95"]},
+                                  {"value": other["performance"]["gpu_passes"][key]["p95"]}, "value")
+                                  for key in GPU_PASSES},
                               "input_scope": "timeline hash plus optional selected CPU solver-entry signatures; not a full GPU input capture"})
     groups = {}
     for pair in pairs:
@@ -216,16 +281,10 @@ def analyze(root):
         groups.setdefault(key, []).append(pair["delta_p95_ms_P_minus_control"])
     statistics_rows = [{"arm": k[0], "profile": k[1], "scenario": k[2], "control": k[3],
                         **pair_stats(v)} for k, v in sorted(groups.items())]
-    return {"schema": "sgapt-final-evidence-v1", "runs": rows, "paired_runs": pairs,
+    from hairgpu_hypothesis_gate import evaluate
+    return {"schema": "sgapt-final-evidence-v2", "runs": rows, "paired_runs": pairs,
             "paired_p95_statistics": statistics_rows, "errors": errors,
-            "hypotheses": {h: {"status": "INCONCLUSIVE",
-                "reason": reason} for h, reason in {
-                "H1": "Requires observed local execution, equivalent input and quality tolerances.",
-                "H2": "Requires allocation accounting and matched total-memory measurements.",
-                "H3": "Requires same-equation full reference, actual dispatch and render correctness.",
-                "H4": "Requires certificate reuse and isolated classification cost comparison.",
-                "H5": "Requires matched fast-path on/off run with safety and timing evidence.",
-            }.items()},
+            "hypotheses": evaluate(rows, pairs),
             "note": "Raw observations do not automatically prove a hypothesis."}
 
 
