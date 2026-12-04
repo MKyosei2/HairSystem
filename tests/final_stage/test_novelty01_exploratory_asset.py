@@ -17,5 +17,5 @@ class ExploratoryAssetTests(unittest.TestCase):
         for args in ((4001,24,128,500,0),(4000,25,128,500,0),(1000,24,8,500,3)):
             with self.assertRaises(ValueError): generation(*args)
     def test_independent_workloads(self):
-        for phase in ("scale","shape"):
+        for phase in ("scale","shape","multi-scalp"):
             for name,g in plan(phase): self.assertEqual(validate_generation(g),g)

@@ -112,9 +112,18 @@ jobs:
         shell: pwsh
         run: |
           $assetDir = Join-Path $PWD "artifacts/exploratory_native"
-          & .\bin\Release\HairSystem\HairSystem.exe --export-exploratory-source $assetDir 32 2 32 300 3
+          & .\bin\Release\HairSystem\HairSystem.exe --export-exploratory-source $assetDir 32 2 32 300 3 1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .\bin\Release\HairSystem\HairSystem.exe --validate-exploratory-source $assetDir 32 2 32 300 3
+          & .\bin\Release\HairSystem\HairSystem.exe --validate-exploratory-source $assetDir 32 2 32 300 3 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Two-scalp topology round trip
+        shell: pwsh
+        run: |
+          $assetDir = Join-Path $PWD "artifacts/exploratory_multi"
+          & .\bin\Release\HairSystem\HairSystem.exe --export-exploratory-source $assetDir 32 2 32 300 0 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\bin\Release\HairSystem\HairSystem.exe --validate-exploratory-source $assetDir 32 2 32 300 0 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Baseline shader self-test

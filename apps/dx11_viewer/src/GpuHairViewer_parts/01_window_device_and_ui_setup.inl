@@ -952,6 +952,17 @@
         m_colliders.capsules.push_back({ { -0.19f, 1.36f, 0.02f }, 0.11f, { -0.42f, 1.15f, 0.04f }, 0.08f });
         m_colliders.capsules.push_back({ {  0.19f, 1.36f, 0.02f }, 0.11f, {  0.42f, 1.15f, 0.04f }, 0.08f });
         m_colliders.capsules.push_back({ {  0.00f, 1.44f, -0.08f }, 0.14f, {  0.00f, 0.92f, -0.10f }, 0.16f });
+        if (m_experimentCase.enabled && GetEnvironmentVariableString(L"HAIRGPU_EXPLORATORY_WORKLOAD") == L"1" &&
+            GetEnvironmentVariableString(L"HAIRGPU_EXPLORATORY_CHARACTERS") == L"2")
+        {
+            m_colliders.spheres.clear();
+            m_colliders.capsules.clear();
+            for (float x : {-0.5f, 0.5f})
+            {
+                m_colliders.spheres.push_back({ {x, 1.66f, 0.0f}, 0.215f });
+                m_colliders.capsules.push_back({ {x, 1.44f, -0.08f}, 0.14f, {x, 0.92f, -0.10f}, 0.16f });
+            }
+        }
 
         if (!CreateWindowAndDevice(instance, showCommand))
         {

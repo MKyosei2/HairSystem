@@ -375,23 +375,78 @@ namespace
         const int validationResult = ValidateCanonicalFrozenSource(outputDirectory);
         return validationResult == 0 ? 0 : 70 + validationResult;
     }
+    // Two separated scalp meshes in one GPU HairAsset; one shared animation rig.
+    hairgpu::HairAsset BuildExploratoryMultiScalp(uint32_t guides, uint32_t followers,
+        uint32_t particles, float segmentLength, const hairgpu::WigParameters& wig, uint32_t characters)
+    {
+        if (characters == 1u)
+            return hairgpu::BuildStaticWigHairAsset(guides, followers, particles, segmentLength, wig);
+        const auto source = hairgpu::BuildStaticWigHairAsset(guides / characters, followers, particles, segmentLength, wig);
+        hairgpu::HairAsset result;
+        result.guideStrandCount = guides;
+        result.followerStrandCount = guides * followers;
+        result.particlesPerStrand = particles;
+        result.scalpMesh.boneCount = source.scalpMesh.boneCount;
+        const auto offset = [&](uint32_t ch) {
+            return hairgpu::Vec3(static_cast<float>(ch) - 0.5f * static_cast<float>(characters - 1u), 0.0f, 0.0f);
+        };
+        for (uint32_t ch = 0u; ch < characters; ++ch)
+        {
+            const uint32_t vertexBase = static_cast<uint32_t>(result.scalpMesh.positions.size());
+            for (const auto& p : source.scalpMesh.positions) result.scalpMesh.positions.push_back(p + offset(ch));
+            result.scalpMesh.normals.insert(result.scalpMesh.normals.end(), source.scalpMesh.normals.begin(), source.scalpMesh.normals.end());
+            result.scalpMesh.uvs.insert(result.scalpMesh.uvs.end(), source.scalpMesh.uvs.begin(), source.scalpMesh.uvs.end());
+            result.scalpMesh.skinWeights.insert(result.scalpMesh.skinWeights.end(), source.scalpMesh.skinWeights.begin(), source.scalpMesh.skinWeights.end());
+            for (const auto& t : source.scalpMesh.triangles)
+                result.scalpMesh.triangles.push_back({t.a + vertexBase, t.b + vertexBase, t.c + vertexBase});
+        }
+        for (uint32_t pass = 0u; pass < 2u; ++pass)
+        {
+            const size_t first = pass == 0u ? 0u : source.guideStrandCount;
+            const size_t stop = pass == 0u ? source.guideStrandCount : source.strands.size();
+            for (uint32_t ch = 0u; ch < characters; ++ch)
+            {
+                for (size_t i = first; i < stop; ++i)
+                {
+                    auto strand = source.strands[i];
+                    const uint32_t sourceOffset = strand.pointOffset;
+                    strand.pointOffset = static_cast<uint32_t>(result.restPoints.size());
+                    result.strands.push_back(strand);
+                    for (uint32_t j = 0u; j < strand.pointCount; ++j)
+                    {
+                        result.restPoints.push_back(source.restPoints[sourceOffset + j] + offset(ch));
+                        result.pointWidths.push_back(source.pointWidths[sourceOffset + j]);
+                    }
+                    auto binding = source.rootBindings[i];
+                    binding.triangleIndex += ch * static_cast<uint32_t>(source.scalpMesh.triangles.size());
+                    result.rootBindings.push_back(binding);
+                    auto follow = source.followData[i];
+                    if (follow.parentGuide >= 0) follow.parentGuide += static_cast<int32_t>(ch * source.guideStrandCount);
+                    result.followData.push_back(follow);
+                    result.materials.push_back(source.materials[i]);
+                }
+            }
+        }
+        return result;
+    }
+
     // Separate CPU-only exploratory export/validation. Do not relax canonical export.
     int ExploratoryFrozenSource(bool generate)
     {
-        if (__argc != 8) return 64;
-        uint32_t values[5] = {};
-        for (int i = 0; i < 5; ++i)
+        if (__argc != 9) return 64;
+        uint32_t values[6] = {};
+        for (int i = 0; i < 6; ++i)
         {
             wchar_t* end = nullptr;
             const unsigned long n = std::wcstoul(__wargv[i + 3], &end, 10);
             if (end == __wargv[i + 3] || *end != L'\0' || n > 100000u) return 64;
             values[i] = static_cast<uint32_t>(n);
         }
-        const uint32_t guides = values[0], followers = values[1], particles = values[2], lengthMm = values[3], shape = values[4];
+        const uint32_t guides = values[0], followers = values[1], particles = values[2], lengthMm = values[3], shape = values[4], characters = values[5];
         const uint64_t strands = static_cast<uint64_t>(guides) * (followers + 1u);
         if (guides < 1u || guides > 4000u || followers < 1u || followers > 64u ||
             particles < 8u || particles > 128u || strands > 100000u ||
-            strands * particles > 12800000u || lengthMm < 50u || lengthMm > 1500u || shape > 3u || (shape == 3u && particles < 32u)) return 64;
+            strands * particles > 12800000u || lengthMm < 50u || lengthMm > 1500u || shape > 3u || (shape == 3u && particles < 32u) || characters < 1u || characters > 2u || guides % characters != 0u) return 64;
         const std::filesystem::path root(__wargv[2]);
         const auto assetPath = root / L"exploratory.hairbin";
         const auto topologyPath = root / L"exploratory_topology.bin";
@@ -405,15 +460,15 @@ namespace
             hairgpu::SetSampleMaskSourceMode(hairgpu::SampleMaskSourceMode::Procedural);
             auto wig = hairgpu::DefaultWigParameters();
             wig.exploratoryShape = shape;
-            const auto asset = hairgpu::BuildStaticWigHairAsset(guides, followers, particles,
-                static_cast<float>(lengthMm) / (1000.0f * static_cast<float>(particles - 1u)), wig);
+            const auto asset = BuildExploratoryMultiScalp(guides, followers, particles,
+                static_cast<float>(lengthMm) / (1000.0f * static_cast<float>(particles - 1u)), wig, characters);
             if (!hairgpu::SaveHairAssetToHairBinary(assetPath, asset, error) ||
                 !WriteExploratoryTopology(topologyPath, guides, followers, particles)) return 67;
             std::ofstream out(settingsPath);
             out << "{\"schemaVersion\":\"sgapt-exploratory-generator-v1\",\"guideStrandCount\":" << guides
                 << ",\"followersPerGuide\":" << followers << ",\"displayStrandCount\":" << strands
                 << ",\"particlesPerStrand\":" << particles << ",\"referenceLengthMm\":" << lengthMm
-                << ",\"shape\":" << shape << ",\"solverIterations\":6,\"groupsPerBlock\":32}\n";
+                << ",\"shape\":" << shape << ",\"characters\":" << characters << ",\"solverIterations\":6,\"groupsPerBlock\":32}\n";
             out.close();
             if (!out) return 69;
         }
@@ -426,6 +481,20 @@ namespace
             asset.followData.size() != strands || asset.rootBindings.size() != strands) return 72;
         const auto report = hairgpu::ValidateHairAsset(asset);
         if (!report.valid || report.invalidGuidePrefixCount || report.invalidFollowerSuffixCount) return 72;
+        if (characters > 1u)
+        {
+            if (asset.scalpMesh.triangles.size() % characters != 0u) return 72;
+            const uint32_t guidesPerCharacter = guides / characters;
+            const uint32_t trianglesPerCharacter = static_cast<uint32_t>(asset.scalpMesh.triangles.size()) / characters;
+            if (trianglesPerCharacter == 0u) return 72;
+            for (uint32_t i = 0u; i < strands; ++i)
+            {
+                const uint32_t ch = i < guides ? i / guidesPerCharacter : (i - guides) / (guidesPerCharacter * followers);
+                if (asset.rootBindings[i].triangleIndex / trianglesPerCharacter != ch) return 72;
+                if (i >= guides && (asset.followData[i].parentGuide < 0 ||
+                    static_cast<uint32_t>(asset.followData[i].parentGuide) / guidesPerCharacter != ch)) return 72;
+            }
+        }
         std::ifstream in(topologyPath, std::ios::binary);
         CanonicalTopologyHeader header;
         const uint32_t groups = particles - 1u, blocks = (groups + kGroupsPerBlock - 1u) / kGroupsPerBlock;

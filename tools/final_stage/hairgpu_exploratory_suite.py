@@ -11,6 +11,10 @@ def plan(phase):
     if phase=="scale":
         return [(f"g{g}_p{p}",generation(g,24,p,500))
                 for g,p in ((1000,128),(2000,128),(4000,128),(4000,32),(4000,64))]
+    if phase=="multi-scalp":
+        return [("one_50k",generation(2000,24,128,500,0,1)),
+                ("one_100k",generation(4000,24,128,500,0,1)),
+                ("two_50k",generation(4000,24,128,500,0,2))]
     if phase=="shape":
         return [(f"{name}_l{length}",generation(2000,24,128,length,SHAPES[name]))
                 for name,length in (("canonical",100),("canonical",500),("canonical",1000),
@@ -22,7 +26,7 @@ def main():
     p.add_argument("--repo",type=Path,default=Path(__file__).resolve().parents[2])
     p.add_argument("--viewer",type=Path)
     p.add_argument("--output",type=Path,required=True)
-    p.add_argument("--phase",choices=("scale","shape"),required=True)
+    p.add_argument("--phase",choices=("scale","shape","multi-scalp"),required=True)
     p.add_argument("--quality",action="store_true")
     p.add_argument("--plan-only",action="store_true")
     a=p.parse_args()
@@ -48,7 +52,7 @@ def main():
                      "--repo",str(repo),"--viewer",str(viewer),"--template",
                      str(repo/"docs/sample_assets/final_runtime_suite_template.json"),
                      "--output",str(root/name/profile),"--profile",profile,
-                     "--variants","B0,P","--scenarios","S01,S11,S15","--seeds","1,2,3",
+                     "--variants","B0,P","--scenarios","S01" if a.phase=="multi-scalp" else "S01,S11,S15","--seeds","1,2,3",
                      "--repetitions","1","--decision-audit","--applied-input-audit",
                      "--payload-percent","100","--gpu-only-timing","--recovery-frames","32",
                      "--sparse-render","--direct-full-render","--compact-follower-points",

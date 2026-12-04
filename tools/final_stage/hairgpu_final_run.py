@@ -751,7 +751,7 @@ def validate_frozen_asset_with_viewer(
             from hairgpu_exploratory_asset import validate_generation
             g = validate_generation(manifest["generation"])
             command = [str(viewer_exe),"--validate-exploratory-source",str(manifest_path.parent.resolve()),
-                       *[str(g[k]) for k in ("primaryGuideStrandCount","followersPerGuide","particlesPerGuide","referenceLengthMm","shape")]]
+                       *[str(g[k]) for k in ("primaryGuideStrandCount","followersPerGuide","particlesPerGuide","referenceLengthMm","shape","characters")]]
         completed = subprocess.run(
             command,
             cwd=viewer_exe.parent,
@@ -1444,6 +1444,7 @@ def _build_environment(case: Mapping[str, Any], paths: Mapping[str, Path], repo_
     values = {
         "HAIRGPU_EXPERIMENT_MODE": 1,
         "HAIRGPU_EXPLORATORY_WORKLOAD": int(bool(case.get("exploratory_generation"))),
+        "HAIRGPU_EXPLORATORY_CHARACTERS": int((case.get("exploratory_generation") or {}).get("characters",1)),
         "HAIRGPU_CASE_JSON": str(paths["case"]),
         "HAIRGPU_CASE_ID": case["case_id"],
         "HAIRGPU_EXPERIMENT_CASE_ID": case["case_id"],
