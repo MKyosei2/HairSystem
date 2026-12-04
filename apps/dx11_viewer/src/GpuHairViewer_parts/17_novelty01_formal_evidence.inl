@@ -530,6 +530,7 @@
         row.recoveryProbeRemaining = runtime.recoveryProbeRemaining;
         row.faultKind = runtime.faultKind;
         row.sameFollowerReference = runtime.sameFollowerReference;
+        row.forcedDynamicFloorPercent = runtime.forcedDynamicFloorPercent;
         row.faultSubmittedFrame = runtime.faultSubmittedFrame;
         row.compactFollowerPoints = runtime.compactFollowerPoints && runtime.indirectDispatchReady &&
             (runtime.featureMask & hairgpu::novelty01::Feature_IndirectDispatch) != 0u;
