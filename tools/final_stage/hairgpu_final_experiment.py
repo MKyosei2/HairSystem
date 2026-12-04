@@ -17,7 +17,7 @@ ARMS = {
     "capacity100": ["--payload-percent", "100"],
     "recovery": ["--payload-percent", "100", "--gpu-only-timing", "--recovery-frames", "32"],
     "optimized": ["--payload-percent", "100", "--gpu-only-timing", "--recovery-frames", "32",
-                  "--sparse-render", "--direct-full-render"],
+                  "--sparse-render", "--direct-full-render", "--compact-follower-points"],
 }
 ABLATIONS = "B0,P,A1,A7,A8,A10,A11,A12"
 DIAGNOSTIC_SCENARIOS = "S01,S08,S11,S12,S14,S15,S16,S17"
@@ -41,6 +41,13 @@ def plan(phase, selected_arm="optimized"):
     if phase == "diagnostic":
         return [(name, "smoke", "B0,P", DIAGNOSTIC_SCENARIOS, "1", 1, controls)
                 for name, controls in ARMS.items()]
+    if phase == "reference":
+        return [(name, "smoke", "P", "S01,S08,S11,S12,S14,S15", "1", 1, controls)
+                for name, controls in (("range", [*ARMS["recovery"], "--same-follower-reference"]),
+                    ("point", [*ARMS["optimized"], "--same-follower-reference"]))]
+    if phase == "fault":
+        return [(fault, "smoke", "P", "S01,S11,S15", "1", 1,
+                 [*ARMS["optimized"], "--fault", fault]) for fault in ("invalid-index", "stale-version")]
     if phase == "feedback":
         return [(name, "performance", "B0,P", "S01,S14,S15", "1", 1, controls)
                 for name, controls in (("serial", ARMS[selected_arm]),
@@ -75,7 +82,7 @@ def main():
     ap.add_argument("--viewer", type=Path)
     ap.add_argument("--template", type=Path)
     ap.add_argument("--output", required=True, type=Path)
-    ap.add_argument("--phase", choices=("diagnostic", "sensitivity", "feedback", "ablation", "confirmation"), required=True)
+    ap.add_argument("--phase", choices=("diagnostic", "sensitivity", "feedback", "reference", "fault", "ablation", "confirmation"), required=True)
     ap.add_argument("--arm", choices=tuple(ARMS), default="optimized",
                     help="Provisional confirmation/feedback arm; select using diagnostic results before measuring.")
     ap.add_argument("--dry-run", action="store_true")
@@ -107,7 +114,7 @@ def main():
                    "--applied-input-audit", *controls]
         if args.dry_run:
             command.append("--dry-run")
-        if args.continue_on_error:
+        if args.continue_on_error or args.phase == "fault":
             command.append("--continue-on-error")
         manifest["arms"].append({"name": name, "command": command, "status": "planned"})
     write_json(root / "final_plan.json", manifest)
@@ -121,7 +128,7 @@ def main():
         arm["status"] = "completed" if result.returncode == 0 else "failed"
         failed |= result.returncode != 0
         write_json(root / "final_plan.json", manifest)
-        if failed and not args.continue_on_error:
+        if failed and not args.continue_on_error and args.phase != "fault":
             break
     return int(failed)
 
