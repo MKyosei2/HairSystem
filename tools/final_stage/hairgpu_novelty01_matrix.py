@@ -1238,6 +1238,7 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                 "HAIRGPU_N01_DIRECT_FULL_RENDER": "1" if getattr(args, "direct_full_render", False) else "0",
                 "HAIRGPU_N01_ASYNC_COUNTER_FEEDBACK": "1" if getattr(args, "async_counters", False) else "0",
                 "HAIRGPU_N01_COMPACT_FOLLOWER_POINTS": "1" if getattr(args, "compact_follower_points", False) else "0",
+                "HAIRGPU_N01_SAME_FOLLOWER_REFERENCE": "1" if getattr(args, "same_follower_reference", False) else "0",
                 "HAIRGPU_N01_FAULT": getattr(args, "fault", None) or "",
                 "HAIRGPU_N01_APPLIED_INPUT_AUDIT": "1" if getattr(args, "applied_input_audit", False) and settings["measurement_mode"] != "performance" else "0",
                 "HAIRGPU_N01_DESIGN_SCENARIO": scenario,
@@ -1410,11 +1411,14 @@ def main() -> int:
     parser.add_argument("--direct-full-render", action="store_true")
     parser.add_argument("--async-counters", action="store_true", help="Opt-in nonblocking P Performance feedback; validate separately.")
     parser.add_argument("--compact-follower-points", action="store_true")
+    parser.add_argument("--same-follower-reference", action="store_true")
     parser.add_argument("--fault", choices=("invalid-index", "stale-version"), help="Isolated P-only quality fault test; expected detector failures are preserved.")
     parser.add_argument("--applied-input-audit", action="store_true", help="Capture selected physical CPU inputs at solver entry outside Performance.")
     parser.add_argument("--decision-audit", action="store_true",
                         help="Record route-decision evidence separately from the formal gate.")
     args = parser.parse_args()
+    if args.same_follower_reference and (args.profile not in {"smoke", "pilot", "formal"} or args.variants != "P"):
+        parser.error("--same-follower-reference requires a P-only quality profile")
     if args.fault and (args.profile != "smoke" or args.variants != "P"):
         parser.error("--fault requires --profile smoke --variants P")
     try:
