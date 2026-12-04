@@ -2556,6 +2556,7 @@
             }
             if (!runtime.initialized)
                 runtime.recoveryProbeRemaining = runtime.recoveryProbeLength;
+            WriteNovelty01AppliedInputs(dt);
             RunNovelty01PartialSimulation(dt);
             if (runtime.recoveryProbeRemaining > 0u) --runtime.recoveryProbeRemaining;
             runtime.lastFrameUsedFullDynamic = false;
