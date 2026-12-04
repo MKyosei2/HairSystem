@@ -74,6 +74,8 @@ namespace hairgpu::viewer
         bool EnsureNovelty01Runtime(float dt);
         void ResetNovelty01RuntimeIfNeeded();
         void RunNovelty01PartialSimulation(float dt);
+        void RefreshNovelty01BaselineHistory();
+        void QueueNovelty01Readback(bool referenceOnly);
         bool RunNovelty01GroundTruth(float dt);
         void CompareNovelty01GroundTruth();
         void WriteNovelty01FormalTelemetry();
@@ -81,6 +83,7 @@ namespace hairgpu::viewer
         void ExecuteNovelty01PreClassificationValidation();
         void ExecuteNovelty01PostCompactionLifecycle();
         void ExecuteNovelty01DirtyRangePropagation();
+        void ExecuteNovelty01DirtyRangePropagation(bool includeFollowers);
         void ExecuteNovelty01BuildIndirectArguments();
         void ExecuteNovelty01B4MigrationBaseline();
         void ApplyNovelty01DesignScenarioForTick(float dt);

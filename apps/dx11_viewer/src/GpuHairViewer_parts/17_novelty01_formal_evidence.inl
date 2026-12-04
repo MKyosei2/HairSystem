@@ -112,6 +112,11 @@
 
     void GpuHairViewer::ExecuteNovelty01DirtyRangePropagation()
     {
+        ExecuteNovelty01DirtyRangePropagation(true);
+    }
+
+    void GpuHairViewer::ExecuteNovelty01DirtyRangePropagation(bool includeFollowers)
+    {
         const N01RuntimePointer runtimePointer = N01FindRuntime(this);
         if (!runtimePointer || !runtimePointer->ready)
         {
@@ -150,7 +155,7 @@
                 runtime.cores.srv.Get(),
                 m_followBuffer.srv.Get(),
                 runtime.guideDirtyRanges.srv.Get(),
-                runtime.counters.srv.Get()
+                nullptr
             };
             ID3D11UnorderedAccessView* uavs[5] =
             {
@@ -170,6 +175,8 @@
             N01UnbindCompute(m_context.Get());
         }
 
+        if (!includeFollowers) return;
+
         {
             ID3D11Buffer* localCb = runtime.constantBuffer.Get();
             m_context->CSSetConstantBuffers(0u, 1u, &localCb);
@@ -178,7 +185,7 @@
                 runtime.cores.srv.Get(),
                 m_followBuffer.srv.Get(),
                 runtime.guideDirtyRanges.srv.Get(),
-                runtime.counters.srv.Get()
+                nullptr
             };
             ID3D11UnorderedAccessView* uavs[5] =
             {
@@ -205,7 +212,7 @@
                 runtime.cores.srv.Get(),
                 m_followBuffer.srv.Get(),
                 runtime.guideDirtyRanges.srv.Get(),
-                runtime.counters.srv.Get()
+                nullptr
             };
             ID3D11UnorderedAccessView* uavs[5] =
             {
@@ -240,14 +247,13 @@
             return;
         }
 
+        N01UnbindCompute(m_context.Get());
         N01Constants constants = runtime.constants;
         m_context->UpdateSubresource(
             runtime.constantBuffer.Get(), 0u, nullptr, &constants, 0u, 0u);
         ID3D11Buffer* cb = runtime.constantBuffer.Get();
         m_context->CSSetConstantBuffers(0u, 1u, &cb);
         // N01BuildIndirectArgumentsCS reads counters at t0 and writes only u0.
-        // Do not simultaneously bind the same counter resource as a UAV.
-        N01UnbindCompute(m_context.Get());
         ID3D11ShaderResourceView* srvs[1] = { runtime.counters.srv.Get() };
         ID3D11UnorderedAccessView* uavs[1] = { runtime.indirectArgumentsUav.Get() };
         m_context->CSSetShaderResources(0u, 1u, srvs);
@@ -315,12 +321,28 @@
         }
 
         const uint32_t proposalInputIndex = m_currentBufferIndex;
-        m_context->CopyResource(
-            runtime.groundTruthPositions[proposalInputIndex].buffer.Get(),
-            m_positions[proposalInputIndex].buffer.Get());
-        m_context->CopyResource(
-            runtime.groundTruthPreviousPositions[proposalInputIndex].buffer.Get(),
-            m_previousPositions[proposalInputIndex].buffer.Get());
+        if (runtime.continuousReference &&
+            (runtime.referenceDiscontinuous ||
+             (runtime.referenceInitialized && runtime.referenceEditVersion != m_editVersion) ||
+             (!runtime.referenceInitialized && m_simulationTickIndex != 0u) ||
+             N01EnvironmentEnabled(L"HAIRGPU_THESIS_EDIT_EVAL", false)))
+        {
+            runtime.referenceDiscontinuous = true;
+            return false;
+        }
+        if (!runtime.continuousReference || !runtime.referenceInitialized)
+        {
+            m_context->CopyResource(
+                runtime.groundTruthPositions[proposalInputIndex].buffer.Get(),
+                m_positions[proposalInputIndex].buffer.Get());
+            m_context->CopyResource(
+                runtime.groundTruthPreviousPositions[proposalInputIndex].buffer.Get(),
+                m_previousPositions[proposalInputIndex].buffer.Get());
+            runtime.groundTruthOutputBufferIndex = proposalInputIndex;
+            runtime.referenceEditVersion = m_editVersion;
+            runtime.referenceFollowerPhase = m_runtimeFollowerUpdatePhase;
+            runtime.referenceInitialized = true;
+        }
 
         const uint32_t savedCurrentIndex = m_currentBufferIndex;
         const uint32_t savedFollowerPhase = m_runtimeFollowerUpdatePhase;
@@ -341,11 +363,16 @@
             m_bendLambdaBuffer,
             runtime.groundTruthBendLambdas);
 
-        m_currentBufferIndex = savedCurrentIndex;
+        m_currentBufferIndex = runtime.continuousReference ? runtime.groundTruthOutputBufferIndex : savedCurrentIndex;
+        if (runtime.continuousReference) m_runtimeFollowerUpdatePhase = runtime.referenceFollowerPhase;
         m_enableActiveSetRuntime = false;
-
+        const int32_t savedTimingFrame = m_activeGpuTimingFrameIndex;
+        m_activeGpuTimingFrameIndex = -1;
         StepSimulation(dt);
+        m_activeGpuTimingFrameIndex = savedTimingFrame;
         runtime.groundTruthOutputBufferIndex = m_currentBufferIndex;
+        runtime.referenceFollowerPhase = m_runtimeFollowerUpdatePhase;
+        ++runtime.referenceTicks;
 
         std::swap(
             m_bendLambdaBuffer,
@@ -379,6 +406,7 @@
         Novelty01RuntimeState& runtime = *runtimePointer;
         N01Constants constants = runtime.constants;
         constants.payloadGeneration = runtime.payloadReadIndex;
+        constants.passKind = runtime.continuousReference ? (runtime.lastFrameUsedFullDynamic ? 5u : 4u) : 0u;
         m_context->UpdateSubresource(
             runtime.constantBuffer.Get(), 0u, nullptr, &constants, 0u, 0u);
         ID3D11Buffer* cb = runtime.constantBuffer.Get();
@@ -455,6 +483,22 @@
         const N01RuntimePointer runtime = N01FindRuntime(this);
         if (runtime)
         {
+            if (runtime->continuousReference)
+            {
+                for (auto& slot : runtime->readbacks)
+                {
+                    if (!slot.issued || !slot.formalMetricsIssued || !slot.formalMetrics) continue;
+                    D3D11_MAPPED_SUBRESOURCE mapped = {};
+                    if (m_context && SUCCEEDED(m_context->Map(slot.formalMetrics.Get(), 0u, D3D11_MAP_READ, 0u, &mapped)) && mapped.pData)
+                    {
+                        runtime->AccumulateReferenceMetrics(static_cast<const N01GroundTruthMetric*>(mapped.pData));
+                        m_context->Unmap(slot.formalMetrics.Get(), 0u);
+                    }
+                    else ++runtime->referenceQueueMisses;
+                    slot.formalMetricsIssued = false;
+                    slot.issued = false;
+                }
+            }
             runtime->FlushFormalTelemetry();
             runtime->formalTelemetryRows.clear();
         }
@@ -508,6 +552,20 @@
             runtime.fullDynamicBySourceFrame[slot] == 0u ? 1u : 0u;
         row.cpuProposalMs = runtime.cpuProposalMillisecondsEwma;
         row.cpuFullDynamicMs = runtime.cpuFullDynamicMillisecondsEwma;
+        row.fallbackReasonMask = runtime.fallbackReasonMask;
+        row.preSolveCountsValid = runtime.preSolveCountsValid ? 1u : 0u;
+        row.preSolveDynamicCount = runtime.preSolveDynamicCount;
+        row.preSolveRepairCount = runtime.preSolveRepairCount;
+        row.capacityGuardMs = runtime.capacityGuardMilliseconds;
+        row.baselineRebaseCount = runtime.baselineRebaseCount;
+        row.referenceMode = runtime.continuousReference ? 2u : (runtime.formalGroundTruthEnabled ? 1u : 0u);
+        row.referenceTicks = runtime.referenceTicks;
+        row.referenceDiscontinuous = runtime.referenceDiscontinuous ? 1u : 0u;
+        row.referenceScheduled = runtime.referenceScheduledSamples;
+        row.referenceCompared = runtime.referenceComparedSamples;
+        row.referenceResolved = runtime.referenceResolvedSamples;
+        row.referenceInvalidGroups = runtime.referenceInvalidGroups;
+        row.referenceQueueMisses = runtime.referenceQueueMisses;
         row.counters = runtime.latestCounters.values;
         row.groundTruthSamples = runtime.formalAggregate.sampleCount;
         row.falseStaticSamples = runtime.formalAggregate.falseStaticCount;

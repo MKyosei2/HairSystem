@@ -798,9 +798,11 @@ void N01BuildBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     BlockDescriptor block = N01Blocks[blockIndex];
     if (N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) &&
-        block.validFlags != 0u && block.dirtyFlags == 0u)
+        block.validFlags == 1u && block.dirtyFlags == 0u)
     {
         N01CounterAdd(N01_COUNTER_BLOCK_SKIPPED, 1u);
+        if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
+            N01CounterAdd(N01_COUNTER_DESCRIPTOR_VALID, block.groupCount);
         return;
     }
 
@@ -866,6 +868,27 @@ void N01BuildBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         (hasDynamic ? 2u : 0u) |
         (hasRepair ? 4u : 0u);
     N01Blocks[blockIndex] = block;
+
+    // The scratch candidate buffer is not consumed by shared-point solving
+    // until later. Temporarily use its first groupCount records for a dirty
+    // group work list. The scan-block counter is overwritten by the normal
+    // prefix scan after classification; it is a phase-local append counter.
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
+    {
+        const uint count = min(block.groupCount, gGroupCount - min(block.firstGroupIndex, gGroupCount));
+        uint base;
+        InterlockedAdd(N01Counters[N01_COUNTER_SCAN_BLOCKS], count, base);
+        [loop]
+        for (uint local = 0u; local < count; ++local)
+        {
+            SharedPointCandidate work = (SharedPointCandidate)0;
+            work.targetPointIndex = block.firstGroupIndex + local;
+            if (base + local < gGroupCount)
+                N01ScratchCandidates[base + local] = work;
+            else
+                N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        }
+    }
 }
 
 [numthreads(64, 1, 1)]
@@ -879,6 +902,8 @@ void N01InvalidateBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     BlockDescriptor block = N01Blocks[blockIndex];
     uint dirty = 0u;
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) && (gRuntimeFlags & 0xffu) != 0u)
+        dirty |= N01_DIRTY_AGE;
 
     if ((block.validFlags & (2u | 4u)) != 0u)
     {
@@ -952,7 +977,12 @@ void N01InvalidateBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 [numthreads(64, 1, 1)]
 void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    const uint groupIndex = dispatchThreadId.x;
+    uint groupIndex = dispatchThreadId.x;
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
+    {
+        if (groupIndex >= min(N01Counters[N01_COUNTER_SCAN_BLOCKS], gGroupCount)) return;
+        groupIndex = N01ScratchCandidates[groupIndex].targetPointIndex;
+    }
     if (groupIndex >= gGroupCount)
     {
         return;
@@ -964,8 +994,21 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     ReuseDescriptor descriptor = N01Descriptors[groupIndex];
     const BlockDescriptor block = N01Blocks[core.blockIndex];
 
+    // A clean block alone is not a certificate: the watchdog can wake a
+    // single group after the block descriptor was last built.
     if (N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) &&
-        block.validFlags != 0u && block.dirtyFlags == 0u)
+        block.validFlags != 0u && block.dirtyFlags == 0u &&
+        core.state == N01_STATE_STATIC_REUSE && core.dirtyFlags == 0u &&
+        cache.valid != 0u && (core.flags & N01_CORE_CACHE_VALID) != 0u &&
+        extension.rootTransformVersion == gRootTransformVersion &&
+        extension.forceVersion == gForceVersion &&
+        extension.colliderVersion == gColliderVersion &&
+        extension.topologyVersion == gTopologyVersion &&
+        extension.editVersion == gEditVersion &&
+        extension.dependencyVersion == gDependencyVersion &&
+        gFrameIndex >= extension.lastValidatedFrame &&
+        gFrameIndex - extension.lastValidatedFrame <= gDescriptorMaximumAge &&
+        (gRuntimeFlags & ((1u << 6u) | (1u << 7u))) == 0u)
     {
         uint4 cachedFlags = uint4(0u, 0u, 0u, 0u);
         if (core.state == N01_STATE_REPAIR ||
@@ -1032,7 +1075,7 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         accelerationDisplacementMm =
             0.5f *
             length(currentVelocity - payload.velocity) *
-            gDeltaTime * gDeltaTime *
+            gDeltaTime *
             1000.0f;
     }
 
@@ -1047,7 +1090,7 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         ? gFrameIndex - extension.lastValidatedFrame
         : gDescriptorMaximumAge + 1u;
 
-    uint hardFlags = 0u;
+    uint hardFlags = core.dirtyFlags & N01_DIRTY_WATCHDOG;
     const bool finite =
         N01Finite3(start) &&
         N01Finite3(end) &&
@@ -1214,7 +1257,7 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         candidateState =
             extension.rootTransformVersion != gRootTransformVersion
             ? N01_STATE_STATIC_TRANSFORM
-            : core.state;
+            : N01_STATE_STATIC_REUSE;
     }
 
     if (gExperimentVariant == 4u)
@@ -1272,12 +1315,13 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         candidateState == N01_STATE_INVALID)
     {
         flags.z = 1u;
-        flags.w = candidateState == N01_STATE_INVALID ? 1u : 0u;
+        // In the candidate scan w is reserved for new static transitions.
         N01CounterAdd(N01_COUNTER_CANDIDATE_REPAIR, 1u);
     }
     else if (candidateState <= N01_STATE_STATIC_TRANSFORM)
     {
         flags.y = 1u;
+        flags.w = core.state > N01_STATE_STATIC_TRANSFORM ? 1u : 0u;
         N01CounterAdd(N01_COUNTER_CANDIDATE_STATIC, 1u);
     }
     else
@@ -1306,8 +1350,26 @@ void N01FinalizeBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     BlockDescriptor block = N01Blocks[blockIndex];
-    block.dirtyFlags = 0u;
-    block.validFlags |= 1u;
+    // Recompute flags from the post-transition state, not pre-classification
+    // state. A previously static block can contain newly awakened groups.
+    uint stateFlags = 1u;
+    uint nextDirty = 0u;
+    [loop]
+    for (uint local = 0u; local < block.groupCount; ++local)
+    {
+        const uint index = block.firstGroupIndex + local;
+        if (index >= gGroupCount) break;
+        const SegmentGroupCore finalCore = N01Cores[index];
+        const uint state = finalCore.state;
+        nextDirty |= finalCore.dirtyFlags;
+        if (state == N01_STATE_STATIC_TRANSFORM) nextDirty |= N01_DIRTY_ROOT;
+        if (state == N01_STATE_REPAIR || state == N01_STATE_INVALID)
+            stateFlags |= 4u;
+        else if (state > N01_STATE_STATIC_TRANSFORM)
+            stateFlags |= 2u;
+    }
+    block.dirtyFlags = nextDirty;
+    block.validFlags = stateFlags;
     N01Blocks[blockIndex] = block;
 }
 
@@ -1329,8 +1391,8 @@ void N01ApplyTransitionsFinalFlagsCS(
     uint requestedState = descriptor.candidateState;
     const uint scanBlock = groupIndex / 256u;
     const uint staticRank =
-        N01CandidateBlockOffsets[scanBlock].y +
-        N01CandidatePrefix[groupIndex].y;
+        N01CandidateBlockOffsets[scanBlock].w +
+        N01CandidatePrefix[groupIndex].w;
 
     if (N01FeatureEnabled(N01_FEATURE_TRANSITION_BUDGET) &&
         requestedState <= N01_STATE_STATIC_TRANSFORM &&
@@ -1932,7 +1994,9 @@ void N01ApplyStaticCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const float3 previousEnd =
         previousRoot +
         N01FromFrameLocal(
-            cache.previousRootLocalEnd,
+            // Static reuse has zero local velocity. Only the root frame
+            // may move; replaying the last dynamic local pose creates drift.
+            cache.rootLocalEnd,
             previousTangent,
             previousBitangent,
             previousNormal);
@@ -1953,10 +2017,7 @@ void N01ApplyStaticCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     N01PreviousPositions[core.endPointIndex] =
         float4(previousEnd, 1.0f);
 
-    core.state =
-        extension.rootTransformVersion != gRootTransformVersion
-        ? N01_STATE_STATIC_TRANSFORM
-        : N01_STATE_STATIC_REUSE;
+    // The transition pass already selected StaticReuse/StaticTransform.
     core.dirtyFlags = 0u;
     extension.lastValidatedFrame = gFrameIndex;
     extension.rootTransformVersion = gRootTransformVersion;
@@ -2010,6 +2071,8 @@ void N01RepairCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         core.state = N01_STATE_DYNAMIC;
         core.flags |= N01_CORE_FORCED_DYNAMIC;
         core.dirtyFlags = N01_DIRTY_BOUNDARY;
+        if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) && extension.payloadIndex >= gPayloadCapacity)
+            core.flags |= N01_CORE_BASELINE_FALLBACK;
         extension.minimumResidenceEndFrame =
             gFrameIndex + gMinimumResidenceFrames;
         extension.lastTransitionFrame = gFrameIndex;
@@ -2041,6 +2104,93 @@ void N01UpdateCacheCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     CoreExtension extension = N01Extensions[groupIndex];
     StaticCache cache = N01Caches[groupIndex];
     ReuseDescriptor descriptor = N01Descriptors[groupIndex];
+
+    if (gPassKind == 3u)
+    {
+        // Full-dynamic recovery: rebuild the certificate from the actual
+        // baseline output. Keep consecutive history only for consecutive,
+        // version-compatible baseline frames; never retain payload ownership.
+        const float3 a = N01Positions[core.startPointIndex].xyz;
+        const float3 b = N01Positions[core.endPointIndex].xyz;
+        const float3 pa = N01PreviousPositions[core.startPointIndex].xyz;
+        const float3 pb = N01PreviousPositions[core.endPointIndex].xyz;
+        const bool finite = N01Finite3(a) && N01Finite3(b) &&
+                            N01Finite3(pa) && N01Finite3(pb);
+        const float motionMm = max(length(a-pa), length(b-pb)) * 1000.0f;
+        const float lengthError = abs(length(b-a) - core.restLength) / max(core.restLength, 1.0e-6f);
+        const float margin = min(N01CollisionMarginMm(a), N01CollisionMarginMm(b));
+        const bool compatible = gSolverPhase != 0u && cache.valid != 0u &&
+            cache.sourceFrame + 1u == gFrameIndex &&
+            extension.topologyVersion == gTopologyVersion &&
+            extension.editVersion == gEditVersion &&
+            extension.dependencyVersion == gDependencyVersion &&
+            extension.forceVersion == gForceVersion &&
+            extension.colliderVersion == gColliderVersion &&
+            extension.rootTransformVersion == gRootTransformVersion;
+        const bool stable = finite && motionMm <= gStaticPositionThresholdMm &&
+            motionMm <= gStaticVelocityThresholdMm &&
+            lengthError <= gLengthErrorThresholdRatio &&
+            margin > gCollisionSafetyPaddingMm + motionMm &&
+            (gRuntimeFlags & ((1u << 0u) | (1u << 1u) | (1u << 2u) |
+                              (1u << 3u) | (1u << 4u) | (1u << 5u) |
+                              (1u << 7u))) == 0u;
+        const uint priorStable = compatible ? extension.stableCandidateFrames : 0u;
+        const uint priorResidence = compatible ? extension.minimumResidenceEndFrame :
+            gFrameIndex + gMinimumResidenceFrames;
+        const uint priorVersion = extension.payloadVersion;
+        extension = (CoreExtension)0;
+        extension.payloadIndex = N01_INVALID;
+        extension.payloadVersion = priorVersion;
+        extension.rootTransformVersion = gRootTransformVersion;
+        extension.forceVersion = gForceVersion;
+        extension.colliderVersion = gColliderVersion;
+        extension.topologyVersion = gTopologyVersion;
+        extension.editVersion = gEditVersion;
+        extension.dependencyVersion = gDependencyVersion;
+        extension.lastSolvedFrame = gFrameIndex;
+        extension.lastValidatedFrame = gFrameIndex;
+        extension.minimumResidenceEndFrame = priorResidence;
+        extension.stableCandidateFrames = stable ? min(priorStable + 1u, 0xfffffffeu) : 0u;
+        extension.minimumObservedCollisionMarginMm = margin;
+        cache = (StaticCache)0;
+        cache.restLength = core.restLength;
+        cache.localDirection = core.restDirection;
+        cache.sourceFrame = gFrameIndex;
+        cache.rootTransformVersion = gRootTransformVersion;
+        cache.topologyVersion = gTopologyVersion;
+        descriptor = (ReuseDescriptor)0;
+        descriptor.candidateState = N01_STATE_DYNAMIC;
+        descriptor.positionErrorMm = finite ? motionMm : 0.0f;
+        descriptor.lengthErrorRatio = finite ? lengthError : 0.0f;
+        descriptor.collisionMarginMm = finite ? margin : 0.0f;
+        core.previousState = N01_STATE_DYNAMIC;
+        core.state = N01_STATE_DYNAMIC;
+        core.flags &= ~(N01_CORE_CACHE_VALID | N01_CORE_PAYLOAD_VALID |
+                        N01_CORE_FORCED_DYNAMIC | N01_CORE_SHADOW_SAMPLE |
+                        N01_CORE_GROUND_TRUTH_SAMPLE);
+        core.flags |= N01_CORE_BASELINE_FALLBACK;
+        core.dirtyFlags = N01_DIRTY_AGE;
+        if (finite)
+        {
+            float3 root, tangent, bitangent, normal;
+            N01GetRootFrame(core.strandId, false, root, tangent, bitangent, normal);
+            cache.rootLocalEnd = N01ToFrameLocal(b-root, tangent, bitangent, normal);
+            cache.previousRootLocalEnd = cache.rootLocalEnd;
+            cache.localDirection = N01SafeNormalize(b-a, core.restDirection);
+            cache.valid = N01Finite3(cache.rootLocalEnd) ? 1u : 0u;
+            if (cache.valid != 0u) core.flags |= N01_CORE_CACHE_VALID;
+        }
+        else
+        {
+            core.dirtyFlags |= N01_DIRTY_NONFINITE;
+            N01CounterAdd(N01_COUNTER_NAN, 1u);
+        }
+        N01Cores[groupIndex] = core;
+        N01Extensions[groupIndex] = extension;
+        N01Caches[groupIndex] = cache;
+        N01Descriptors[groupIndex] = descriptor;
+        return;
+    }
 
     if ((core.state == N01_STATE_STATIC_REUSE ||
          core.state == N01_STATE_STATIC_TRANSFORM) &&
@@ -2460,6 +2610,18 @@ void N01ClearDynamicGuideLambdasCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     {
         return;
     }
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
+    {
+        // u5/u6 are the existing B0 distance/bend lambda buffers for these
+        // three solver entries only, not the collision hash resources.
+        const uint distanceBase = guideIndex * (gParticlesPerStrand - 1u);
+        const uint bendCount = gParticlesPerStrand - 2u;
+        const uint bendBase = guideIndex * bendCount;
+        [loop] for (uint i = 0u; i < gParticlesPerStrand - 1u; ++i)
+            N01HashHeads[distanceBase + i] = 0u;
+        [loop] for (uint i = 0u; i < bendCount; ++i)
+            N01ParticleNext[bendBase + i] = 0u;
+    }
     [loop]
     for (uint segment = segmentBegin; segment <= segmentEnd; ++segment)
     {
@@ -2565,12 +2727,17 @@ void N01DistanceDynamicGuidesCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         {
             payload = N01Payloads[extension.payloadIndex];
         }
+        const bool physicalLambda = N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD);
+        const float priorLambda = physicalLambda ? asfloat(N01HashHeads[groupIndex]) : payload.distanceLambda;
         const float constraint = currentLength - targetLength;
-        const float w0 = localIndex == 1u ? 0.0f : 1.0f;
+        const bool leftDynamic = localIndex > 1u &&
+            N01GroupIsDynamic(N01GroupIndexFromGuideSegment(guideIndex, localIndex - 2u));
+        const float w0 = localIndex == 1u || (physicalLambda && !leftDynamic) ? 0.0f : 1.0f;
         const float w1 = 1.0f;
-        const float deltaLambda = (-constraint - alpha * payload.distanceLambda) /
+        const float deltaLambda = (-constraint - alpha * priorLambda) /
             max(w0 + w1 + alpha, 1.0e-6f);
-        payload.distanceLambda += deltaLambda;
+        payload.distanceLambda = priorLambda + deltaLambda;
+        if (physicalLambda) N01HashHeads[groupIndex] = asuint(payload.distanceLambda);
         payload.constraintResidual = max(payload.constraintResidual, abs(constraint));
         if (w0 > 0.0f)
         {
@@ -2634,12 +2801,19 @@ void N01BendDynamicGuidesCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         {
             payload = N01Payloads[extension.payloadIndex];
         }
+        const bool physicalLambda = N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD);
+        const uint constraintIndex = guideIndex * (gParticlesPerStrand - 2u) + i - 1u;
+        const float priorLambda = physicalLambda ? asfloat(N01ParticleNext[constraintIndex]) : payload.bendLambda;
         const float constraint = currentChord - targetChord;
-        const float wA = i == 1u ? 0.0f : 1.0f;
-        const float wC = 1.0f;
-        const float deltaLambda = (-constraint - alpha * payload.bendLambda) /
+        const bool leftEndpointDynamic = i > 1u &&
+            N01GroupIsDynamic(N01GroupIndexFromGuideSegment(guideIndex, i - 2u));
+        const float wA = i == 1u || (physicalLambda && !leftEndpointDynamic) ? 0.0f : 1.0f;
+        const float wC = physicalLambda && !N01GroupIsDynamic(rightGroup) ? 0.0f : 1.0f;
+        if (wA + wC == 0.0f) continue;
+        const float deltaLambda = (-constraint - alpha * priorLambda) /
             max(wA + wC + alpha, 1.0e-6f);
-        payload.bendLambda += deltaLambda;
+        payload.bendLambda = priorLambda + deltaLambda;
+        if (physicalLambda) N01ParticleNext[constraintIndex] = asuint(payload.bendLambda);
         payload.constraintResidual = max(payload.constraintResidual, abs(constraint));
         const float gain = stiffness * (1.0f - 0.50f * damping);
         if (wA > 0.0f)
@@ -3412,6 +3586,8 @@ void N01RootBindCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         float4(currentRoot, 1.0f);
     N01PreviousPositions[rootPoint] =
         float4(currentRoot, 1.0f);
+    if (followerPass)
+        N01CounterAdd(N01_COUNTER_FOLLOWER_REBUILT_POINTS, 1u);
 }
 
 [numthreads(256, 1, 1)]
@@ -3420,21 +3596,12 @@ void N01FollowerLocalCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const uint followerDirtyCount =
         N01Counters[N01_COUNTER_DIRTY_FOLLOWERS];
     const uint pointDispatchIndex = dispatchThreadId.x;
-    const uint totalPointCount =
-        followerDirtyCount * gParticlesPerStrand;
-    if (pointDispatchIndex >= totalPointCount)
-    {
-        return;
-    }
-
-    const uint dirtyFollowerIndex =
-        pointDispatchIndex / gParticlesPerStrand;
-    const uint localPointIndex =
-        pointDispatchIndex % gParticlesPerStrand;
-    if (localPointIndex == 0u)
-    {
-        return;
-    }
+    const bool tiled = N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD);
+    const uint lanes = tiled ? 32u : gParticlesPerStrand;
+    const uint totalPointCount = followerDirtyCount * lanes;
+    if (lanes == 0u || pointDispatchIndex >= totalPointCount) return;
+    const uint dirtyFollowerIndex = pointDispatchIndex / lanes;
+    const uint lane = pointDispatchIndex % lanes;
 
     const uint strandIndex =
         N01FollowerList[dirtyFollowerIndex];
@@ -3458,12 +3625,6 @@ void N01FollowerLocalCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const uint pointBegin = dirtyRange.segmentBegin;
     const uint pointEnd =
         min(dirtyRange.segmentEnd + 1u, gParticlesPerStrand - 1u);
-    if (localPointIndex < pointBegin ||
-        localPointIndex > pointEnd)
-    {
-        return;
-    }
-
     const FollowData follow = N01FollowData[strandIndex];
     if (follow.parentGuide < 0 ||
         uint(follow.parentGuide) >= gGuideCount)
@@ -3476,6 +3637,15 @@ void N01FollowerLocalCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         strandIndex * gParticlesPerStrand;
     const uint guideStart =
         parentGuide * gParticlesPerStrand;
+    const uint firstNonRoot = max(pointBegin, 1u);
+    if (pointEnd < firstNonRoot) return;
+    if (lane == 0u)
+        N01CounterAdd(N01_COUNTER_FOLLOWER_REBUILT_POINTS, pointEnd - firstNonRoot + 1u);
+    const uint firstPoint = tiled ? firstNonRoot + lane : lane;
+    [loop]
+    for (uint localPointIndex = firstPoint; localPointIndex <= pointEnd; localPointIndex += lanes)
+    {
+    if (localPointIndex < firstNonRoot) continue;
     const uint pointIndex =
         strandStart + localPointIndex;
     const uint guidePointIndex =
@@ -3607,6 +3777,7 @@ void N01FollowerLocalCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         float4(predicted, 1.0f);
     N01PreviousPositions[pointIndex] =
         float4(current, 1.0f);
+    }
 }
 
 #endif // mode 4
@@ -4284,7 +4455,14 @@ void N01PropagateFollowerRenderRangesCS(
         follow.parentGuide >= 0 &&
         uint(follow.parentGuide) < gGuideCount;
 
-    if (!dependencyValid)
+    const bool globalFollowerChange = (gRuntimeFlags &
+        ((1u << 0u) | (1u << 1u) | (1u << 2u) | (1u << 3u) |
+         (1u << 4u) | (1u << 5u) | (1u << 6u))) != 0u;
+    // Followers have independent temporal velocity and procedural noise.
+    // Until a follower-level certificate is qualified, V2 cannot infer
+    // unchanged follower geometry merely from a clean parent guide.
+    const bool followerTemporalWork = N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD);
+    if (!dependencyValid || globalFollowerChange || followerTemporalWork)
     {
         followerRange.segmentBegin = 0u;
         followerRange.segmentEnd =
@@ -4295,7 +4473,8 @@ void N01PropagateFollowerRenderRangesCS(
             max(gParticlesPerStrand, 1u) - 1u;
         renderRange.flags = N01_DIRTY_DEPENDENCY;
         activeFlag.x = 1u;
-        N01RangeCounter(N01_COUNTER_DEPENDENCY_FALLBACK, 1u);
+        if (!dependencyValid)
+            N01RangeCounter(N01_COUNTER_DEPENDENCY_FALLBACK, 1u);
     }
     else
     {
@@ -4333,14 +4512,7 @@ void N01PropagateFollowerRenderRangesCS(
             renderRange.flags = guideRange.flags;
             activeFlag.x = 1u;
 
-            const uint dirtyPoints =
-                renderRange.pointEnd >= renderRange.pointBegin
-                ? renderRange.pointEnd - renderRange.pointBegin + 1u
-                : 0u;
-            N01RangeCounter(N01_COUNTER_FOLLOWER_REBUILT_POINTS, dirtyPoints);
-            N01RangeCounter(
-                N01_COUNTER_RENDER_REGENERATED_VERTICES,
-                dirtyPoints * 2u);
+            // Range counts are emitted once below, including fallback ranges.
         }
     }
 
@@ -4349,8 +4521,11 @@ void N01PropagateFollowerRenderRangesCS(
     N01RangeFollowerFlags[followerIndex] = activeFlag;
     if (activeFlag.x != 0u)
     {
+        const uint dirtyPoints = renderRange.pointEnd >= renderRange.pointBegin
+            ? renderRange.pointEnd - renderRange.pointBegin + 1u : 0u;
         N01RangeCounter(N01_COUNTER_FOLLOWER_DIRTY_RANGE, 1u);
         N01RangeCounter(N01_COUNTER_RENDER_DIRTY_RANGE, 1u);
+        N01RangeCounter(N01_COUNTER_RENDER_REGENERATED_VERTICES, dirtyPoints * 2u);
     }
 }
 
@@ -4434,17 +4609,21 @@ void N01CompareGroundTruthCS(uint3 dispatchThreadId : SV_DispatchThreadID)
             (truthEnd - truthStart)) *
         1000.0f;
     metric.staticGroup =
-        core.state <= N01_STATE_STATIC_TRANSFORM ? 1u : 0u;
+        gPassKind != 5u && core.state <= N01_STATE_STATIC_TRANSFORM ? 1u : 0u;
     metric.falseStatic =
         metric.staticGroup != 0u &&
         metric.maximumPositionErrorMm > gShadowErrorThresholdMm
         ? 1u
         : 0u;
 
-    if (!N01Finite3(proposalStart) ||
-        !N01Finite3(proposalEnd))
+    if (!N01Finite3(proposalStart) || !N01Finite3(proposalEnd) ||
+        !N01Finite3(truthStart) || !N01Finite3(truthEnd))
     {
-        core.state = N01_STATE_INVALID;
+        // A bad reference is missing evidence, not a successful zero-error sample.
+        metric.squaredPositionErrorMm2 = asfloat(0x7fc00000u);
+        metric.maximumPositionErrorMm = asfloat(0x7fc00000u);
+        if (gPassKind < 4u)
+            core.state = N01_STATE_INVALID;
         core.dirtyFlags |= N01_DIRTY_NONFINITE;
         N01FormalCounter(N01_COUNTER_NAN, 1u);
         N01FormalCounter(N01_COUNTER_GROUND_TRUTH_VIOLATIONS, 1u);
@@ -4452,8 +4631,12 @@ void N01CompareGroundTruthCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     if (metric.falseStatic != 0u)
     {
-        core.flags |= N01_CORE_FORCED_DYNAMIC;
-        core.dirtyFlags |= N01_DIRTY_WATCHDOG;
+        // Continuous reference is observational, not a feedback controller.
+        if (gPassKind < 4u)
+        {
+            core.flags |= N01_CORE_FORCED_DYNAMIC;
+            core.dirtyFlags |= N01_DIRTY_WATCHDOG;
+        }
         N01FormalCounter(N01_COUNTER_GROUND_TRUTH_FALSE_STATIC, 1u);
     }
 
@@ -4470,9 +4653,12 @@ void N01CompareGroundTruthCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01FormalCounter(N01_COUNTER_FALSE_DYNAMIC, 1u);
     }
 
-    core.flags |= N01_CORE_GROUND_TRUTH_SAMPLE;
     N01GroundTruthMetrics[groupIndex] = metric;
-    N01FormalCoresOut[groupIndex] = core;
+    if (gPassKind < 4u)
+    {
+        core.flags |= N01_CORE_GROUND_TRUTH_SAMPLE;
+        N01FormalCoresOut[groupIndex] = core;
+    }
     N01FormalCounter(N01_COUNTER_GROUND_TRUTH_SAMPLES, 1u);
 }
 
@@ -4586,13 +4772,16 @@ void N01BuildIndirectArgumentsCS(
         48u,
         uint3(
             N01DispatchGroupCount(
-                followerCount * gParticlesPerStrand,
+                followerCount * (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) ? 32u : gParticlesPerStrand),
                 256u),
             1u,
             1u));
     N01DispatchArguments.Store3(
         60u,
         uint3(N01DispatchGroupCount(gGroupCount, 64u), 1u, 1u));
+    N01DispatchArguments.Store3(
+        72u,
+        uint3(N01DispatchGroupCount(min(N01ArgumentCounters[N01_COUNTER_SCAN_BLOCKS], gGroupCount), 64u), 1u, 1u));
 }
 
 [numthreads(64, 1, 1)]

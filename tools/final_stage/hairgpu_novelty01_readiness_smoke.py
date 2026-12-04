@@ -244,7 +244,8 @@ def main() -> int:
 
     branch = b0.git_value(repo, "branch", "--show-current")
     commit = b0.git_value(repo, "rev-parse", "HEAD")
-    allowed_branches = {"Novelty01", "main", "sgapt-v2-qualification-dec04"}
+    allowed_branches = {"Novelty01", "main"}
+    allowed_branches.add("sgapt-v2-qualification-dec04")
     allowed_branch_prefixes = ("integration/novelty01-safe-",)
     if (
         branch not in allowed_branches

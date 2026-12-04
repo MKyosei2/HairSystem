@@ -1489,10 +1489,14 @@ def _build_environment(case: Mapping[str, Any], paths: Mapping[str, Path], repo_
     if case.get("evaluation_revision") == "SGAPT_V2":
         env["HAIRGPU_N01_DEFER_COUNTER_READBACK"] = "1"
         env["HAIRGPU_N01_GENERATION_LOCAL_PAYLOAD"] = "1"
+        env["HAIRGPU_N01_CONTINUOUS_REFERENCE"] = "1" if str(case.get("measurement_mode", "performance")).lower() != "performance" else "0"
+        env["HAIRGPU_N01_STRICT_CAPACITY_ADMISSION"] = "0"
         env["HAIRGPU_N01_STRICT_SCENARIO_INPUTS"] = "1"
     else:
         env["HAIRGPU_N01_DEFER_COUNTER_READBACK"] = "0"
         env["HAIRGPU_N01_GENERATION_LOCAL_PAYLOAD"] = "0"
+        env["HAIRGPU_N01_CONTINUOUS_REFERENCE"] = "0"
+        env["HAIRGPU_N01_STRICT_CAPACITY_ADMISSION"] = "0"
         env["HAIRGPU_N01_STRICT_SCENARIO_INPUTS"] = "0"
     return env
 
