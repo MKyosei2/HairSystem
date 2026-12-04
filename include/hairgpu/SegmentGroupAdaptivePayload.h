@@ -15,6 +15,17 @@ namespace hairgpu::novelty01
     static constexpr uint32_t kDispatchArgumentCount = 8u;
     static constexpr uint32_t kPayloadGenerationCount = 4u;
 
+    // Capacity calculation is independent of group identity and uses 64-bit
+    // arithmetic so a percentage cannot overflow at large workloads.
+    constexpr uint32_t PayloadCapacityFor(uint32_t groupCount, uint32_t percent) noexcept
+    {
+        const uint32_t bounded = percent > 100u ? 100u : percent;
+        return static_cast<uint32_t>((uint64_t(groupCount) * bounded + 99u) / 100u);
+    }
+    static_assert(PayloadCapacityFor(508000u, 50u) == 254000u);
+    static_assert(PayloadCapacityFor(508000u, 5u) == 25400u);
+    static_assert(PayloadCapacityFor(0xffffffffu, 100u) == 0xffffffffu);
+
     enum class RuntimeState : uint32_t
     {
         StaticReuse = 0u,
@@ -85,7 +96,8 @@ namespace hairgpu::novelty01
         Feature_TransitionBudget       = 1ull << 20u,
         Feature_HardSoftDescriptor     = 1ull << 21u,
         Feature_ByteTelemetry          = 1ull << 22u,
-        Feature_FormalTelemetry        = 1ull << 23u
+        Feature_FormalTelemetry        = 1ull << 23u,
+        Feature_GenerationLocalPayload = 1ull << 24u
     };
 
     static constexpr uint64_t kAllFeatures =

@@ -39,39 +39,29 @@ void N01CopyGuideRenderCacheCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 void N01CopyFollowerRenderCacheCS(
     uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    const uint totalFollowerPointCount =
-        gFollowerCount * gParticlesPerStrand;
-    const uint linearPointIndex = dispatchThreadId.x;
-    if (linearPointIndex >= totalFollowerPointCount ||
-        gParticlesPerStrand == 0u)
-    {
+    // One thread per follower, with work proportional to its dirty interval.
+    const uint followerIndex = dispatchThreadId.x;
+    if (followerIndex >= gFollowerCount || gParticlesPerStrand == 0u)
         return;
-    }
-
-    const uint followerIndex =
-        linearPointIndex / gParticlesPerStrand;
-    const uint localPointIndex =
-        linearPointIndex -
-        followerIndex * gParticlesPerStrand;
 
     const RenderDirtyRange range = N01RenderDirtyRanges[followerIndex];
     const uint expectedStrandIndex = gGuideCount + followerIndex;
     if (range.strandIndex != expectedStrandIndex ||
         range.pointBegin == 0xffffffffu ||
         range.pointEnd < range.pointBegin ||
-        localPointIndex < range.pointBegin ||
-        localPointIndex > range.pointEnd)
-    {
+        range.pointBegin >= gParticlesPerStrand)
         return;
-    }
 
-    const uint pointIndex =
-        expectedStrandIndex * gParticlesPerStrand + localPointIndex;
-    if (pointIndex >= gTotalPointCount)
-    {
+    const uint pointEnd = min(range.pointEnd, gParticlesPerStrand - 1u);
+    if (expectedStrandIndex >= gTotalPointCount / gParticlesPerStrand)
         return;
+    const uint basePoint = expectedStrandIndex * gParticlesPerStrand;
+    [loop]
+    for (uint localPointIndex = range.pointBegin;
+         localPointIndex <= pointEnd; ++localPointIndex)
+    {
+        const uint pointIndex = basePoint + localPointIndex;
+        N01PersistentRenderPositions[pointIndex] =
+            N01RenderSourcePositions[pointIndex];
     }
-
-    N01PersistentRenderPositions[pointIndex] =
-        N01RenderSourcePositions[pointIndex];
 }

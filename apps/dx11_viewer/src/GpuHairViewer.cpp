@@ -165,6 +165,8 @@ namespace
     {
         ComPtr<ID3D11Buffer> counters;
         ComPtr<ID3D11Query> completionQuery;
+        ComPtr<ID3D11Buffer> issuedSourceBuffer;
+        ULONGLONG submittedTick = 0u;
         uint32_t sourceFrame = 0u;
         uint32_t ageFrames = 0u;
         bool issued = false;
@@ -532,6 +534,9 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
 
     const bool performanceMode =
         m_experimentCase.measurementMode == MeasurementMode::Performance;
+    // Qualification path: preserve the serialized V3 route for legacy evidence.
+    const bool deferredCounterReadback = performanceMode &&
+        N01EnvironmentEnabled(L"HAIRGPU_N01_DEFER_COUNTER_READBACK", false);
 
     if (performanceMode)
     {
@@ -601,10 +606,12 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
                 slot.completionQuery.Get(),
                 &copyCompleted,
                 static_cast<UINT>(sizeof(copyCompleted)),
-                0u);
+                deferredCounterReadback ? D3D11_ASYNC_GETDATA_DONOTFLUSH : 0u);
             if (completionResult == S_FALSE ||
                 (completionResult == S_OK && !copyCompleted))
             {
+                if (deferredCounterReadback && GetTickCount64() - slot.submittedTick < 15000u)
+                    continue;
                 SetFatalExperimentFailure(
                     1512u,
                     L"Performance SG-APT serialized readback escaped its frame.");
@@ -617,14 +624,26 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
                     L"Performance SG-APT serialized completion query failed.");
                 return;
             }
+            // A completed snapshot from a retired runtime is not evidence for the new one.
+            if (deferredCounterReadback &&
+                slot.issuedSourceBuffer.Get() != runtime->counters.buffer.Get())
+            {
+                slot.issued = false;
+                slot.ageFrames = 0u;
+                slot.issuedSourceBuffer.Reset();
+                continue;
+            }
 
             D3D11_MAPPED_SUBRESOURCE mapped = {};
             const HRESULT mapResult = m_context->Map(
                 slot.counters.Get(),
                 0u,
                 D3D11_MAP_READ,
-                0u,
+                deferredCounterReadback ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0u,
                 &mapped);
+            if (deferredCounterReadback && mapResult == DXGI_ERROR_WAS_STILL_DRAWING &&
+                GetTickCount64() - slot.submittedTick < 15000u)
+                continue;
             if (FAILED(mapResult) || !mapped.pData)
             {
                 if (SUCCEEDED(mapResult) && mapped.pData)
@@ -652,6 +671,7 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
             runtime->activeFollowers.assign(dirtyFollowers, 0u);
             slot.issued = false;
             slot.ageFrames = 0u;
+            slot.issuedSourceBuffer.Reset();
             ++m_counterReadbackResolvedCount;
         }
     }
@@ -698,6 +718,10 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
             HairGpuN01PerformanceCounterReadbackState& state =
                 HairGpuN01PerformanceCounterReadbacks()[this];
             HairGpuN01PerformanceCounterReadbackSlot& slot = state.slots[0u];
+            // No new SG-APT counters are produced by a full-dynamic frame.
+            // In the deferred route, also avoid overwriting an in-flight slot.
+            if (deferredCounterReadback && (runtime->lastFrameUsedFullDynamic || slot.issued))
+                return;
 
             if (slot.issued)
             {
@@ -771,6 +795,14 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
                 slot.counters.Get(),
                 runtime->counters.buffer.Get());
             m_context->End(slot.completionQuery.Get());
+            if (deferredCounterReadback)
+            {
+                slot.issuedSourceBuffer = runtime->counters.buffer;
+                slot.submittedTick = GetTickCount64();
+                slot.ageFrames = 0u;
+                slot.issued = true;
+                return;
+            }
             m_context->Flush();
 
             HairGpuAppendFormalDiagnosticCheckpoint(

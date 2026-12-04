@@ -45,6 +45,15 @@ class Novelty01D3D11BindingCountTests(unittest.TestCase):
         registers = sorted(set(re.findall(r"register\(t(\d+)\)", block)))
         self.assertEqual(registers, ["0", "1", "2", "3"])
 
+    def test_indirect_argument_builder_does_not_bind_counter_as_uav(self):
+        evidence = (RUNTIME.parent / "17_novelty01_formal_evidence.inl").read_text(encoding="utf-8")
+        start = evidence.index("void GpuHairViewer::ExecuteNovelty01BuildIndirectArguments()")
+        end = evidence.index("void GpuHairViewer::ExecuteNovelty01B4MigrationBaseline()", start)
+        body = evidence[start:end]
+        self.assertIn("runtime.counters.srv.Get()", body)
+        self.assertNotIn("runtime.counters.uav.Get()", body)
+        self.assertIn("CSSetUnorderedAccessViews(0u, 1u, uavs, nullptr)", body)
+
     def test_local_d3d11_binding_counts_never_exceed_array_length(self):
         # Guard every local C-array in the SG-APT runtime against the
         # exact class of stack over-read that caused the frame-8 crash.

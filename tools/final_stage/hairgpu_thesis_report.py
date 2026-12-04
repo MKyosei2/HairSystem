@@ -94,7 +94,7 @@ def choose_value(row: Mapping[str, Any], aliases: tuple[str, ...]) -> float | No
 
 def read_case_metrics(case_directory: Path) -> dict[str, list[float]]:
     values: dict[str, list[float]] = {name: [] for name in METRIC_ALIASES}
-    for path in sorted(case_directory.rglob("*.csv")):
+    for path in sorted(case_directory.rglob("*_frames.csv")):
         try:
             with path.open("r", encoding="utf-8-sig", newline="") as handle:
                 reader = csv.DictReader(handle)
@@ -236,6 +236,10 @@ def main() -> int:
                 pair[f"{metric}ImprovementRate"] = (
                     (b0_value - p_value) / b0_value if b0_value > 0.0 else None
                 )
+        if not input_match or not physical_input_match:
+            for metric in ("frameMilliseconds", "gpuHairMilliseconds"):
+                pair.pop(f"{metric}ImprovementRate", None)
+                pair.pop(f"{metric}DeltaMs", None)
         paired_rows.append(pair)
 
     report = {

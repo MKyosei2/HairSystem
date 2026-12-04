@@ -337,6 +337,7 @@
                 gpuFrame.sourceFrameIndex = m_globalFrameIndex;
                 gpuFrame.ageFrames = 0u;
                 gpuFrame.passIssued.fill(0u);
+                gpuFrame.passStarted.fill(0u);
                 m_activeGpuTimingFrameIndex = static_cast<int32_t>(m_gpuTimingWriteIndex);
             }
 
@@ -1682,6 +1683,7 @@
         frame.issued = false;
         frame.ageFrames = 0u;
         frame.passIssued.fill(0u);
+        frame.passStarted.fill(0u);
     }
 
     bool GpuHairViewer::CreateRenderResources()

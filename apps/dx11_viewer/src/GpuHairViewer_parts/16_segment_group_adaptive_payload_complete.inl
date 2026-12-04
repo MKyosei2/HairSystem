@@ -494,6 +494,10 @@
         uint32_t lastConsumedGpuTimingSourceFrame = 0u;
         bool hasConsumedGpuTiming = false;
         std::array<uint8_t, 256u> fullDynamicBySourceFrame = {};
+        std::array<uint32_t, 256u> timingSourceFrameTags = {};
+        std::array<uint8_t, 256u> timingSourceFrameValid = {};
+        float cpuProposalMillisecondsEwma = 0.0f;
+        float cpuFullDynamicMillisecondsEwma = 0.0f;
 
         hairgpu::Vec3 previousColliderBoundsMin =
             hairgpu::Vec3(1.0e9f, 1.0e9f, 1.0e9f);
@@ -628,6 +632,9 @@
             float proposalMillisecondsEwma = 0.0f;
             float fullDynamicMillisecondsEwma = 0.0f;
             uint32_t usedFullDynamic = 0u;
+            uint32_t counterSourceValid = 0u;
+            float cpuProposalMs = 0.0f;
+            float cpuFullDynamicMs = 0.0f;
             std::array<uint32_t, hairgpu::novelty01::kCounterCount> counters = {};
             uint64_t groundTruthSamples = 0u;
             uint64_t falseStaticSamples = 0u;
@@ -681,7 +688,7 @@
                     csv <<
                         ",ground_truth_samples,false_static_samples,false_dynamic_samples,"
                         "position_rmse_mm,position_max_mm,"
-                        "follower_error_mm,render_error_mm\n";
+                        "follower_error_mm,render_error_mm,counter_source_valid,cpu_proposal_ms_ewma,cpu_full_dynamic_ms_ewma\n";
                     for (const FormalTelemetryRow& row : formalTelemetryRows)
                     {
                         csv <<
@@ -698,7 +705,8 @@
                             row.falseStaticSamples << ',' << row.falseDynamicSamples << ',' <<
                             row.positionRmseMm << ',' <<
                             row.positionMaxMm << ',' << row.followerErrorMm << ',' <<
-                            row.renderErrorMm << '\n';
+                            row.renderErrorMm << ',' << row.counterSourceValid << ',' <<
+                            row.cpuProposalMs << ',' << row.cpuFullDynamicMs << '\n';
                     }
                 }
 
@@ -716,6 +724,9 @@
                             ",\"full_dynamic_ms_ewma\":" << row.fullDynamicMillisecondsEwma <<
                             ",\"used_full_dynamic\":" <<
                                 (row.usedFullDynamic != 0u ? "true" : "false") <<
+                            ",\"counter_source_valid\":" << row.counterSourceValid <<
+                            ",\"cpu_proposal_ms_ewma\":" << row.cpuProposalMs <<
+                            ",\"cpu_full_dynamic_ms_ewma\":" << row.cpuFullDynamicMs <<
                             ",\"ground_truth\":{\"samples\":" << row.groundTruthSamples <<
                             ",\"false_static\":" << row.falseStaticSamples <<
                             ",\"false_dynamic\":" << row.falseDynamicSamples <<
@@ -832,6 +843,14 @@
             static_cast<uint32_t>(m_experimentCase.scenarioId));
         runtime->featureMask =
             N01ReadFeatureMaskForVariant(runtime->variant);
+        const uint64_t denseRequirements = hairgpu::novelty01::Feature_OptionalPayload |
+            hairgpu::novelty01::Feature_StableCompaction |
+            hairgpu::novelty01::Feature_PayloadOwnerCheck |
+            hairgpu::novelty01::Feature_BaselineEquivalentSolve;
+        if (runtime->variant == hairgpu::novelty01::ExperimentVariant::P &&
+            (runtime->featureMask & denseRequirements) == denseRequirements &&
+            N01EnvironmentEnabled(L"HAIRGPU_N01_GENERATION_LOCAL_PAYLOAD", false))
+            runtime->featureMask |= hairgpu::novelty01::Feature_GenerationLocalPayload;
         runtime->formalGroundTruthEnabled =
             N01EnvironmentEnabled(L"HAIRGPU_N01_GROUND_TRUTH", false);
         runtime->formalTelemetryEnabled =
@@ -1082,12 +1101,8 @@
         {
             payloadPercent = 100u;
         }
-        runtime->payloadCapacity = std::max<uint32_t>(
-            1u,
-            static_cast<uint32_t>(
-                (static_cast<uint64_t>(runtime->groupCount) *
-                 payloadPercent + 99ull) /
-                100ull));
+        runtime->payloadCapacity = std::max<uint32_t>(1u,
+            hairgpu::novelty01::PayloadCapacityFor(runtime->groupCount, payloadPercent));
 
         const uint32_t totalStrandCount =
             static_cast<uint32_t>(m_asset.strands.size());
@@ -1993,7 +2008,6 @@
             ++m_counterReadbackResolvedCount;
         }
 
-        bool consumedResolvedGpuTiming = false;
         for (auto sampleIt = m_performanceSamples.rbegin();
              sampleIt != m_performanceSamples.rend();
              ++sampleIt)
@@ -2010,10 +2024,15 @@
                 break;
             }
 
+            const size_t timingSlot = resolved.sourceFrameIndex %
+                runtime.fullDynamicBySourceFrame.size();
+            if (runtime.timingSourceFrameValid[timingSlot] == 0u ||
+                runtime.timingSourceFrameTags[timingSlot] != resolved.sourceFrameIndex)
+            {
+                continue;
+            }
             const bool sourceWasFullDynamic =
-                runtime.fullDynamicBySourceFrame[
-                    resolved.sourceFrameIndex %
-                    runtime.fullDynamicBySourceFrame.size()] != 0u;
+                runtime.fullDynamicBySourceFrame[timingSlot] != 0u;
             float& targetEwma = sourceWasFullDynamic
                 ? runtime.fullDynamicMillisecondsEwma
                 : runtime.proposalMillisecondsEwma;
@@ -2024,7 +2043,6 @@
             runtime.lastConsumedGpuTimingSourceFrame =
                 resolved.sourceFrameIndex;
             runtime.hasConsumedGpuTiming = true;
-            consumedResolvedGpuTiming = true;
             break;
         }
 
@@ -2387,9 +2405,14 @@
             runtime.fullDynamicHoldFrames = 2u;
         }
 
+        const size_t counterSlot = runtime.latestCounterSourceFrame % runtime.fullDynamicBySourceFrame.size();
+        const bool actualPartialCounterSource = runtime.timingSourceFrameValid[counterSlot] != 0u &&
+            runtime.timingSourceFrameTags[counterSlot] == runtime.latestCounterSourceFrame &&
+            runtime.fullDynamicBySourceFrame[counterSlot] == 0u;
         if ((runtime.featureMask &
              hairgpu::novelty01::Feature_FullDynamicFastPath) != 0u &&
             runtime.latestCountersValid &&
+            actualPartialCounterSource &&
             runtime.latestCounterSourceFrame !=
                 runtime.lastFastPathDecisionSourceFrame)
         {
@@ -2448,25 +2471,21 @@
             runtime.lastFrameUsedFullDynamic = false;
         }
 
-        runtime.fullDynamicBySourceFrame[
-            m_globalFrameIndex %
-            runtime.fullDynamicBySourceFrame.size()] =
-            useFullDynamic ? 1u : 0u;
+        const size_t timingSlot = m_globalFrameIndex % runtime.fullDynamicBySourceFrame.size();
+        runtime.fullDynamicBySourceFrame[timingSlot] = useFullDynamic ? 1u : 0u;
+        runtime.timingSourceFrameTags[timingSlot] = m_globalFrameIndex;
+        runtime.timingSourceFrameValid[timingSlot] = 1u;
 
         QueryPerformanceCounter(&end);
         const float elapsedMilliseconds =
             static_cast<float>(end.QuadPart - begin.QuadPart) *
             1000.0f /
             static_cast<float>(m_qpcFrequency.QuadPart);
-        if (!consumedResolvedGpuTiming)
-        {
-            float& ewma = useFullDynamic
-                ? runtime.fullDynamicMillisecondsEwma
-                : runtime.proposalMillisecondsEwma;
-            ewma = ewma > 0.0f
-                ? ewma * 0.95f + elapsedMilliseconds * 0.05f
-                : elapsedMilliseconds;
-        }
+        // CPU wall time is diagnostic only; never mix it with resolved GPU timestamps.
+        float& cpuEwma = useFullDynamic ? runtime.cpuFullDynamicMillisecondsEwma
+            : runtime.cpuProposalMillisecondsEwma;
+        cpuEwma = cpuEwma > 0.0f ? cpuEwma * 0.95f + elapsedMilliseconds * 0.05f
+            : elapsedMilliseconds;
 
         ValidateNovelty01FormalInvariants();
         WriteNovelty01FormalTelemetry();

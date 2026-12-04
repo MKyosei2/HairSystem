@@ -140,6 +140,7 @@ static const uint N01_FEATURE_TRANSITION_BUDGET = 1u << 20u;
 static const uint N01_FEATURE_HARD_SOFT_DESCRIPTOR = 1u << 21u;
 static const uint N01_FEATURE_BYTE_TELEMETRY = 1u << 22u;
 static const uint N01_FEATURE_FORMAL_TELEMETRY = 1u << 23u;
+static const uint N01_FEATURE_GENERATION_LOCAL_PAYLOAD = 1u << 24u;
 
 struct SegmentGroupCore
 {
@@ -982,6 +983,9 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         {
             cachedFlags.x = 1u;
         }
+        // Transition processing reads the descriptor, not just the flags.
+        descriptor.candidateState = core.state;
+        N01Descriptors[groupIndex] = descriptor;
         N01Flags[groupIndex] = cachedFlags;
         return;
     }
@@ -1047,6 +1051,7 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const bool finite =
         N01Finite3(start) &&
         N01Finite3(end) &&
+        N01Finite3(previousStart) &&
         N01Finite3(previousEnd);
 
     if (!finite)
@@ -1166,7 +1171,8 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         candidateState = N01_STATE_FORCED_DYNAMIC;
     }
     else if ((gRuntimeFlags & (1u << 8u)) != 0u &&
-             cacheValid &&
+             stableEnough &&
+             !dynamicThresholdExceeded &&
              !repairRequired &&
              !immediateDynamic)
     {
@@ -1506,13 +1512,13 @@ void N01ScanBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01Counters[N01_COUNTER_REPAIR] = running.z;
         N01Counters[N01_COUNTER_INVALID] = running.w;
         N01Counters[N01_COUNTER_PAYLOAD_ACTIVE] =
-            min(running.x, gPayloadCapacity);
+            N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) ? 0u : min(running.x, gPayloadCapacity);
         N01Counters[N01_COUNTER_PAYLOAD_OVERFLOW] =
-            running.x > gPayloadCapacity
+            !N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) && running.x > gPayloadCapacity
             ? running.x - gPayloadCapacity
             : 0u;
         N01Counters[N01_COUNTER_FULL_DYNAMIC] =
-            running.x > gPayloadCapacity ? 1u : 0u;
+            !N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) && running.x > gPayloadCapacity ? 1u : 0u;
     }
 
     N01Counters[N01_COUNTER_SCAN_BLOCKS] = gScanBlockCount;
@@ -1707,6 +1713,60 @@ void N01RemapPayloadCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const uint groupIndex = N01DynamicListIn[compactedIndex];
     SegmentGroupCore core = N01Cores[groupIndex];
     CoreExtension extension = N01Extensions[groupIndex];
+    // Generation-local dense slots: rank is only a destination in a distinct
+    // write buffer. The previous payload is read through the old group mapping.
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
+    {
+        if (compactedIndex >= gPayloadCapacity)
+        {
+            extension.payloadIndex = N01_INVALID;
+            core.flags = (core.flags & ~N01_CORE_PAYLOAD_VALID) | N01_CORE_BASELINE_FALLBACK;
+            N01Cores[groupIndex] = core;
+            N01Extensions[groupIndex] = extension;
+            N01CounterAdd(N01_COUNTER_PAYLOAD_OVERFLOW, 1u);
+            N01CounterAdd(N01_COUNTER_FALLBACK, 1u);
+            uint ignored;
+            InterlockedOr(N01Counters[N01_COUNTER_FULL_DYNAMIC], 1u, ignored);
+            return;
+        }
+        DynamicPayload densePayload = (DynamicPayload)0;
+        bool reuse = false;
+        if (extension.payloadIndex < gPayloadCapacity &&
+            (core.flags & N01_CORE_PAYLOAD_VALID) != 0u)
+        {
+            const PayloadOwner previousOwner = N01OldPayloadOwnersForRemap[extension.payloadIndex];
+            reuse = previousOwner.state == 1u &&
+                previousOwner.groupIndex == groupIndex &&
+                previousOwner.generation == extension.payloadGeneration &&
+                previousOwner.payloadVersion == extension.payloadVersion;
+            if (reuse)
+            {
+                densePayload = N01OldPayloads[extension.payloadIndex];
+                N01CounterAdd(N01_COUNTER_PAYLOAD_READ_BYTES, 64u);
+            }
+        }
+        if (!reuse)
+        {
+            const float3 currentEnd = N01Positions[core.endPointIndex].xyz;
+            const float3 previousEnd = N01PreviousPositions[core.endPointIndex].xyz;
+            densePayload.previousEndPosition = N01Finite3(previousEnd) ? previousEnd : currentEnd;
+            densePayload.velocity = (currentEnd - densePayload.previousEndPosition) / max(gDeltaTime, 1.0e-6f);
+            densePayload.allocationEpoch = gFrameIndex;
+            extension.payloadVersion += 1u;
+        }
+        densePayload.retireEpoch = 0u;
+        N01NewPayloads[compactedIndex] = densePayload;
+        N01CounterAdd(N01_COUNTER_PAYLOAD_WRITE_BYTES, 64u);
+        N01CounterAdd(N01_COUNTER_PAYLOAD_ACTIVE, 1u);
+        N01CounterAdd(reuse ? N01_COUNTER_PAYLOAD_REUSED : N01_COUNTER_PAYLOAD_ALLOCATED, 1u);
+        extension.payloadIndex = compactedIndex;
+        extension.payloadGeneration = gPayloadGeneration;
+        core.flags = (core.flags | N01_CORE_PAYLOAD_VALID) & ~N01_CORE_BASELINE_FALLBACK;
+        N01Cores[groupIndex] = core;
+        N01Extensions[groupIndex] = extension;
+        return;
+    }
+
     // The compaction rank changes whenever another group enters or leaves
     // the dynamic list. It therefore cannot be used as a persistent payload
     // identity. A payload slot is permanently associated with the same
@@ -3980,6 +4040,12 @@ void N01WritePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         : gFrameIndex;
     newOwner.state = 1u;
 
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
+    {
+        // The old owner table is immutable for this dispatch; dense ranks are unique.
+        N01NewPayloadOwners[targetPayloadIndex] = newOwner;
+        return;
+    }
     const PayloadOwner oldSlot =
         N01OldPayloadOwners[targetPayloadIndex];
     if (oldSlot.state == 1u &&
@@ -4031,6 +4097,22 @@ void N01RetirePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     PayloadOwner owner = N01OldPayloadOwners[payloadIndex];
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
+    {
+        // This is the destination generation, not the old owner's storage.
+        // Retirement/clear completes before the owner-write dispatch.
+        if (owner.state == 1u && owner.groupIndex < gGroupCount)
+        {
+            const CoreExtension current = N01LifecycleExtensionsOut[owner.groupIndex];
+            const SegmentGroupCore currentCore = N01LifecycleCoresOut[owner.groupIndex];
+            if (current.payloadGeneration != gPayloadGeneration ||
+                current.payloadIndex >= gPayloadCapacity ||
+                (currentCore.flags & N01_CORE_PAYLOAD_VALID) == 0u)
+                N01LifecycleCounter(N01_COUNTER_PAYLOAD_RETIRED, 1u);
+        }
+        N01NewPayloadOwners[payloadIndex] = (PayloadOwner)0;
+        return;
+    }
     if (!N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD) &&
         owner.groupIndex < gGroupCount)
     {
@@ -4219,8 +4301,19 @@ void N01PropagateFollowerRenderRangesCS(
     {
         const GuideDirtyRange guideRange =
             N01GuideRangesIn[uint(follow.parentGuide)];
-        if (guideRange.segmentBegin != N01_INVALID &&
-            guideRange.dependencyVersion == gDependencyVersion)
+        if (guideRange.dependencyVersion != gDependencyVersion)
+        {
+            // Stale dependency metadata cannot certify unchanged positions.
+            followerRange.segmentBegin = 0u;
+            followerRange.segmentEnd = max(gParticlesPerStrand, 2u) - 2u;
+            followerRange.flags = N01_DIRTY_DEPENDENCY;
+            renderRange.pointBegin = 0u;
+            renderRange.pointEnd = max(gParticlesPerStrand, 1u) - 1u;
+            renderRange.flags = N01_DIRTY_DEPENDENCY;
+            activeFlag.x = 1u;
+            N01RangeCounter(N01_COUNTER_DEPENDENCY_FALLBACK, 1u);
+        }
+        else if (guideRange.segmentBegin != N01_INVALID)
         {
             const uint maximumSegment =
                 max(gParticlesPerStrand, 1u) - 2u;

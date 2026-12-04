@@ -484,6 +484,8 @@ def normalize_case(case: Mapping[str, Any]) -> dict[str, Any]:
     result.setdefault("required_availability", [])
     flags = dict(METHOD_PRESETS.get(method, {}))
     flags.update(dict(result.get("method_settings", {})))
+    if result.get("evaluation_revision") == "SGAPT_V2":
+        flags["evaluationRevision"] = "SGAPT_V2"
     result["method_settings"] = flags
     if not result.get("settings_hash"):
         timeline_path = resolve_path(result.get("scenario_timeline"))
@@ -1484,6 +1486,14 @@ def _build_environment(case: Mapping[str, Any], paths: Mapping[str, Path], repo_
         env[DIRECT_FLAG_ENV.get(key, "HAIRGPU_" + re.sub(r"[^A-Za-z0-9]+", "_", key).upper())] = (
             "1" if value is True else "0" if value is False else str(value)
         )
+    if case.get("evaluation_revision") == "SGAPT_V2":
+        env["HAIRGPU_N01_DEFER_COUNTER_READBACK"] = "1"
+        env["HAIRGPU_N01_GENERATION_LOCAL_PAYLOAD"] = "1"
+        env["HAIRGPU_N01_STRICT_SCENARIO_INPUTS"] = "1"
+    else:
+        env["HAIRGPU_N01_DEFER_COUNTER_READBACK"] = "0"
+        env["HAIRGPU_N01_GENERATION_LOCAL_PAYLOAD"] = "0"
+        env["HAIRGPU_N01_STRICT_SCENARIO_INPUTS"] = "0"
     return env
 
 
@@ -2739,6 +2749,11 @@ PROPOSAL_QUALITY_GATE = {
 def quality_gate_profile_for_case(case: Mapping[str, Any]) -> dict[str, Any]:
     method = normalize_method_code(str(case.get("method", case.get("variant", ""))))
     phase = str(case.get("evaluation_phase", "")).strip().lower()
+    revision = str(case.get("evaluation_revision", "legacy"))
+    if revision == "SGAPT_V2":
+        return dict(PROPOSAL_QUALITY_GATE)
+    if revision != "legacy":
+        raise ValueError(f"Unknown evaluation revision: {revision}")
     proposal = method == "P" or phase == "proposal"
     return dict(PROPOSAL_QUALITY_GATE if proposal else PRENOVELTY_QUALITY_GATE)
 
@@ -2793,7 +2808,9 @@ def _normalize_case(case: Mapping[str, Any]) -> dict[str, Any]:
     method = normalize_method_code(str(normalized.get("method", "")))
     normalized["evaluation_phase"] = "proposal" if method == "P" else "prenovelty"
     normalized["required_quality_metrics"] = [] if method == "B0" else list(LEGACY_NOVELTY_REQUIRED_QUALITY_METRICS)
-    if method == "P":
+    if normalized.get("evaluation_revision") == "SGAPT_V2":
+        normalized.update(PROPOSAL_QUALITY_GATE)
+    elif method == "P":
         normalized["minimum_average_fps"] = 60.0
         normalized["maximum_p95_frame_ms"] = 16.6667
     else:

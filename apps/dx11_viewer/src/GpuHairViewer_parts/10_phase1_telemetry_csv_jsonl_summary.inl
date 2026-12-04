@@ -1518,8 +1518,15 @@ return true;
                 break;
             case ScenarioEventType::SetColliderTransform:
                 if (event.targetIndex < m_colliders.spheres.size())
+                {
                     m_colliders.spheres[event.targetIndex].center = Vec3(event.value[0], event.value[1], event.value[2]);
-                ++m_scenarioCollisionCandidateCount;
+                    ++m_scenarioCollisionCandidateCount;
+                }
+                else if (EnvironmentValueIsTrue(GetEnvironmentVariableString(L"HAIRGPU_N01_STRICT_SCENARIO_INPUTS")))
+                {
+                    SetFatalExperimentFailure(1402u, L"Timeline collider target does not exist.");
+                    return;
+                }
                 break;
             case ScenarioEventType::InjectLocalEdit:
             {

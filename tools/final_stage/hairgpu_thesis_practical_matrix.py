@@ -1,5 +1,5 @@
 from __future__ import annotations
-import argparse, json, os, subprocess, sys
+import argparse, json, math, os, subprocess, sys
 from pathlib import Path
 from typing import Any
 
@@ -34,9 +34,13 @@ def run_case(args, cid, case):
     output.mkdir(parents=True, exist_ok=True)
     matrix = args.repo.resolve() / "tools/final_stage/hairgpu_novelty01_matrix.py"
     if not matrix.is_file(): raise FileNotFoundError(matrix)
-    guide_count = max(int(case.get("guideCount", 1)), 1)
-    tip_mm = float(case.get("tipOffsetMm", 3.0) or 3.0)
-    force = bool(case.get("forceFallback", False))
+    guide_count = int(case.get("guideCount", 1))
+    tip_mm = float(case.get("tipOffsetMm", 3.0))
+    if not 1 <= guide_count <= 4000 or not math.isfinite(tip_mm):
+        raise ValueError(f"{cid}: invalid edit count or offset")
+    force = case.get("forceFallback", False)
+    if not isinstance(force, bool):
+        raise ValueError(f"{cid}: forceFallback must be boolean")
     env = os.environ.copy()
     env.update({
         "HAIRGPU_THESIS_EDIT_EVAL": "1",
@@ -80,7 +84,7 @@ def main() -> int:
         if not row["ok"] and not args.continue_on_error: break
     summary = {"schema": "hairgpu-thesis-practical-matrix-v3", "caseSchema": CASE_SCHEMA,
                "profile": args.profile, "selectedCases": selected,
-               "passed": bool(rows) and all(r["ok"] for r in rows), "results": rows}
+               "passed": len(rows) == len(selected) and bool(rows) and all(r["ok"] for r in rows), "results": rows}
     (args.output / "thesis_practical_matrix_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))

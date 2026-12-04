@@ -572,7 +572,7 @@ namespace hairgpu
 
     inline float SafeTelemetryRate(uint32_t numerator, uint32_t denominator, bool available)
     {
-        return available && denominator > 0u
+        return available && denominator > 0u && numerator <= denominator
             ? static_cast<float>(numerator) / static_cast<float>(denominator)
             : std::numeric_limits<float>::quiet_NaN();
     }

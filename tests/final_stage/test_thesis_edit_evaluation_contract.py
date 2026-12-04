@@ -100,6 +100,14 @@ class ThesisEditEvaluationContractTests(unittest.TestCase):
         ):
             self.assertIn(marker, report)
 
+    def test_local_edit_upload_and_shader_bounds(self):
+        runtime = self.read("apps/dx11_viewer/src/GpuHairViewer_parts/19_thesis_practical_edit_evaluation.inl")
+        shader = self.read("apps/dx11_viewer/shaders/HairThesisLocalEditInvalidate.hlsl")
+        self.assertIn("upload(state.blockIndexCapacity", runtime)
+        self.assertIn("blockIndex >= blockCount", shader)
+        self.assertIn("InterlockedOr(ThesisBlocks[blockIndex].dirtyFlags", shader)
+        self.assertIn("indexCount - 1u", shader)
+
     def test_no_csv_io_in_edit_commit_path(self):
         runtime = self.read("apps/dx11_viewer/src/GpuHairViewer_parts/19_thesis_practical_edit_evaluation.inl")
         a = runtime.index("void GpuHairViewer::RecordThesisPracticalEditEpisode")

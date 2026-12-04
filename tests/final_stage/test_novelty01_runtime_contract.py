@@ -21,12 +21,11 @@ def load_module(name: str, path: Path):
 class Novelty01RuntimeContractTests(unittest.TestCase):
     def test_formal_100k_render_dispatch_is_within_d3d11_limit(self) -> None:
         follower_count = 4000 * 24
-        particles_per_strand = 128
         threads_per_group = 256
         groups = (
-            follower_count * particles_per_strand + threads_per_group - 1
+            follower_count + threads_per_group - 1
         ) // threads_per_group
-        self.assertEqual(groups, 48000)
+        self.assertEqual(groups, 375)
         self.assertLessEqual(groups, 65535)
 
         consumer = (
@@ -36,9 +35,9 @@ class Novelty01RuntimeContractTests(unittest.TestCase):
         shader = (
             ROOT / "apps/dx11_viewer/shaders/HairNovelty01RenderDirtyCache.hlsl"
         ).read_text(encoding="utf-8")
-        self.assertIn("N01DispatchGroups(followerPointCount, 256u)", consumer)
+        self.assertIn("N01DispatchGroups(m_asset.followerStrandCount, 256u)", consumer)
         self.assertIn("D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION", consumer)
-        self.assertIn("linearPointIndex / gParticlesPerStrand", shader)
+        self.assertIn("const uint followerIndex = dispatchThreadId.x;", shader)
         self.assertNotIn("const uint followerIndex = groupId.x;", shader)
 
     def test_readiness_fails_closed_on_sgapt_invariants(self) -> None:

@@ -1219,6 +1219,7 @@ namespace hairgpu::viewer
             std::array<Microsoft::WRL::ComPtr<ID3D11Query>, kGpuPassCount> passStart = {};
             std::array<Microsoft::WRL::ComPtr<ID3D11Query>, kGpuPassCount> passEnd = {};
             std::array<uint8_t, kGpuPassCount> passIssued = {};
+            std::array<uint8_t, kGpuPassCount> passStarted = {};
             uint32_t sourceFrameIndex = 0u;
             uint32_t ageFrames = 0u;
             bool issued = false;

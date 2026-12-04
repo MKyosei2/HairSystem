@@ -156,7 +156,7 @@ CHECKLIST = {
         "N01CopyFollowerRenderCacheCS",
         "runtime->renderDirtyRanges.srv.Get()",
         "linearPointIndex / gParticlesPerStrand",
-        "N01DispatchGroups(followerPointCount, 256u)",
+        "N01DispatchGroups(m_asset.followerStrandCount, 256u)",
         "D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION",
     ),
     "measured_fast_path": ("proposalMillisecondsEwma", "fullDynamicMillisecondsEwma", "Feature_FullDynamicFastPath"),
@@ -516,17 +516,17 @@ def validate_render_cache_contract(root: Path, findings: list[Finding]) -> None:
     expected_entries = set(RENDER_CACHE_ENTRY_POINTS)
     if actual_entries != expected_entries:
         findings.append(Finding("error", "E_RENDER_CACHE_ENTRYPOINT_MAP", "Render-cache entry-point mismatch.", str(shader_path)))
-    for marker in ("[numthreads(256, 1, 1)]", "SV_DispatchThreadID", "linearPointIndex / gParticlesPerStrand", "gFollowerCount * gParticlesPerStrand"):
+    for marker in ("[numthreads(256, 1, 1)]", "SV_DispatchThreadID", "const uint followerIndex = dispatchThreadId.x;", "localPointIndex <= pointEnd"):
         if marker not in shader:
             findings.append(Finding("error", "E_RENDER_CACHE_FLATTENED_DISPATCH", f"Render-cache shader marker is missing: {marker}", str(shader_path)))
-    for marker in ("followerPointCount64", "N01DispatchGroups(followerPointCount, 256u)", "D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION", "followerDispatchGroups"):
+    for marker in ("followerPointCount64", "N01DispatchGroups(m_asset.followerStrandCount, 256u)", "D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION", "followerDispatchGroups"):
         if marker not in consumer:
             findings.append(Finding("error", "E_RENDER_CACHE_DISPATCH_GUARD", f"Render-cache consumer marker is missing: {marker}", str(consumer_path)))
     for marker in ("m_context->Dispatch(\n            m_asset.followerStrandCount", "const uint followerIndex = groupId.x;"):
         if marker in consumer or marker in shader:
             findings.append(Finding("error", "E_RENDER_CACHE_96000_GROUP_DISPATCH", "The 96,000-follower one-group-per-follower path is forbidden.", str(consumer_path)))
-    groups = (96000 * 128 + 256 - 1) // 256
-    if groups != 48000 or groups > 65535:
+    groups = (96000 + 256 - 1) // 256
+    if groups != 375 or groups > 65535:
         findings.append(Finding("error", "E_RENDER_CACHE_FORMAL_DISPATCH_LIMIT", "Formal 100k render-cache dispatch is invalid.", str(consumer_path)))
 
 
@@ -930,7 +930,7 @@ def preflight(
         "checklistCount": len(CHECKLIST),
         "shaderEntryPointCount": len(ENTRY_POINTS),
         "renderCacheShaderEntryPointCount": len(RENDER_CACHE_ENTRY_POINTS),
-        "formalFollowerRenderDispatchGroups": 48000,
+        "formalFollowerRenderDispatchGroups": 375,
         "errors": errors,
         "warnings": warnings,
     }

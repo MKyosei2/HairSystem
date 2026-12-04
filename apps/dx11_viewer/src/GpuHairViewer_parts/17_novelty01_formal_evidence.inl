@@ -245,22 +245,13 @@
             runtime.constantBuffer.Get(), 0u, nullptr, &constants, 0u, 0u);
         ID3D11Buffer* cb = runtime.constantBuffer.Get();
         m_context->CSSetConstantBuffers(0u, 1u, &cb);
-        ID3D11ShaderResourceView* srvs[4] =
-        {
-            runtime.counters.srv.Get(),
-            runtime.dynamicList.srv.Get(),
-            runtime.staticList.srv.Get(),
-            runtime.cores.srv.Get()
-        };
-        ID3D11UnorderedAccessView* uavs[4] =
-        {
-            runtime.indirectArgumentsUav.Get(),
-            runtime.migratingDynamicCores.uav.Get(),
-            runtime.migratingStaticCores.uav.Get(),
-            runtime.counters.uav.Get()
-        };
-        m_context->CSSetShaderResources(0u, 4u, srvs);
-        m_context->CSSetUnorderedAccessViews(0u, 4u, uavs, nullptr);
+        // N01BuildIndirectArgumentsCS reads counters at t0 and writes only u0.
+        // Do not simultaneously bind the same counter resource as a UAV.
+        N01UnbindCompute(m_context.Get());
+        ID3D11ShaderResourceView* srvs[1] = { runtime.counters.srv.Get() };
+        ID3D11UnorderedAccessView* uavs[1] = { runtime.indirectArgumentsUav.Get() };
+        m_context->CSSetShaderResources(0u, 1u, srvs);
+        m_context->CSSetUnorderedAccessViews(0u, 1u, uavs, nullptr);
         m_context->CSSetShader(
             runtime.buildIndirectArgumentsCS.Get(), nullptr, 0u);
         m_context->Dispatch(1u, 1u, 1u);
@@ -510,6 +501,13 @@
         row.proposalMillisecondsEwma = runtime.proposalMillisecondsEwma;
         row.fullDynamicMillisecondsEwma = runtime.fullDynamicMillisecondsEwma;
         row.usedFullDynamic = runtime.lastFrameUsedFullDynamic ? 1u : 0u;
+        const size_t slot = row.sourceFrame % runtime.fullDynamicBySourceFrame.size();
+        row.counterSourceValid = runtime.latestCountersValid &&
+            runtime.timingSourceFrameValid[slot] != 0u &&
+            runtime.timingSourceFrameTags[slot] == row.sourceFrame &&
+            runtime.fullDynamicBySourceFrame[slot] == 0u ? 1u : 0u;
+        row.cpuProposalMs = runtime.cpuProposalMillisecondsEwma;
+        row.cpuFullDynamicMs = runtime.cpuFullDynamicMillisecondsEwma;
         row.counters = runtime.latestCounters.values;
         row.groundTruthSamples = runtime.formalAggregate.sampleCount;
         row.falseStaticSamples = runtime.formalAggregate.falseStaticCount;

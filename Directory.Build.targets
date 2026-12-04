@@ -62,6 +62,16 @@
     </HairGpuStep0Preset>
   </ItemGroup>
 
+  <!-- Validate the exact shader inputs before compiling a formal Viewer build. -->
+  <Target Name="HairGpuValidateSgaptShaderInputs" BeforeTargets="ClCompile" Condition="'$(MSBuildProjectName)' == 'HairSystem' And '$(HairGpuFormalBuild)' == 'true'">
+    <ItemGroup>
+      <HairGpuRequiredSgaptShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairSegmentGroupAdaptivePayloadRuntime.hlsl" />
+      <HairGpuRequiredSgaptShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairNovelty01RenderDirtyCache.hlsl" />
+      <HairGpuRequiredSgaptShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairThesisLocalEditInvalidate.hlsl" />
+    </ItemGroup>
+    <Error Condition="!Exists('%(HairGpuRequiredSgaptShader.Identity)')" Text="Missing required SG-APT shader: %(HairGpuRequiredSgaptShader.Identity)" />
+  </Target>
+
   <Target Name="HairGpuStep0CreateCompletePolicySafeProfile" AfterTargets="Build" Condition="'$(HairGpuStep0ProfileEnabled)' == 'true' and '$(HairGpuFormalBuild)' != 'true' and '$(TargetPath)' != ''">
     <MakeDir Directories="$(HairGpuProfileRoot)" />
     <MakeDir Directories="$(HairGpuStep0RunDir)" />

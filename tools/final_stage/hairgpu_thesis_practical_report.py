@@ -46,7 +46,8 @@ def partner(edit: Path, suffix: str):
     stem = edit.name.replace("_thesis_edits.csv", "")
     exact = edit.with_name(stem + suffix)
     if exact.is_file(): return exact
-    c = sorted(edit.parent.glob("*" + suffix)); return c[0] if len(c) == 1 else None
+    # Do not silently attach a different run when the exact partner is absent.
+    return None
 
 def vmax(rows, name):
     vals = [fnum(r, name) for r in rows]; vals = [v for v in vals if v is not None]
@@ -64,6 +65,8 @@ def bmp(path: Path):
     comp = struct.unpack_from("<I", raw, 30)[0]
     if w <= 0 or sh == 0 or bpp not in (24,32) or comp != 0: raise ValueError("unsupported BMP")
     h = abs(sh); top = sh < 0; bppb = bpp//8; stride = ((w*bpp+31)//32)*4; px=[]
+    if off < 54 or off + stride * h > len(raw):
+        raise ValueError("truncated or invalid BMP pixel array")
     for y in range(h):
         sy = y if top else h-1-y; base = off + sy*stride
         for x in range(w):

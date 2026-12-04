@@ -102,6 +102,28 @@ class FormalAssetBindingContractTests(unittest.TestCase):
                 "c" * 64,
             )
 
+    def test_evaluation_revision_is_explicit_in_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            asset = (base / "asset.hairbin").resolve()
+            asset.write_bytes(b"asset")
+            viewer = (base / "viewer.exe").resolve()
+            viewer.write_bytes(b"viewer")
+            manifest = {
+                "sourceAssetSha256": "a" * 64,
+                "generatedTopologySha256": "b" * 64,
+                "generatorSettingsSha256": "c" * 64,
+                "_resolvedMembers": {"sourceAssetPath": str(asset)},
+            }
+            case = self._case()
+            paths = self.runner.output_paths(base, "binding_contract")
+            legacy = self.runner._build_environment(case, paths, base, viewer, manifest)
+            self.assertEqual(legacy["HAIRGPU_N01_DEFER_COUNTER_READBACK"], "0")
+            case["evaluation_revision"] = "SGAPT_V2"
+            revised = self.runner._build_environment(case, paths, base, viewer, manifest)
+            self.assertEqual(revised["HAIRGPU_N01_DEFER_COUNTER_READBACK"], "1")
+            self.assertEqual(revised["HAIRGPU_FORMAL_ASSET_SHA256"], legacy["HAIRGPU_FORMAL_ASSET_SHA256"])
+
     def test_direct_runner_rejects_missing_resolved_asset(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)

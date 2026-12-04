@@ -1172,7 +1172,8 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
 
     variants = parse_csv_values(args.variants, ALL_VARIANTS)
     scenarios = parse_csv_values(args.scenarios, SCENARIOS)
-    repetitions = args.repetitions or int(PROFILE_SETTINGS[args.profile]["repetitions"])
+    repetitions = (int(PROFILE_SETTINGS[args.profile]["repetitions"])
+                   if args.repetitions is None else args.repetitions)
     if repetitions <= 0:
         raise ValueError("--repetitions must be greater than zero")
     seeds = parse_positive_int_csv(
@@ -1199,6 +1200,10 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
             contract=contract,
             hardware_profile_contract=hardware_profile_contract,
         )
+        revision = getattr(args, "evaluation_revision", "legacy")
+        if revision != "legacy":
+            case["evaluation_revision"] = revision
+            case.pop("settings_hash", None)
         case_output = output / case["case_id"]
         scenario_input = materialize_seeded_timeline(
             case,
@@ -1356,6 +1361,8 @@ def main() -> int:
         help="Comma-separated positive integer seeds. Formal defaults to 1,2,3,4,5.",
     )
     parser.add_argument("--repetitions", type=int)
+    parser.add_argument("--evaluation-revision", choices=("legacy", "SGAPT_V2"), default="legacy",
+                        help="SGAPT_V2 is a qualification protocol; keep its evidence separate from legacy runs.")
     parser.add_argument(
         "--schedule",
         choices=SCHEDULES,

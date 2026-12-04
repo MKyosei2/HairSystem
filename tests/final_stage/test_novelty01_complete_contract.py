@@ -131,7 +131,7 @@ class Novelty01CompleteContractTests(unittest.TestCase):
             "Feature_RenderDirtyRange",
             "CopyResource",
             "RenderLegacy();",
-            "N01DispatchGroups(followerPointCount, 256u)",
+            "N01DispatchGroups(m_asset.followerStrandCount, 256u)",
             "D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION",
         ):
             self.assertIn(marker, consumer)
@@ -140,7 +140,7 @@ class Novelty01CompleteContractTests(unittest.TestCase):
             "N01CopyFollowerRenderCacheCS",
             "N01RenderDirtyRanges[followerIndex]",
             "SV_DispatchThreadID",
-            "linearPointIndex / gParticlesPerStrand",
+            "const uint followerIndex = dispatchThreadId.x;",
         ):
             self.assertIn(marker, shader)
         self.assertNotIn(

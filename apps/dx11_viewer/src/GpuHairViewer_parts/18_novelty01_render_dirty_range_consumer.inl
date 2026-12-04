@@ -452,10 +452,9 @@
             return;
         }
 
-        const uint32_t followerPointCount =
-            static_cast<uint32_t>(followerPointCount64);
+        // Match N01CopyFollowerRenderCacheCS: one lane per follower.
         const uint32_t followerDispatchGroups =
-            N01DispatchGroups(followerPointCount, 256u);
+            N01DispatchGroups(m_asset.followerStrandCount, 256u);
         if (followerDispatchGroups >
             D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)
         {

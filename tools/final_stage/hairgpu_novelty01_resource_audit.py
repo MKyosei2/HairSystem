@@ -42,8 +42,10 @@ def main() -> int:
     strands = int(workload["displayStrands"])
     points = int(workload["pointsPerStrand"])
     groups = int(workload["guideGroups"])
-    blocks = (groups + int(parameters["groupsPerBlock"]["value"]) - 1) // int(
-        parameters["groupsPerBlock"]["value"])
+    block_size = int(parameters["groupsPerBlock"]["value"])
+    if guides <= 0 or points < 2 or block_size <= 0 or groups != guides * (points - 1):
+        raise ValueError("Invalid uniform guide topology")
+    blocks = guides * ((points - 1 + block_size - 1) // block_size)
     payload_capacity = (groups * int(parameters["payloadCapacityPercent"]["value"]) + 99) // 100
     payload_generations = int(parameters["payloadGenerationCount"]["value"])
     total_points = strands * points
@@ -52,17 +54,17 @@ def main() -> int:
     # Strides are enforced by C++ static_asserts in SegmentGroupAdaptivePayload.h.
     resources = {
         "core": bytes_for(groups, 64),
-        "coreExtension": bytes_for(groups, 64),
+        "coreExtension": bytes_for(groups, 80),
         "staticCache": bytes_for(groups, 64),
-        "descriptor": bytes_for(groups, 64),
+        "descriptor": bytes_for(groups, 80),
         "blockDescriptor": bytes_for(blocks, 64),
         "payloadGenerations": bytes_for(payload_capacity, 64, payload_generations),
-        "payloadOwnerGenerations": bytes_for(payload_capacity, 16, payload_generations),
+        "payloadOwnerGenerations": bytes_for(payload_capacity, 32, payload_generations),
         "flagsAndPrefix": bytes_for(groups, 16, 2),
         "dynamicStaticRepairInvalidLists": bytes_for(groups, 4, 4),
         "sharedCandidates": bytes_for(groups * 2, 48),
         "guideDirtyRanges": bytes_for(guides, 16),
-        "followerDirtyRanges": bytes_for(followers, 16),
+        "followerDirtyRanges": bytes_for(followers, 32),
         "renderDirtyRanges": bytes_for(strands, 16),
         "renderPositionCache": bytes_for(total_points, 16),
         "selfCollisionHashHeads": bytes_for(32768, 4),

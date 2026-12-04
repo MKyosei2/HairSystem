@@ -123,7 +123,11 @@ class Novelty01PerformanceReadbackStabilityTests(unittest.TestCase):
     def test_v3_uses_blocking_map_and_no_do_not_wait_in_wrapper(self) -> None:
         wrapper = self._wrapper()
         self.assertIn("D3D11_MAP_READ,\n                0u,", wrapper)
-        self.assertNotIn("D3D11_MAP_FLAG_DO_NOT_WAIT", wrapper)
+        # Legacy still blocks; qualification may poll without forcing a GPU flush.
+        self.assertIn("deferredCounterReadback ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0u", wrapper)
+        self.assertIn("slot.issuedSourceBuffer.Get() != runtime->counters.buffer.Get()", wrapper)
+        self.assertIn("runtime->lastFrameUsedFullDynamic || slot.issued", wrapper)
+        self.assertIn("slot.submittedTick = GetTickCount64()", wrapper)
         self.assertIn(
             'L"p_performance_serial_readback_submitted"',
             wrapper,

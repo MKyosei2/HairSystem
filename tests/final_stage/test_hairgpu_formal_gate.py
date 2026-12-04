@@ -16,6 +16,15 @@ import hairgpu_formal_gate as gate
 
 
 class FormalGateTests(unittest.TestCase):
+    def test_sgapt_v2_uses_common_performance_thresholds(self) -> None:
+        baseline = final_run.quality_gate_profile_for_case({"method": "B0", "evaluation_revision": "SGAPT_V2"})
+        proposal = final_run.quality_gate_profile_for_case({"method": "P", "evaluation_revision": "SGAPT_V2"})
+        self.assertEqual(baseline, proposal)
+        self.assertEqual(baseline["maximum_p95_frame_ms"], 16.6667)
+        self.assertEqual(final_run.quality_gate_profile_for_case({"method": "B0"})["maximum_p95_frame_ms"], 41.6667)
+        with self.assertRaises(ValueError):
+            final_run.quality_gate_profile_for_case({"method": "P", "evaluation_revision": "invalid"})
+
     def test_scenario_family(self) -> None:
         self.assertEqual(gate._scenario_family("S01_Idle"), "S01")
         self.assertEqual(gate._scenario_family("S18_FarCamera100k"), "S18")

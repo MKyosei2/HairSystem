@@ -136,12 +136,12 @@
       "unit": "ratio",
       "env": "HAIRGPU_N01_LENGTH_ERROR_RATIO",
       "allowedRange": [
-        1e-05,
+        0.00001,
         1
       ]
     },
     "boundaryErrorThresholdMm": {
-      "value": 2.0,
+      "value": 2,
       "unit": "mm",
       "env": "HAIRGPU_N01_BOUNDARY_ERROR_MM",
       "allowedRange": [
@@ -150,7 +150,7 @@
       ]
     },
     "collisionSafetyPaddingMm": {
-      "value": 2.0,
+      "value": 2,
       "unit": "mm",
       "env": "HAIRGPU_N01_COLLISION_PADDING_MM",
       "allowedRange": [
@@ -218,7 +218,7 @@
       "compileTimeBehavior": "N01WatchdogCS each proposal frame"
     },
     "soakMaximumMemoryGrowthMiB": {
-      "value": 32.0,
+      "value": 32,
       "unit": "MiB over 108000 measured frames",
       "evaluationOnly": true,
       "gate": "novelty01_soak_summary.json"
@@ -229,5 +229,22 @@
     "dynamicVelocityThresholdMm > staticVelocityThresholdMm",
     "fullDynamicEnterRatio > fullDynamicExitRatio",
     "payloadRetireDelayFrames >= payloadGenerationCount"
-  ]
+  ],
+  "qualificationProtocol": {
+    "id": "SGAPT_V2",
+    "status": "qualification-only-not-frozen",
+    "legacyThresholdsUnchanged": true,
+    "requiresNewMeasurement": true,
+    "commonPerformanceGate": {
+      "minimum_average_fps": 60,
+      "minimum_target_fps_ratio": 0.95,
+      "maximum_frame_budget_overrun_rate": 0.05,
+      "maximum_p95_frame_ms": 16.6667,
+      "maximum_p99_frame_ms": 20,
+      "maximum_single_frame_ms": 50,
+      "maximum_frames_over_100ms": 0
+    },
+    "deferredCounterReadback": true,
+    "strictScenarioInputs": true
+  }
 }
