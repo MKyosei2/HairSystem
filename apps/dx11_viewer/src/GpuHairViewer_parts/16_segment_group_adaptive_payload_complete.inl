@@ -474,6 +474,9 @@
         uint32_t runtimeInitializationCount = 0u;
         bool gpuOnlyTimingPolicy = false;
         bool compactFollowerPoints = false;
+        uint32_t faultKind = 0u;
+        uint32_t faultSubmittedFrame = 0xffffffffu;
+        uint64_t renderCacheAllocatedBytes = 0u;
         uint32_t recoveryProbeLength = 0u;
         uint32_t recoveryProbeRemaining = 0u;
         uint32_t payloadReadIndex = 0u;
@@ -654,6 +657,9 @@
             float dynamicRatioThreshold = 0.0f;
             bool gpuOnlyTiming = false;
             uint32_t recoveryProbeRemaining = 0u;
+            uint32_t faultKind = 0u;
+            uint32_t faultSubmittedFrame = 0xffffffffu;
+            bool compactFollowerPoints = false;
             std::array<uint32_t, hairgpu::novelty01::kCounterCount> counters = {};
             uint64_t groundTruthSamples = 0u;
             uint64_t followerReferenceSamples = 0u;
@@ -713,7 +719,7 @@
                         "decision_counter_source_frame,decision_counter_valid,counters_valid,"
                         "group_count,block_count,payload_capacity,groups_per_block,initialization_count,"
                         "runtime_flags,dynamic_ratio_threshold,gpu_only_timing,recovery_probe_remaining,"
-                        "follower_reference_samples,invalid_follower_reference_samples\n";
+                        "follower_reference_samples,invalid_follower_reference_samples,fault_kind,fault_submitted_frame,compact_follower_points\n";
                     for (const FormalTelemetryRow& row : formalTelemetryRows)
                     {
                         csv <<
@@ -735,7 +741,7 @@
                              (row.decisionCounterValid ? 1u : 0u) << ',' <<
                              (row.countersValid ? 1u : 0u) << ',' << row.groupCount << ',' << row.blockCount << ',' <<
                              row.payloadCapacity << ',' << row.groupsPerBlock << ',' << row.initializationCount << ',' <<
-                             row.runtimeFlags << ',' << row.dynamicRatioThreshold << ',' << (row.gpuOnlyTiming ? 1u : 0u) << ',' << row.recoveryProbeRemaining << ',' << row.followerReferenceSamples << ',' << row.invalidFollowerReferenceSamples << '\n';
+                             row.runtimeFlags << ',' << row.dynamicRatioThreshold << ',' << (row.gpuOnlyTiming ? 1u : 0u) << ',' << row.recoveryProbeRemaining << ',' << row.followerReferenceSamples << ',' << row.invalidFollowerReferenceSamples << ',' << row.faultKind << ',' << row.faultSubmittedFrame << ',' << (row.compactFollowerPoints ? 1u : 0u) << '\n';
                     }
                 }
 
@@ -766,6 +772,8 @@
                             ",\"follower_error_mm\":" << row.followerErrorMm << ",\"render_error_mm\":" << row.renderErrorMm <<
                             ",\"follower_reference_samples\":" << row.followerReferenceSamples <<
                             ",\"invalid_follower_reference_samples\":" << row.invalidFollowerReferenceSamples <<
+                            ",\"fault_kind\":" << row.faultKind << ",\"fault_submitted_frame\":" << row.faultSubmittedFrame <<
+                            ",\"compact_follower_points\":" << (row.compactFollowerPoints ? "true" : "false") <<
                             ",\"ground_truth\":{\"samples\":" << row.groundTruthSamples <<
                             ",\"false_static\":" << row.falseStaticSamples <<
                             ",\"false_dynamic\":" << row.falseDynamicSamples <<
@@ -779,6 +787,76 @@
                         }
                         jsonl << "]}\n";
                     }
+                }
+
+                // D3D11 descriptor ByteWidth is requested allocation size,
+                // not dedicated VRAM residency or process-private memory.
+                std::ofstream allocations(formalTelemetryDirectory / (runName + L"_n01_buffers.csv"), std::ios::trunc);
+                if (allocations)
+                {
+                    allocations << "buffer,byte_width,usage,bind_flags\n";
+                    const auto writeBuffer = [&](const std::string& name, ID3D11Buffer* buffer)
+                    {
+                        if (!buffer) return;
+                        D3D11_BUFFER_DESC desc = {};
+                        buffer->GetDesc(&desc);
+                        allocations << name << ',' << desc.ByteWidth << ',' << static_cast<unsigned>(desc.Usage) << ',' << desc.BindFlags << '\n';
+                    };
+                    writeBuffer("cores", cores.buffer.Get());
+                    writeBuffer("extensions", extensions.buffer.Get());
+                    writeBuffer("caches", caches.buffer.Get());
+                    writeBuffer("descriptors", descriptors.buffer.Get());
+                    writeBuffer("blocks", blocks.buffer.Get());
+                    writeBuffer("flags", flags.buffer.Get());
+                    writeBuffer("prefix", prefix.buffer.Get());
+                    writeBuffer("scanBlockCounts", scanBlockCounts.buffer.Get());
+                    writeBuffer("scanBlockOffsets", scanBlockOffsets.buffer.Get());
+                    writeBuffer("followerFlags", followerFlags.buffer.Get());
+                    writeBuffer("followerPrefix", followerPrefix.buffer.Get());
+                    writeBuffer("followerScanBlockCounts", followerScanBlockCounts.buffer.Get());
+                    writeBuffer("followerScanBlockOffsets", followerScanBlockOffsets.buffer.Get());
+                    writeBuffer("dynamicList", dynamicList.buffer.Get());
+                    writeBuffer("staticList", staticList.buffer.Get());
+                    writeBuffer("repairList", repairList.buffer.Get());
+                    writeBuffer("invalidList", invalidList.buffer.Get());
+                    writeBuffer("counters", counters.buffer.Get());
+                    writeBuffer("sharedCandidates", sharedCandidates.buffer.Get());
+                    writeBuffer("hashHeads", hashHeads.buffer.Get());
+                    writeBuffer("particleNext", particleNext.buffer.Get());
+                    writeBuffer("activeFollowerList", activeFollowerList.buffer.Get());
+                    writeBuffer("guideDirtyRanges", guideDirtyRanges.buffer.Get());
+                    writeBuffer("followerDirtyRanges", followerDirtyRanges.buffer.Get());
+                    writeBuffer("renderDirtyRanges", renderDirtyRanges.buffer.Get());
+                    writeBuffer("migratingDynamicCores", migratingDynamicCores.buffer.Get());
+                    writeBuffer("migratingStaticCores", migratingStaticCores.buffer.Get());
+                    writeBuffer("groundTruthMetrics", groundTruthMetrics.buffer.Get());
+                    writeBuffer("groundTruthFollowerMap", groundTruthFollowerMap.buffer.Get());
+                    writeBuffer("groundTruthDistanceLambdas", groundTruthDistanceLambdas.buffer.Get());
+                    writeBuffer("groundTruthBendLambdas", groundTruthBendLambdas.buffer.Get());
+                    writeBuffer("previousScalp", previousScalp.buffer.Get());
+                    writeBuffer("proposalRestPositions", proposalRestPositions.buffer.Get());
+                    for (uint32_t i = 0u; i < hairgpu::novelty01::kPayloadGenerationCount; ++i)
+                    {
+                        writeBuffer("payload_" + std::to_string(i), payloads[i].buffer.Get());
+                        writeBuffer("payload_owner_" + std::to_string(i), payloadOwners[i].buffer.Get());
+                    }
+                    for (uint32_t i = 0u; i < 2u; ++i)
+                    {
+                        writeBuffer("reference_position_" + std::to_string(i), groundTruthPositions[i].buffer.Get());
+                        writeBuffer("reference_previous_" + std::to_string(i), groundTruthPreviousPositions[i].buffer.Get());
+                    }
+                    for (size_t i = 0u; i < readbacks.size(); ++i)
+                    {
+                        const auto label = "staging_" + std::to_string(i);
+                        writeBuffer(label + "_counters", readbacks[i].counters.Get());
+                        writeBuffer(label + "_dynamic", readbacks[i].dynamicList.Get());
+                        writeBuffer(label + "_repair", readbacks[i].repairList.Get());
+                        writeBuffer(label + "_reference", readbacks[i].formalMetrics.Get());
+                    }
+                    writeBuffer("indirect_arguments", indirectArguments.Get());
+                    writeBuffer("constant_buffer", constantBuffer.Get());
+                    if (renderCacheAllocatedBytes != 0u)
+                        allocations << "render_cache," << renderCacheAllocatedBytes << ",0,0\n";
                 }
 
                 const FormalTelemetryRow& last = formalTelemetryRows.back();
@@ -913,6 +991,15 @@
         // Optional experiment controls; default preserves the frozen workload.
         runtime->gpuOnlyTimingPolicy = N01EnvironmentEnabled(L"HAIRGPU_N01_GPU_ONLY_TIMING", false);
         runtime->compactFollowerPoints = N01EnvironmentEnabled(L"HAIRGPU_N01_COMPACT_FOLLOWER_POINTS", false);
+        const std::wstring fault = GetEnvironmentVariableString(L"HAIRGPU_N01_FAULT");
+        if (fault == L"invalid-index") runtime->faultKind = 64u;
+        if (fault == L"stale-version") runtime->faultKind = 128u;
+        if (runtime->faultKind != 0u &&
+            m_experimentCase.measurementMode == MeasurementMode::Performance)
+        {
+            SetFatalExperimentFailure(1518u, L"Fault injection is not allowed in Performance.");
+            return false;
+        }
         const std::wstring recoveryText = GetEnvironmentVariableString(L"HAIRGPU_N01_RECOVERY_FRAMES");
         if (recoveryText == L"16") runtime->recoveryProbeLength = 16u;
         if (recoveryText == L"32") runtime->recoveryProbeLength = 32u;
@@ -2865,7 +2952,17 @@
             runtime.initialized = true;
         }
 
-        if (runtime.scenarioFlags != 0u && runtime.injectDesignScenarioCS)
+        // Fault tests are separate quality runs. Submit once on the first
+        // actual partial frame after warmup, never alter the common timeline.
+        if (runtime.faultKind != 0u && runtime.faultSubmittedFrame == 0xffffffffu &&
+            m_simulationTickIndex >= m_experimentCase.warmupFrames &&
+            runtime.groupCount > 0u && runtime.injectDesignScenarioCS)
+        {
+            constants.scenarioFlags |= runtime.faultKind;
+            constants.scenarioTargetGroup = runtime.groupCount / 2u;
+            runtime.faultSubmittedFrame = m_globalFrameIndex;
+        }
+        if (constants.scenarioFlags != 0u && runtime.injectDesignScenarioCS)
         {
             updateConstants(0u, 0u, 0u);
             ID3D11UnorderedAccessView* scenarioUavs[6] =
