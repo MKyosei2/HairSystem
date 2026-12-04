@@ -987,6 +987,7 @@ def iter_run_plan(
 
 def validate_scenario_input_parity(
     results: Sequence[Mapping[str, Any]],
+    expected_variants: Sequence[str] = ("B0", "P"),
 ) -> list[dict[str, Any]]:
     issues: list[dict[str, Any]] = []
     grouped: dict[tuple[str, int, int], dict[str, set[str]]] = {}
@@ -1012,16 +1013,19 @@ def validate_scenario_input_parity(
         else:
             bucket["physical"].add(physical_digest)
         if variant:
+            if variant in bucket["variants"]:
+                issues.append({"caseId": row.get("caseId"), "issue": "duplicateMethodRun", "variant": variant})
             bucket["variants"].add(variant)
 
     for key, values in grouped.items():
-        if values["variants"] != {"B0", "P"}:
+        if values["variants"] != set(expected_variants):
             issues.append({
                 "scenario": key[0],
                 "seed": key[1],
                 "repetition": key[2],
                 "issue": "methodPairIncomplete",
                 "variants": sorted(values["variants"]),
+                "expectedVariants": sorted(set(expected_variants)),
             })
         if len(values["timeline"]) != 1:
             issues.append({
@@ -1093,7 +1097,10 @@ def build_matrix_summary(
     determinism_issues = (
         validate_determinism(results) if profile == "determinism" else []
     )
-    input_parity_issues = validate_scenario_input_parity(results)
+    input_parity_issues = validate_scenario_input_parity(results, variants)
+    expected_runs = len(variants) * len(scenarios) * len(seeds) * repetitions
+    if len(results) != expected_runs:
+        input_parity_issues.append({"issue": "runCountMismatch", "expected": expected_runs, "observed": len(results)})
     seed_variation_issues = validate_seed_variation(results, seeds)
     payload: dict[str, Any] = {
         "schema": "novelty01-matrix-v5",
@@ -1253,6 +1260,17 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                                 telemetry_validation["errors"], ensure_ascii=False
                             )
                         )
+                decision_audit = None
+                if getattr(args, "decision_audit", False) and not args.dry_run and variant not in {"B0", "B1", "B8"}:
+                    from hairgpu_decision_audit import audit
+                    decision_path = case_output / (str(case["run_name"]) + "_novelty01.jsonl")
+                    if decision_path.is_file():
+                        decision_audit = audit(decision_path)
+                    else:
+                        decision_audit = {"status": "INCONCLUSIVE", "issues": ["decision telemetry missing"]}
+                    (case_output / "decision_audit.json").write_text(
+                        json.dumps(decision_audit, indent=2) + "\n", encoding="utf-8"
+                    )
                 independent_evidence = validate_independent_baseline_evidence(
                     result,
                     case_output,
@@ -1273,6 +1291,7 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                         "ok": True,
                         "result": result,
                         "novelty01TelemetryValidation": telemetry_validation,
+                        "decisionAudit": decision_audit,
                         "independentBaselineRoute": variant in {"B0", "B1", "B8"},
                         "independentBaselineEvidence": independent_evidence,
                     }
@@ -1365,6 +1384,8 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--continue-on-error", action="store_true")
     parser.add_argument("--require-fxc", action="store_true")
+    parser.add_argument("--decision-audit", action="store_true",
+                        help="Record route-decision evidence separately from the formal gate.")
     args = parser.parse_args()
     try:
         payload = execute_matrix(args)
