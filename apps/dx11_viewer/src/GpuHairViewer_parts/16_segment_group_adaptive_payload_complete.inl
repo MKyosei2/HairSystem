@@ -473,6 +473,15 @@
         uint32_t groupsPerBlock = hairgpu::novelty01::kDefaultGroupsPerBlock;
         uint32_t runtimeInitializationCount = 0u;
         bool gpuOnlyTimingPolicy = false;
+        bool rebaseHistory = false;
+        bool strictCapacityAdmission = false;
+        bool preSolveCountsValid = false;
+        uint32_t preSolveDynamicCount = 0u;
+        uint32_t preSolveRepairCount = 0u;
+        uint32_t baselineRebaseCount = 0u;
+        uint32_t lastBaselineRebaseFrame = 0xffffffffu;
+        float capacityGuardMs = 0.0f;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> capacityGuardStaging;
         bool compactFollowerPoints = false;
         bool sameFollowerReference = false;
         uint32_t forcedDynamicFloorPercent = 0u;
@@ -520,6 +529,8 @@
         uint32_t lastConsumedGpuTimingSourceFrame = 0u;
         bool hasConsumedGpuTiming = false;
         std::array<uint8_t, 256u> fullDynamicBySourceFrame = {};
+        std::array<uint32_t, 256u> routeSourceTags = {};
+        std::array<uint8_t, 256u> routeSourceValid = {};
 
         hairgpu::Vec3 previousColliderBoundsMin =
             hairgpu::Vec3(1.0e9f, 1.0e9f, 1.0e9f);
@@ -674,6 +685,11 @@
             uint32_t faultSubmittedFrame = 0xffffffffu;
             bool compactFollowerPoints = false;
             bool sameFollowerReference = false;
+            bool preSolveCountsValid = false;
+            uint32_t preSolveDynamicCount = 0u;
+            uint32_t preSolveRepairCount = 0u;
+            uint32_t baselineRebaseCount = 0u;
+            float capacityGuardMs = 0.0f;
             uint32_t forcedDynamicFloorPercent = 0u;
             std::array<uint32_t, hairgpu::novelty01::kCounterCount> counters = {};
             uint64_t groundTruthSamples = 0u;
@@ -791,6 +807,11 @@
                             ",\"compact_follower_points\":" << (row.compactFollowerPoints ? "true" : "false") <<
                             ",\"same_follower_reference\":" << (row.sameFollowerReference ? "true" : "false") <<
                             ",\"forced_dynamic_floor_percent\":" << row.forcedDynamicFloorPercent <<
+                            ",\"pre_solve_counts_valid\":" << (row.preSolveCountsValid ? "true" : "false") <<
+                            ",\"pre_solve_dynamic_count\":" << row.preSolveDynamicCount <<
+                            ",\"pre_solve_repair_count\":" << row.preSolveRepairCount <<
+                            ",\"baseline_rebase_count\":" << row.baselineRebaseCount <<
+                            ",\"capacity_guard_ms\":" << row.capacityGuardMs <<
                             ",\"ground_truth\":{\"samples\":" << row.groundTruthSamples <<
                             ",\"false_static\":" << row.falseStaticSamples <<
                             ",\"false_dynamic\":" << row.falseDynamicSamples <<
@@ -1025,6 +1046,17 @@
         }
         // Optional experiment controls; default preserves the frozen workload.
         runtime->gpuOnlyTimingPolicy = N01EnvironmentEnabled(L"HAIRGPU_N01_GPU_ONLY_TIMING", false);
+        runtime->rebaseHistory = N01EnvironmentEnabled(L"HAIRGPU_N01_REBASE_HISTORY", false);
+        runtime->strictCapacityAdmission = N01EnvironmentEnabled(L"HAIRGPU_N01_STRICT_CAPACITY", false);
+        const uint64_t denseRequirements = hairgpu::novelty01::Feature_OptionalPayload |
+            hairgpu::novelty01::Feature_StableCompaction | hairgpu::novelty01::Feature_PayloadOwnerCheck;
+        if (N01EnvironmentEnabled(L"HAIRGPU_N01_DENSE_PAYLOAD", false) &&
+            (runtime->featureMask & denseRequirements) == denseRequirements)
+        {
+            runtime->featureMask |= hairgpu::novelty01::Feature_GenerationLocalPayload;
+            // Dense slots are generation-local, not persistent IDs. Admission must precede writes.
+            runtime->strictCapacityAdmission = true;
+        }
         runtime->compactFollowerPoints = N01EnvironmentEnabled(L"HAIRGPU_N01_COMPACT_FOLLOWER_POINTS", false);
         runtime->sameFollowerReference = N01EnvironmentEnabled(L"HAIRGPU_N01_SAME_FOLLOWER_REFERENCE", false);
         if (runtime->sameFollowerReference && (!runtime->formalGroundTruthEnabled ||
@@ -2241,10 +2273,10 @@
                 break;
             }
 
-            const bool sourceWasFullDynamic =
-                runtime.fullDynamicBySourceFrame[
-                    resolved.sourceFrameIndex %
-                    runtime.fullDynamicBySourceFrame.size()] != 0u;
+            const size_t routeSlot = resolved.sourceFrameIndex % runtime.fullDynamicBySourceFrame.size();
+            if (!runtime.routeSourceValid[routeSlot] || runtime.routeSourceTags[routeSlot] != resolved.sourceFrameIndex)
+                continue;
+            const bool sourceWasFullDynamic = runtime.fullDynamicBySourceFrame[routeSlot] != 0u;
             float& targetEwma = sourceWasFullDynamic
                 ? runtime.fullDynamicMillisecondsEwma
                 : runtime.proposalMillisecondsEwma;
@@ -2588,6 +2620,10 @@
         }
         runtime.constants = constants;
         runtime.formalGroundTruthValidThisFrame = false;
+        runtime.preSolveCountsValid = false;
+        runtime.preSolveDynamicCount = 0u;
+        runtime.preSolveRepairCount = 0u;
+        runtime.capacityGuardMs = 0.0f;
 
         bool useFullDynamic =
             runtime.variant ==
@@ -2628,7 +2664,11 @@
         }
 
         // A12 removes the adaptive optimization, never the safety fallback.
+        const size_t counterRouteSlot = runtime.latestCounterSourceFrame % runtime.fullDynamicBySourceFrame.size();
         if (runtime.latestCountersValid &&
+            runtime.routeSourceValid[counterRouteSlot] &&
+            runtime.routeSourceTags[counterRouteSlot] == runtime.latestCounterSourceFrame &&
+            runtime.fullDynamicBySourceFrame[counterRouteSlot] == 0u &&
             runtime.latestCounterSourceFrame !=
                 runtime.lastFastPathDecisionSourceFrame)
         {
@@ -2683,9 +2723,15 @@
             StepFullDynamic(dt);
             runtime.lastFrameUsedFullDynamic = true;
             runtime.forceAllFollowers = true;
-            runtime.initialized = false;
+            if (runtime.rebaseHistory && (warmingUp || runtime.fullDynamicHoldFrames > 0u ||
+                m_globalFrameIndex % 120u >= 104u))
+                RefreshNovelty01BaselineHistory();
+            else
+            {
+                runtime.initialized = false;
+                runtime.payloadReadIndex = 0u;
+            }
             runtime.recoveryProbeRemaining = 0u;
-            runtime.payloadReadIndex = 0u;
             m_noveltyTelemetry.fallbackCount += 1u;
             m_noveltyTelemetry.physicsFallbackCount += 1u;
             m_noveltyTelemetry.dynamicGroupCount = runtime.groupCount;
@@ -2701,18 +2747,22 @@
             {
                 runtime.formalGroundTruthValidThisFrame = RunNovelty01GroundTruth(dt);
             }
-            if (!runtime.initialized)
+            if (!runtime.initialized || runtime.lastFrameUsedFullDynamic)
+            {
                 runtime.recoveryProbeRemaining = runtime.recoveryProbeLength;
+                runtime.constants.runtimeFlags |= N01RuntimeFlag_ForceAllDirty;
+            }
+            runtime.lastFrameUsedFullDynamic = false;
             WriteNovelty01AppliedInputs(dt);
             RunNovelty01PartialSimulation(dt);
             if (runtime.recoveryProbeRemaining > 0u) --runtime.recoveryProbeRemaining;
-            runtime.lastFrameUsedFullDynamic = false;
+            useFullDynamic = runtime.lastFrameUsedFullDynamic;
         }
 
-        runtime.fullDynamicBySourceFrame[
-            m_globalFrameIndex %
-            runtime.fullDynamicBySourceFrame.size()] =
-            useFullDynamic ? 1u : 0u;
+        const size_t routeSlot = m_globalFrameIndex % runtime.fullDynamicBySourceFrame.size();
+        runtime.fullDynamicBySourceFrame[routeSlot] = useFullDynamic ? 1u : 0u;
+        runtime.routeSourceTags[routeSlot] = m_globalFrameIndex;
+        runtime.routeSourceValid[routeSlot] = 1u;
 
         QueryPerformanceCounter(&end);
         const float elapsedMilliseconds =
@@ -2848,6 +2898,46 @@
                     hairgpu::HairTelemetryAvailability_FalseStaticGroundTruth;
             }
         }
+    }
+
+    void GpuHairViewer::RefreshNovelty01BaselineHistory()
+    {
+        const auto runtimePointer = N01FindRuntime(this);
+        if (!runtimePointer || !runtimePointer->ready) return;
+        Novelty01RuntimeState& runtime = *runtimePointer;
+        N01Constants constants = runtime.constants;
+        constants.passKind = 3u;
+        constants.solverPhase = runtime.lastBaselineRebaseFrame != 0xffffffffu &&
+            runtime.lastBaselineRebaseFrame + 1u == m_globalFrameIndex ? 1u : 0u;
+        constants.payloadGeneration = runtime.payloadReadIndex;
+        N01UnbindCompute(m_context.Get());
+        m_context->UpdateSubresource(runtime.constantBuffer.Get(), 0u, nullptr, &constants, 0u, 0u);
+        ID3D11Buffer* cb = runtime.constantBuffer.Get();
+        m_context->CSSetConstantBuffers(0u, 1u, &cb);
+        ID3D11ShaderResourceView* srvs[12] = {};
+        srvs[4] = runtime.usesResampledRestPositions ? runtime.proposalRestPositions.srv.Get() : m_restPositions.srv.Get();
+        srvs[5] = m_scalpPositions.srv.Get();
+        srvs[6] = m_scalpPositions.srv.Get();
+        srvs[7] = runtime.previousScalp.srv.Get();
+        srvs[8] = m_scalpTrianglesBuffer.srv.Get();
+        srvs[9] = m_rootBindingsBuffer.srv.Get();
+        ID3D11UnorderedAccessView* uavs[8] = {
+            runtime.cores.uav.Get(), runtime.extensions.uav.Get(),
+            runtime.caches.uav.Get(), runtime.descriptors.uav.Get(),
+            nullptr, m_positions[m_currentBufferIndex].uav.Get(),
+            m_previousPositions[m_currentBufferIndex].uav.Get(), runtime.counters.uav.Get()
+        };
+        BeginGpuPassTiming(GpuPassId::CacheUpdate);
+        m_context->CSSetShaderResources(0u, 12u, srvs);
+        m_context->CSSetUnorderedAccessViews(0u, 8u, uavs, nullptr);
+        m_context->CSSetShader(runtime.updateCacheCS.Get(), nullptr, 0u);
+        m_context->Dispatch(N01DispatchGroups(runtime.groupCount, 64u), 1u, 1u);
+        N01UnbindCompute(m_context.Get());
+        EndGpuPassTiming(GpuPassId::CacheUpdate);
+        runtime.lastBaselineRebaseFrame = m_globalFrameIndex;
+        ++runtime.baselineRebaseCount;
+        runtime.initialized = true;
+        runtime.forceAllFollowers = true;
     }
 
     void GpuHairViewer::RunNovelty01PartialSimulation(float dt)
@@ -3066,11 +3156,6 @@
         dispatch(runtime.applyTransitionsCS.Get(), runtime.groupCount, 64u);
         N01UnbindCompute(m_context.Get());
 
-        updateConstants(0u, 0u, 0u);
-        bindMode0();
-        dispatch(runtime.finalizeBlocksCS.Get(), runtime.blockCount, 64u);
-        N01UnbindCompute(m_context.Get());
-
         if (runtime.variant ==
             hairgpu::novelty01::ExperimentVariant::B2_SleepingFlag)
         {
@@ -3146,6 +3231,74 @@
                 1u,
                 1u);
             N01UnbindCompute(m_context.Get());
+        }
+
+        // Admission runs before any partial physics writes. Its synchronization cost
+        // remains inside the measured frame. No delayed counter is used here.
+        if (runtime.strictCapacityAdmission && runtime.faultKind == 0u)
+        {
+            LARGE_INTEGER guardStart = {}, guardEnd = {};
+            QueryPerformanceCounter(&guardStart);
+            if (!runtime.capacityGuardStaging)
+            {
+                D3D11_BUFFER_DESC desc = {};
+                runtime.counters.buffer->GetDesc(&desc);
+                desc.Usage = D3D11_USAGE_STAGING;
+                desc.BindFlags = 0u;
+                desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                desc.MiscFlags = 0u;
+                desc.StructureByteStride = 0u;
+                if (FAILED(m_device->CreateBuffer(&desc, nullptr, &runtime.capacityGuardStaging)))
+                {
+                    SetFatalExperimentFailure(1521u, L"Capacity admission staging allocation failed.");
+                    return;
+                }
+            }
+            N01UnbindCompute(m_context.Get());
+            m_context->CopyResource(runtime.capacityGuardStaging.Get(), runtime.counters.buffer.Get());
+            D3D11_MAPPED_SUBRESOURCE mapped = {};
+            if (FAILED(m_context->Map(runtime.capacityGuardStaging.Get(), 0u, D3D11_MAP_READ, 0u, &mapped)))
+            {
+                SetFatalExperimentFailure(1522u, L"Capacity admission Map failed.");
+                return;
+            }
+            std::array<uint32_t, hairgpu::novelty01::kCounterCount> admission = {};
+            if (!mapped.pData)
+            {
+                m_context->Unmap(runtime.capacityGuardStaging.Get(), 0u);
+                SetFatalExperimentFailure(1523u, L"Capacity admission data missing.");
+                return;
+            }
+            std::memcpy(admission.data(), mapped.pData, sizeof(admission));
+            m_context->Unmap(runtime.capacityGuardStaging.Get(), 0u);
+            runtime.preSolveCountsValid = true;
+            runtime.preSolveDynamicCount = admission[hairgpu::novelty01::Counter_Dynamic];
+            runtime.preSolveRepairCount = admission[hairgpu::novelty01::Counter_Repair];
+            QueryPerformanceCounter(&guardEnd);
+            runtime.capacityGuardMs = static_cast<float>(guardEnd.QuadPart - guardStart.QuadPart) * 1000.0f /
+                static_cast<float>(m_qpcFrequency.QuadPart);
+            if (runtime.preSolveDynamicCount > runtime.payloadCapacity ||
+                runtime.preSolveDynamicCount > runtime.groupCount ||
+                runtime.preSolveRepairCount > runtime.groupCount - runtime.preSolveDynamicCount ||
+                admission[hairgpu::novelty01::Counter_Invalid] != 0u)
+            {
+                EndGpuPassTiming(GpuPassId::Compaction);
+                runtime.fullDynamicDecisionReasons |= 1u << 13u;
+                // The partial path has not altered live positions; switch safely.
+                const bool savedAudit = m_n01SuppressAppliedInputAudit;
+                m_n01SuppressAppliedInputAudit = true;
+                StepFullDynamic(dt);
+                m_n01SuppressAppliedInputAudit = savedAudit;
+                runtime.lastFrameUsedFullDynamic = true;
+                runtime.formalGroundTruthValidThisFrame = false;
+                runtime.forceAllFollowers = true;
+                runtime.recoveryProbeRemaining = 0u;
+                if (runtime.rebaseHistory) RefreshNovelty01BaselineHistory();
+                else { runtime.initialized = false; runtime.payloadReadIndex = 0u; }
+                ++m_noveltyTelemetry.fallbackCount;
+                ++m_noveltyTelemetry.physicsFallbackCount;
+                return;
+            }
         }
 
         runtime.payloadGeneration =
@@ -3607,6 +3760,11 @@
         // Include invariant results in the same source-frame readback.
         // Full-dynamic fallback intentionally has no active SG-APT ownership.
         ValidateNovelty01FormalInvariants();
+        // A certificate reflects post-solve/post-watchdog state, not the old classification.
+        updateConstants(0u, 0u, 0u);
+        bindMode0();
+        dispatch(runtime.finalizeBlocksCS.Get(), runtime.blockCount, 64u);
+        N01UnbindCompute(m_context.Get());
         Novelty01RuntimeState::ReadbackSlot& slot =
             runtime.readbacks[runtime.readbackWriteIndex];
         if (!slot.issued)

@@ -507,7 +507,15 @@
         row.fullDynamicDecisionReasons = runtime.fullDynamicDecisionReasons;
         row.decisionCounterSourceFrame = runtime.fullDynamicDecisionCounterSourceFrame;
         row.decisionCounterValid = runtime.fullDynamicDecisionCounterValid;
-        row.countersValid = runtime.latestCountersValid;
+        const size_t counterRouteSlot = row.sourceFrame % runtime.fullDynamicBySourceFrame.size();
+        row.countersValid = runtime.latestCountersValid && runtime.routeSourceValid[counterRouteSlot] &&
+            runtime.routeSourceTags[counterRouteSlot] == row.sourceFrame &&
+            runtime.fullDynamicBySourceFrame[counterRouteSlot] == 0u;
+        row.preSolveCountsValid = runtime.preSolveCountsValid;
+        row.preSolveDynamicCount = runtime.preSolveDynamicCount;
+        row.preSolveRepairCount = runtime.preSolveRepairCount;
+        row.baselineRebaseCount = runtime.baselineRebaseCount;
+        row.capacityGuardMs = runtime.capacityGuardMs;
         row.groupCount = runtime.groupCount;
         row.blockCount = runtime.blockCount;
         row.payloadCapacity = runtime.payloadCapacity;

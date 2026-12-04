@@ -140,6 +140,7 @@ static const uint N01_FEATURE_TRANSITION_BUDGET = 1u << 20u;
 static const uint N01_FEATURE_HARD_SOFT_DESCRIPTOR = 1u << 21u;
 static const uint N01_FEATURE_BYTE_TELEMETRY = 1u << 22u;
 static const uint N01_FEATURE_FORMAL_TELEMETRY = 1u << 23u;
+static const uint N01_FEATURE_GENERATION_LOCAL_PAYLOAD = 1u << 24u;
 
 struct SegmentGroupCore
 {
@@ -797,7 +798,7 @@ void N01BuildBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     BlockDescriptor block = N01Blocks[blockIndex];
     if (N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) &&
-        block.validFlags != 0u && block.dirtyFlags == 0u)
+        block.validFlags == 1u && block.dirtyFlags == 0u)
     {
         N01CounterAdd(N01_COUNTER_BLOCK_SKIPPED, 1u);
         return;
@@ -878,6 +879,7 @@ void N01InvalidateBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     BlockDescriptor block = N01Blocks[blockIndex];
     uint dirty = 0u;
+    if ((gRuntimeFlags & 0xffu) != 0u) dirty |= N01_DIRTY_AGE;
 
     if ((block.validFlags & (2u | 4u)) != 0u)
     {
@@ -965,7 +967,7 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     const bool forcedDynamicFloor = (gScenarioFlags & 256u) != 0u && groupIndex < gScenarioTargetGroup;
     if (!forcedDynamicFloor && N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) &&
-        block.validFlags != 0u && block.dirtyFlags == 0u)
+        block.validFlags == 1u && block.dirtyFlags == 0u && core.dirtyFlags == 0u)
     {
         uint4 cachedFlags = uint4(0u, 0u, 0u, 0u);
         if (core.state == N01_STATE_REPAIR ||
@@ -983,6 +985,8 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         {
             cachedFlags.x = 1u;
         }
+        descriptor.candidateState = core.state;
+        N01Descriptors[groupIndex] = descriptor;
         N01Flags[groupIndex] = cachedFlags;
         return;
     }
@@ -1044,7 +1048,7 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         ? gFrameIndex - extension.lastValidatedFrame
         : gDescriptorMaximumAge + 1u;
 
-    uint hardFlags = 0u;
+    uint hardFlags = core.dirtyFlags & (N01_DIRTY_WATCHDOG | N01_DIRTY_PAYLOAD | N01_DIRTY_NONFINITE);
     const bool finite =
         N01Finite3(start) &&
         N01Finite3(end) &&
@@ -1167,7 +1171,7 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         candidateState = N01_STATE_FORCED_DYNAMIC;
     }
     else if ((gRuntimeFlags & (1u << 8u)) != 0u &&
-             cacheValid &&
+             stableEnough && cacheValid &&
              !repairRequired &&
              !immediateDynamic)
     {
@@ -1204,7 +1208,7 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         !repairRequired &&
         !immediateDynamic &&
         !dynamicThresholdExceeded &&
-        cacheValid)
+        stablePreconditions && cacheValid)
     {
         candidateState =
             extension.rootTransformVersion != gRootTransformVersion
@@ -1305,8 +1309,22 @@ void N01FinalizeBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     BlockDescriptor block = N01Blocks[blockIndex];
-    block.dirtyFlags = 0u;
-    block.validFlags |= 1u;
+    uint stateFlags = 1u;
+    uint nextDirty = 0u;
+    [loop]
+    for (uint local = 0u; local < block.groupCount; ++local)
+    {
+        const uint index = block.firstGroupIndex + local;
+        if (index >= gGroupCount) break;
+        const SegmentGroupCore finalCore = N01Cores[index];
+        const uint state = finalCore.state;
+        if (state == N01_STATE_REPAIR || state == N01_STATE_INVALID) stateFlags |= 4u;
+        else if (state > N01_STATE_STATIC_TRANSFORM) stateFlags |= 2u;
+        nextDirty |= finalCore.dirtyFlags;
+        if (state == N01_STATE_STATIC_TRANSFORM) nextDirty |= N01_DIRTY_ROOT;
+    }
+    block.dirtyFlags = nextDirty;
+    block.validFlags = stateFlags;
     N01Blocks[blockIndex] = block;
 }
 
@@ -1510,14 +1528,10 @@ void N01ScanBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01Counters[N01_COUNTER_STATIC_REUSE] = running.y;
         N01Counters[N01_COUNTER_REPAIR] = running.z;
         N01Counters[N01_COUNTER_INVALID] = running.w;
-        N01Counters[N01_COUNTER_PAYLOAD_ACTIVE] =
-            min(running.x, gPayloadCapacity);
-        N01Counters[N01_COUNTER_PAYLOAD_OVERFLOW] =
-            running.x > gPayloadCapacity
-            ? running.x - gPayloadCapacity
-            : 0u;
-        N01Counters[N01_COUNTER_FULL_DYNAMIC] =
-            running.x > gPayloadCapacity ? 1u : 0u;
+        const bool dense = N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD);
+        N01Counters[N01_COUNTER_PAYLOAD_ACTIVE] = dense ? 0u : min(running.x, gPayloadCapacity);
+        N01Counters[N01_COUNTER_PAYLOAD_OVERFLOW] = !dense && running.x > gPayloadCapacity ? running.x - gPayloadCapacity : 0u;
+        N01Counters[N01_COUNTER_FULL_DYNAMIC] = running.x > gPayloadCapacity ? 1u : 0u;
     }
 
     N01Counters[N01_COUNTER_SCAN_BLOCKS] = gScanBlockCount;
@@ -1721,6 +1735,60 @@ void N01RemapPayloadCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const uint groupIndex = N01DynamicListIn[compactedIndex];
     SegmentGroupCore core = N01Cores[groupIndex];
     CoreExtension extension = N01Extensions[groupIndex];
+    // Generation-local dense slots: rank is only a destination in a distinct
+    // write buffer. The previous payload is read through the old group mapping.
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
+    {
+        if (compactedIndex >= gPayloadCapacity)
+        {
+            extension.payloadIndex = N01_INVALID;
+            core.flags = (core.flags & ~N01_CORE_PAYLOAD_VALID) | N01_CORE_BASELINE_FALLBACK;
+            N01Cores[groupIndex] = core;
+            N01Extensions[groupIndex] = extension;
+            N01CounterAdd(N01_COUNTER_PAYLOAD_OVERFLOW, 1u);
+            N01CounterAdd(N01_COUNTER_FALLBACK, 1u);
+            uint ignored;
+            InterlockedOr(N01Counters[N01_COUNTER_FULL_DYNAMIC], 1u, ignored);
+            return;
+        }
+        DynamicPayload densePayload = (DynamicPayload)0;
+        bool reuse = false;
+        if (extension.payloadIndex < gPayloadCapacity &&
+            (core.flags & N01_CORE_PAYLOAD_VALID) != 0u)
+        {
+            const PayloadOwner previousOwner = N01OldPayloadOwnersForRemap[extension.payloadIndex];
+            reuse = previousOwner.state == 1u &&
+                previousOwner.groupIndex == groupIndex &&
+                previousOwner.generation == extension.payloadGeneration &&
+                previousOwner.payloadVersion == extension.payloadVersion;
+            if (reuse)
+            {
+                densePayload = N01OldPayloads[extension.payloadIndex];
+                N01CounterAdd(N01_COUNTER_PAYLOAD_READ_BYTES, 64u);
+            }
+        }
+        if (!reuse)
+        {
+            const float3 currentEnd = N01Positions[core.endPointIndex].xyz;
+            const float3 previousEnd = N01PreviousPositions[core.endPointIndex].xyz;
+            densePayload.previousEndPosition = N01Finite3(previousEnd) ? previousEnd : currentEnd;
+            densePayload.velocity = (currentEnd - densePayload.previousEndPosition) / max(gDeltaTime, 1.0e-6f);
+            densePayload.allocationEpoch = gFrameIndex;
+            extension.payloadVersion += 1u;
+        }
+        densePayload.retireEpoch = 0u;
+        N01NewPayloads[compactedIndex] = densePayload;
+        N01CounterAdd(N01_COUNTER_PAYLOAD_WRITE_BYTES, 64u);
+        N01CounterAdd(N01_COUNTER_PAYLOAD_ACTIVE, 1u);
+        N01CounterAdd(reuse ? N01_COUNTER_PAYLOAD_REUSED : N01_COUNTER_PAYLOAD_ALLOCATED, 1u);
+        extension.payloadIndex = compactedIndex;
+        extension.payloadGeneration = gPayloadGeneration;
+        core.flags = (core.flags | N01_CORE_PAYLOAD_VALID) & ~N01_CORE_BASELINE_FALLBACK;
+        N01Cores[groupIndex] = core;
+        N01Extensions[groupIndex] = extension;
+        return;
+    }
+
     // The compaction rank changes whenever another group enters or leaves
     // the dynamic list. It therefore cannot be used as a persistent payload
     // identity. A payload slot is permanently associated with the same
@@ -1995,6 +2063,95 @@ void N01UpdateCacheCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     CoreExtension extension = N01Extensions[groupIndex];
     StaticCache cache = N01Caches[groupIndex];
     ReuseDescriptor descriptor = N01Descriptors[groupIndex];
+
+    if (gPassKind == 3u)
+    {
+        // Full-dynamic recovery: rebuild the certificate from the actual
+        // baseline output. Keep consecutive history only for consecutive,
+        // version-compatible baseline frames; never retain payload ownership.
+        const float3 a = N01Positions[core.startPointIndex].xyz;
+        const float3 b = N01Positions[core.endPointIndex].xyz;
+        const float3 pa = N01PreviousPositions[core.startPointIndex].xyz;
+        const float3 pb = N01PreviousPositions[core.endPointIndex].xyz;
+        const bool finite = N01Finite3(a) && N01Finite3(b) &&
+                            N01Finite3(pa) && N01Finite3(pb);
+        const float motionMm = max(length(a-pa), length(b-pb)) * 1000.0f;
+        const float lengthError = abs(length(b-a) - core.restLength) / max(core.restLength, 1.0e-6f);
+        const float margin = min(N01CollisionMarginMm(a), N01CollisionMarginMm(b));
+        const bool compatible = gSolverPhase != 0u && cache.valid != 0u &&
+            cache.sourceFrame + 1u == gFrameIndex &&
+            extension.topologyVersion == gTopologyVersion &&
+            extension.editVersion == gEditVersion &&
+            extension.dependencyVersion == gDependencyVersion &&
+            extension.forceVersion == gForceVersion &&
+            extension.colliderVersion == gColliderVersion &&
+            extension.rootTransformVersion == gRootTransformVersion;
+        const bool stable = finite && motionMm <= gStaticPositionThresholdMm &&
+            motionMm <= gStaticVelocityThresholdMm &&
+            lengthError <= gLengthErrorThresholdRatio &&
+            margin > gCollisionSafetyPaddingMm + motionMm &&
+            (gRuntimeFlags & ((1u << 0u) | (1u << 1u) | (1u << 2u) |
+                              (1u << 3u) | (1u << 4u) | (1u << 5u) |
+                              (1u << 7u))) == 0u;
+        const uint priorStable = compatible ? extension.stableCandidateFrames : 0u;
+        const uint priorResidence = compatible ? extension.minimumResidenceEndFrame :
+            gFrameIndex + gMinimumResidenceFrames;
+        const uint priorVersion = extension.payloadVersion;
+        extension = (CoreExtension)0;
+        extension.payloadIndex = N01_INVALID;
+        extension.payloadVersion = priorVersion;
+        extension.rootTransformVersion = gRootTransformVersion;
+        extension.forceVersion = gForceVersion;
+        extension.colliderVersion = gColliderVersion;
+        extension.topologyVersion = gTopologyVersion;
+        extension.editVersion = gEditVersion;
+        extension.dependencyVersion = gDependencyVersion;
+        extension.lastSolvedFrame = gFrameIndex;
+        extension.lastValidatedFrame = gFrameIndex;
+        extension.minimumResidenceEndFrame = priorResidence;
+        extension.stableCandidateFrames = stable ? min(priorStable + 1u, 0xfffffffeu) : 0u;
+        extension.minimumObservedCollisionMarginMm = margin;
+        cache = (StaticCache)0;
+        cache.restLength = core.restLength;
+        cache.localDirection = core.restDirection;
+        cache.sourceFrame = gFrameIndex;
+        cache.rootTransformVersion = gRootTransformVersion;
+        cache.topologyVersion = gTopologyVersion;
+        descriptor = (ReuseDescriptor)0;
+        descriptor.candidateState = N01_STATE_DYNAMIC;
+        descriptor.positionErrorMm = finite ? motionMm : 0.0f;
+        descriptor.lengthErrorRatio = finite ? lengthError : 0.0f;
+        descriptor.collisionMarginMm = finite ? margin : 0.0f;
+        core.previousState = N01_STATE_DYNAMIC;
+        core.state = N01_STATE_DYNAMIC;
+        core.flags &= ~(N01_CORE_CACHE_VALID | N01_CORE_PAYLOAD_VALID |
+                        N01_CORE_FORCED_DYNAMIC | N01_CORE_SHADOW_SAMPLE |
+                        N01_CORE_GROUND_TRUTH_SAMPLE);
+        core.flags |= N01_CORE_BASELINE_FALLBACK;
+        core.dirtyFlags = N01_DIRTY_AGE;
+        if (finite)
+        {
+            float3 root, tangent, bitangent, normal;
+            N01GetRootFrame(core.strandId, false, root, tangent, bitangent, normal);
+            cache.rootLocalEnd = N01ToFrameLocal(b-root, tangent, bitangent, normal);
+            float3 oldRoot, oldTangent, oldBitangent, oldNormal;
+            N01GetRootFrame(core.strandId, true, oldRoot, oldTangent, oldBitangent, oldNormal);
+            cache.previousRootLocalEnd = N01ToFrameLocal(pb-oldRoot, oldTangent, oldBitangent, oldNormal);
+            cache.localDirection = N01SafeNormalize(b-a, core.restDirection);
+            cache.valid = N01Finite3(cache.rootLocalEnd) && N01Finite3(cache.previousRootLocalEnd) ? 1u : 0u;
+            if (cache.valid != 0u) core.flags |= N01_CORE_CACHE_VALID;
+        }
+        else
+        {
+            core.dirtyFlags |= N01_DIRTY_NONFINITE;
+            N01CounterAdd(N01_COUNTER_NAN, 1u);
+        }
+        N01Cores[groupIndex] = core;
+        N01Extensions[groupIndex] = extension;
+        N01Caches[groupIndex] = cache;
+        N01Descriptors[groupIndex] = descriptor;
+        return;
+    }
 
     if ((core.state == N01_STATE_STATIC_REUSE ||
          core.state == N01_STATE_STATIC_TRANSFORM) &&
@@ -4032,6 +4189,12 @@ void N01WritePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         : gFrameIndex;
     newOwner.state = 1u;
 
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
+    {
+        // The old owner table is immutable for this dispatch; dense ranks are unique.
+        N01NewPayloadOwners[targetPayloadIndex] = newOwner;
+        return;
+    }
     const PayloadOwner oldSlot =
         N01OldPayloadOwners[targetPayloadIndex];
     if (oldSlot.state == 1u &&
@@ -4083,6 +4246,22 @@ void N01RetirePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     PayloadOwner owner = N01OldPayloadOwners[payloadIndex];
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
+    {
+        // This is the destination generation, not the old owner's storage.
+        // Retirement/clear completes before the owner-write dispatch.
+        if (owner.state == 1u && owner.groupIndex < gGroupCount)
+        {
+            const CoreExtension current = N01LifecycleExtensionsOut[owner.groupIndex];
+            const SegmentGroupCore currentCore = N01LifecycleCoresOut[owner.groupIndex];
+            if (current.payloadGeneration != gPayloadGeneration ||
+                current.payloadIndex >= gPayloadCapacity ||
+                (currentCore.flags & N01_CORE_PAYLOAD_VALID) == 0u)
+                N01LifecycleCounter(N01_COUNTER_PAYLOAD_RETIRED, 1u);
+        }
+        N01NewPayloadOwners[payloadIndex] = (PayloadOwner)0;
+        return;
+    }
     if (!N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD) &&
         owner.groupIndex < gGroupCount)
     {

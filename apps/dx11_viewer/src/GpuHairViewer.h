@@ -76,6 +76,7 @@ namespace hairgpu::viewer
         bool EnsureNovelty01Runtime(float dt);
         void ResetNovelty01RuntimeIfNeeded();
         void RunNovelty01PartialSimulation(float dt);
+        void RefreshNovelty01BaselineHistory();
         bool RunNovelty01GroundTruth(float dt);
         void CompareNovelty01GroundTruth();
         void WriteNovelty01FormalTelemetry();
