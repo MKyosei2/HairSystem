@@ -473,6 +473,7 @@
         uint32_t groupsPerBlock = hairgpu::novelty01::kDefaultGroupsPerBlock;
         uint32_t runtimeInitializationCount = 0u;
         bool gpuOnlyTimingPolicy = false;
+        bool compactFollowerPoints = false;
         uint32_t recoveryProbeLength = 0u;
         uint32_t recoveryProbeRemaining = 0u;
         uint32_t payloadReadIndex = 0u;
@@ -911,6 +912,7 @@
         }
         // Optional experiment controls; default preserves the frozen workload.
         runtime->gpuOnlyTimingPolicy = N01EnvironmentEnabled(L"HAIRGPU_N01_GPU_ONLY_TIMING", false);
+        runtime->compactFollowerPoints = N01EnvironmentEnabled(L"HAIRGPU_N01_COMPACT_FOLLOWER_POINTS", false);
         const std::wstring recoveryText = GetEnvironmentVariableString(L"HAIRGPU_N01_RECOVERY_FRAMES");
         if (recoveryText == L"16") runtime->recoveryProbeLength = 16u;
         if (recoveryText == L"32") runtime->recoveryProbeLength = 32u;
@@ -3052,7 +3054,7 @@
 
         const auto bindMode4 = [&]()
         {
-            ID3D11ShaderResourceView* srvs[8] =
+            ID3D11ShaderResourceView* srvs[10] =
             {
                 runtime.activeFollowerList.srv.Get(),
                 m_followBuffer.srv.Get(),
@@ -3061,7 +3063,9 @@
                 runtime.previousScalp.srv.Get(),
                 m_scalpTrianglesBuffer.srv.Get(),
                 m_rootBindingsBuffer.srv.Get(),
-                runtime.followerDirtyRanges.srv.Get()
+                runtime.followerDirtyRanges.srv.Get(),
+                runtime.followerPrefix.srv.Get(),
+                runtime.followerScanBlockOffsets.srv.Get()
             };
             ID3D11UnorderedAccessView* uavs[3] =
             {
@@ -3069,7 +3073,7 @@
                 m_previousPositions[m_currentBufferIndex].uav.Get(),
                 runtime.counters.uav.Get()
             };
-            m_context->CSSetShaderResources(0u, 8u, srvs);
+            m_context->CSSetShaderResources(0u, 10u, srvs);
             m_context->CSSetUnorderedAccessViews(0u, 3u, uavs, nullptr);
         };
 
@@ -3367,7 +3371,9 @@
         }
         N01UnbindCompute(m_context.Get());
 
-        updateConstants(1u, 0u, 0u);
+        const bool compactFollowerDispatch = runtime.compactFollowerPoints && runtime.indirectDispatchReady &&
+            (runtime.featureMask & hairgpu::novelty01::Feature_IndirectDispatch) != 0u;
+        updateConstants(1u, 0u, compactFollowerDispatch ? 1u : 0u);
         bindMode4();
         if (runtime.indirectDispatchReady &&
             (runtime.featureMask &
