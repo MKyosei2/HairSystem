@@ -5,6 +5,7 @@ import csv
 import json
 import math
 import statistics
+import random
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -110,6 +111,72 @@ def read_case_metrics(case_directory: Path) -> dict[str, list[float]]:
     return values
 
 
+FALLBACK_REASONS = (
+    "baseline_variant", "warmup", "hold", "input_version_change",
+    "dynamic_ratio", "payload_overflow", "full_dynamic_requested",
+    "repair_failure", "false_static", "cost_model", "strict_admission",
+)
+
+
+def mechanism_evidence(case_directory: Path) -> dict[str, Any]:
+    summaries = sorted(case_directory.rglob("*_novelty01_summary.json"))
+    files = sorted(case_directory.rglob("*_novelty01.csv"))
+    if len(summaries) != 1 or len(files) != 1:
+        return {"available": False, "reason": "missing_or_ambiguous_evidence"}
+    summary = read_json(summaries[0])
+    with files[0].open(encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    if not rows or "fallback_reason_mask" not in rows[0]:
+        return {"available": False, "reason": "legacy_schema"}
+    # Unique source frames, not repeated delayed readbacks.
+    snapshots = {}
+    reasons = dict.fromkeys(FALLBACK_REASONS, 0)
+    route_count = 0
+    for row in rows:
+        if row.get("used_full_dynamic") == "1":
+            route_count += 1
+            mask = int(row["fallback_reason_mask"])
+            for i, name in enumerate(FALLBACK_REASONS):
+                reasons[name] += bool(mask & (1 << i))
+        if row.get("counter_source_valid") == "1":
+            snapshots.setdefault(int(row["source_frame"]), row)
+    return {
+        "available": True,
+        "sourceCommit": summary.get("source_commit"),
+        "recordedFrameCount": len(rows),
+        "fullDynamicFrameCount": route_count,
+        "fullDynamicRate": route_count / len(rows),
+        "fallbackReasonFrameCounts": reasons,
+        "uniqueCounterSourceFrames": len(snapshots),
+        "referenceMode": summary.get("reference_mode"),
+        "referenceComplete": summary.get("reference_complete") is True,
+        "referenceScheduled": summary.get("reference_scheduled"),
+        "referenceResolved": summary.get("reference_resolved"),
+        "referenceInvalidGroups": summary.get("reference_invalid_groups"),
+        "referenceQueueMisses": summary.get("reference_queue_misses"),
+        "referencePositionRmseMm": summary.get("position_rmse_mm") if summary.get("reference_complete") is True else None,
+        "referencePositionMaxMm": summary.get("position_max_mm") if summary.get("reference_complete") is True else None,
+    }
+
+
+def paired_seed_bootstrap(rows: list[dict[str, Any]], field: str) -> dict[str, Any]:
+    # Repetitions sharing a seed are averaged before resampling. Frames
+    # are never treated as independent experimental units.
+    by_seed: dict[int, list[float]] = defaultdict(list)
+    for row in rows:
+        value = to_float(row.get(field))
+        if value is not None and row.get("eligible"):
+            by_seed[int(row["seed"])].append(value)
+    values = [statistics.fmean(v) for _, v in sorted(by_seed.items())]
+    result = {"independentSeedCount": len(values), "meanDelta": statistics.fmean(values) if values else None,
+              "bootstrap95": None, "method": "paired seed-cluster percentile bootstrap"}
+    if len(values) >= 5:
+        rng = random.Random(2026)
+        draws = [statistics.fmean(rng.choices(values, k=len(values))) for _ in range(4000)]
+        result["bootstrap95"] = [percentile(draws, 0.025), percentile(draws, 0.975)]
+    return result
+
+
 def collect_matrix_summaries(session: Path) -> list[tuple[Path, dict[str, Any]]]:
     summaries: list[tuple[Path, dict[str, Any]]] = []
     for path in sorted(session.rglob("novelty01_matrix_summary.json")):
@@ -162,6 +229,7 @@ def main() -> int:
                     result.get("physicalScenarioInputSha256", "")
                 ),
             }
+            row["mechanismEvidence"] = mechanism_evidence(case_directory)
             for metric, metric_values in metrics.items():
                 row[metric] = summarize(
                     metric_values,
@@ -197,6 +265,8 @@ def main() -> int:
     by_pair: dict[tuple[str, str, int, int], dict[str, dict[str, Any]]] = defaultdict(dict)
     for row in case_rows:
         key = (row["profile"], row["scenario"], row["seed"], row["repetition"])
+        if row["variant"] in by_pair[key]:
+            raise ValueError(f"Duplicate variant in paired experiment: {key}, {row['variant']}")
         by_pair[key][row["variant"]] = row
 
     paired_rows: list[dict[str, Any]] = []
@@ -223,6 +293,7 @@ def main() -> int:
             "physicalScenarioInputHashMatch": physical_input_match,
             "scenarioInputSha256": b0["scenarioInputSha256"],
             "physicalScenarioInputSha256": b0["physicalScenarioInputSha256"],
+            "eligible": input_match and physical_input_match and b0["ok"] and proposal["ok"],
         }
         for metric in ("frameMilliseconds", "gpuHairMilliseconds"):
             b0_metric = b0[metric]
@@ -236,11 +307,30 @@ def main() -> int:
                 pair[f"{metric}ImprovementRate"] = (
                     (b0_value - p_value) / b0_value if b0_value > 0.0 else None
                 )
+        if pair["eligible"]:
+            for metric in ("frameMilliseconds", "gpuHairMilliseconds"):
+                for stat in ("p95", "p99", "overBudgetRate"):
+                    a = to_float(b0[metric].get(stat))
+                    b = to_float(proposal[metric].get(stat))
+                    if a is not None and b is not None:
+                        pair[f"{metric}_{stat}_delta"] = b - a
         if not input_match or not physical_input_match:
             for metric in ("frameMilliseconds", "gpuHairMilliseconds"):
                 pair.pop(f"{metric}ImprovementRate", None)
                 pair.pop(f"{metric}DeltaMs", None)
         paired_rows.append(pair)
+
+    paired_groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in paired_rows:
+        paired_groups[(row["profile"], row["scenario"])].append(row)
+    paired_uncertainty = [
+        {"profile": key[0], "scenario": key[1], "metrics": {
+            field: paired_seed_bootstrap(rows, field) for field in (
+                "frameMillisecondsDeltaMs", "frameMilliseconds_p95_delta",
+                "frameMilliseconds_p99_delta", "frameMilliseconds_overBudgetRate_delta",
+                "gpuHairMillisecondsDeltaMs")}}
+        for key, rows in sorted(paired_groups.items())
+    ]
 
     report = {
         "schema": "hairgpu-thesis-statistical-report-v2",
@@ -254,6 +344,7 @@ def main() -> int:
         "caseRows": case_rows,
         "aggregateRows": aggregate_rows,
         "pairedRows": paired_rows,
+        "pairedUncertainty": paired_uncertainty,
     }
 
     report_directory = session / "report"

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import tempfile
+import json
 import unittest
 from pathlib import Path
 
@@ -340,6 +342,37 @@ class Novelty01RuntimeContractTests(unittest.TestCase):
             }""",
             lifecycle,
         )
+
+
+
+    def test_paired_seed_uncertainty_does_not_count_frames_or_duplicate_seeds(self):
+        report = load_module("sgapt_thesis_report_test", ROOT / "tools/final_stage/hairgpu_thesis_report.py")
+        rows = [{"seed": 1, "eligible": True, "delta": -2.0},
+                {"seed": 1, "eligible": True, "delta": -4.0},
+                {"seed": 2, "eligible": True, "delta": 1.0},
+                {"seed": 3, "eligible": False, "delta": 100.0}]
+        result = report.paired_seed_bootstrap(rows, "delta")
+        self.assertEqual(result["independentSeedCount"], 2)
+        self.assertEqual(result["meanDelta"], -1.0)
+        self.assertIsNone(result["bootstrap95"])
+        rows = [{"seed": i, "eligible": True, "delta": -2.0} for i in range(5)]
+        self.assertEqual(report.paired_seed_bootstrap(rows, "delta")["bootstrap95"], [-2.0, -2.0])
+
+    def test_mechanism_report_deduplicates_readbacks_and_rejects_incomplete_reference(self):
+        report = load_module("sgapt_thesis_mechanism_test", ROOT / "tools/final_stage/hairgpu_thesis_report.py")
+        with tempfile.TemporaryDirectory() as temp:
+            case = Path(temp)
+            (case / "test_novelty01_summary.json").write_text(json.dumps({
+                "reference_complete": False, "position_rmse_mm": 0.0,
+                "reference_scheduled": 2, "reference_resolved": 1}), encoding="utf-8")
+            (case / "test_novelty01.csv").write_text(
+                "used_full_dynamic,fallback_reason_mask,counter_source_valid,source_frame\n"
+                "0,0,1,1\n1,32,1,1\n1,4,0,2\n", encoding="utf-8")
+            evidence = report.mechanism_evidence(case)
+            self.assertEqual(evidence["uniqueCounterSourceFrames"], 1)
+            self.assertEqual(evidence["fallbackReasonFrameCounts"]["payload_overflow"], 1)
+            self.assertEqual(evidence["fullDynamicFrameCount"], 2)
+            self.assertIsNone(evidence["referencePositionRmseMm"])
 
 
 if __name__ == "__main__":
