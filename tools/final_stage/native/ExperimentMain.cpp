@@ -59,6 +59,27 @@ void selfTest(const fs::path& ownExe) {
     auto slow=runProcess({ownExe,tmp.p,tmp.p/L"timeout",{L"--test-child-sleep"},200});
     check(slow.timedOut&&slow.exitCode==124,"Timeout termination");
     check(parseJson(readFile(tmp.p/L"timeout"/L"process.json")).object.at("status").scalar=="TIMEOUT","Timeout evidence");
+    // Isolate only the child environment; a stale mixed-case HAIRGPU variable
+    // from the parent must never leak into a case.
+    check(SetEnvironmentVariableW(L"hairgpu_test_stale",L"parent")!=FALSE,"Set parent test env");
+    ProcessSpec envSpec{ownExe,tmp.p,tmp.p/L"env",{L"--test-child-environment"},10000};
+    envSpec.isolateHairGpuEnvironment=true;
+    envSpec.environment.emplace(L"HAIRGPU_TEST_VALUE",L"\u65e5\u672c");
+    auto envRun=runProcess(envSpec);
+    check(envRun.exitCode==0,"Isolated child env");
+    auto env=parseJson(readFile(tmp.p/L"env"/L"stdout.log"));
+    check(env.object.at("stale").kind==Json::Kind::Null&&env.object.at("value").scalar=="\xe6\x97\xa5\xe6\x9c\xac","Child environment isolation");
+    wchar_t parentValue[32]{};
+    check(GetEnvironmentVariableW(L"HAIRGPU_TEST_STALE",parentValue,32)==6&&std::wstring(parentValue)==L"parent","Parent environment unchanged");
+    SetEnvironmentVariableW(L"hairgpu_test_stale",nullptr);
+    ProcessSpec guarded{ownExe,tmp.p,tmp.p/L"guard_no_window",{L"--test-child-echo"},10000};
+    guarded.guardWindow=true;
+    auto noWindow=runProcess(guarded);
+    check(noWindow.nativeExitCode==0&&noWindow.exitCode==96&&!noWindow.guardPassed,"Missing window must fail closed");
+    guarded.evidenceDirectory=tmp.p/L"guard_exit92";guarded.arguments={L"--test-child-fail"};
+    auto native92=runProcess(guarded);
+    check(native92.nativeExitCode==92&&native92.exitCode==92,"Guard must preserve native failure");
+    matrixSelfTest();
     preparationSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
@@ -74,6 +95,15 @@ int wmain(int argc,wchar_t** argv) {
             std::vector<Json> args;for(int i=2;i<argc;++i)args.push_back(Json::string(utf8(argv[i])));
             std::cout<<dumpJson(Json::list(std::move(args)))<<"\n";std::cerr<<"child-stderr\n";return 0;
         }
+        if(argc==2&&std::wstring_view(argv[1])==L"--test-child-environment"){
+            auto get=[](const wchar_t* key){
+                wchar_t buf[256]{};DWORD n=GetEnvironmentVariableW(key,buf,256);
+                if(!n)return Json{};
+                if(n>=256)throw std::runtime_error("Test environment overflow");
+                return Json::string(utf8(std::wstring_view(buf,n)));
+            };
+            std::cout<<dumpJson(Json::record({{"stale",get(L"HAIRGPU_TEST_STALE")},{"value",get(L"HAIRGPU_TEST_VALUE")}}))<<"\n";return 0;
+        }
         if(argc==2&&std::wstring_view(argv[1])==L"--test-child-fail")return 92;
         if(argc==2&&std::wstring_view(argv[1])==L"--test-child-sleep"){Sleep(10000);return 0;}
         if(argc==3&&std::wstring_view(argv[1])==L"--sha256"){std::cout<<sha256File(argv[2])<<"\n";return 0;}
@@ -87,6 +117,17 @@ int wmain(int argc,wchar_t** argv) {
             prepareDevelopment(spec);
             std::cout<<"DEVELOPMENT_ASSET_READY (Qualification NOT RUN, formalEvidence=false)\n";return 0;
         }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--matrix-plan"){
+            if(argc!=4&&argc!=5)throw std::runtime_error("matrix-plan expects REPO formal|qualification [thermalCycles]");
+            const std::wstring_view mode=argv[3];
+            if(mode!=L"formal"&&mode!=L"qualification")throw std::runtime_error("Invalid matrix mode");
+            unsigned cycles=3;
+            if(argc==5){
+                if(mode!=L"qualification"||std::wstring_view(argv[4]).size()!=1||argv[4][0]<L'1'||argv[4][0]>L'3')throw std::runtime_error("thermalCycles must be 1, 2 or 3 for qualification");
+                cycles=static_cast<unsigned>(argv[4][0]-L'0');
+            }
+            std::cout<<dumpJson(experimentRunPlan(argv[2],mode==L"qualification",cycles))<<"\n";return 0;
+        }
         if(argc==2&&std::wstring_view(argv[1])==L"--qualification-plan"){
             std::cout<<dumpJson(qualificationPlan())<<"\n";return 0;
         }
@@ -99,7 +140,7 @@ int wmain(int argc,wchar_t** argv) {
                  <<"  --self-test\n  --sha256 FILE\n  --validate-json FILE\n"
                  <<"  --new-development-session OUTPUT ID REPO GIT_EXE EXPECTED_COMMIT\n"
                  <<"  --prepare-development OUTPUT ID REPO GIT_EXE MSBUILD_EXE NVIDIA_SMI_EXE POWERSHELL_EXE CERT_THUMBPRINT EXPECTED_COMMIT\n"
-                 <<"  --qualification-plan\n"
+                 <<"  --qualification-plan\n  --matrix-plan REPO formal|qualification [thermalCycles]\n"
                  <<"Formal measurement and Qualification execution are NOT implemented yet.\n";
         return argc==1?0:64;
     }catch(const std::exception& e){std::cerr<<"FOUNDATION_ERROR: "<<e.what()<<"\n";return 1;}

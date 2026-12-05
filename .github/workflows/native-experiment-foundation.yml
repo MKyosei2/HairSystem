@@ -40,11 +40,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Development session failed" }
           $manifest = Get-Content -LiteralPath (Join-Path $out "ci_check\session.json") -Raw | ConvertFrom-Json
           if ($manifest.formalEvidence -ne $false -or $manifest.commit -ne $sha -or $manifest.status -ne "DEVELOPMENT_SESSION_CREATED") { throw "Invalid session evidence" }
-          $ErrorActionPreference = 'Continue'
-          & $exe @sessionArgs
-          $code = $LASTEXITCODE
-          $ErrorActionPreference = 'Stop'
-          if ($code -eq 0) { throw "Duplicate session was not rejected" }
+          $manifestPath = Join-Path $out "ci_check\session.json"
+          $before = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
+          # Start-Process does not leave the expected native failure in LASTEXITCODE.
+          $quoted = @($sessionArgs | ForEach-Object { '"' + $_ + '"' })
+          $stderr = Join-Path $out 'duplicate.stderr.txt'
+          $stdout = Join-Path $out 'duplicate.stdout.txt'
+          $duplicate = Start-Process -FilePath $exe -ArgumentList $quoted -Wait -PassThru -NoNewWindow -RedirectStandardError $stderr -RedirectStandardOutput $stdout
+          if ($duplicate.ExitCode -ne 1 -or (Get-Content -LiteralPath $stderr -Raw) -notmatch 'Session already exists') { throw "Expected duplicate rejection missing" }
+          if ((Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash -ne $before) { throw "Duplicate attempt changed evidence" }
+          $global:LASTEXITCODE = 0
+          Write-Host 'DUPLICATE_SESSION_REJECTION: PASS'
       - name: Verify qualification plan (no GPU measurement)
         shell: powershell
         run: |
@@ -53,3 +59,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Qualification plan failed" }
           $plan = $json | ConvertFrom-Json
           if ($plan.formalEvidence -ne $false -or $plan.status -ne "PLANNED_NOT_EXECUTED" -or $plan.fixedRuns -ne 30 -or $plan.minimumRuns -ne 32 -or $plan.maximumRuns -ne 36) { throw "Qualification plan mismatch" }
+      - name: Verify native run matrices against 70.32 counts
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $repo = [string]$PWD.ProviderPath
+          $raw = & $exe --matrix-plan $repo formal
+          if ($LASTEXITCODE -ne 0) { throw "Formal plan generation failed" }
+          $plan = $raw | ConvertFrom-Json
+          if ($plan.formalEvidence -ne $false -or $plan.status -ne 'PLANNED_NOT_EXECUTED' -or $plan.runs.Count -ne 90) { throw "Formal matrix count" }
+          foreach ($method in @('B0','P')) {
+            if (@($plan.runs | Where-Object { $_.variant -eq $method }).Count -ne 45) { throw "Method count: $method" }
+          }
+          foreach ($cycles in 1..3) {
+            $raw = & $exe --matrix-plan $repo qualification "$cycles"
+            if ($LASTEXITCODE -ne 0) { throw "Qualification matrix failed" }
+            $plan = $raw | ConvertFrom-Json
+            if ($plan.formalEvidence -ne $false -or $plan.runs.Count -ne (30 + 2*$cycles)) { throw "Qualification count" }
+          }

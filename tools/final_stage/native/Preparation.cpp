@@ -218,6 +218,8 @@ void prepareDevelopment(const PrepareSpec& raw){
         freezeDevelopmentAsset(p,session,viewer,viewerHash);
         checkGit(p,session);
         writeNewJson(session/L"qualification_plan.json",qualificationPlan());
+        writeNewJson(session/L"qualification_matrix_max.json",experimentRunPlan(p.repo,true,3));
+        writeNewJson(session/L"formal_matrix_plan.json",experimentRunPlan(p.repo,false));
         state.object["viewerSha256"]=Json::string(viewerHash);
         state.object["assetManifestSha256"]=Json::string(sha256File(session/L"development_asset"/L"development_asset_manifest.json"));
         state.object["status"]=Json::string("DEVELOPMENT_ASSET_READY");

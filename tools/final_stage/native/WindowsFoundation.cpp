@@ -154,6 +154,46 @@ std::wstring quoteWindowsArgument(std::wstring_view v) {
     for(wchar_t c:v){if(c==L'\\'){++slashes;continue;}if(c==L'"')out.append(slashes*2+1,L'\\');else out.append(slashes,L'\\');slashes=0;out+=c;}
     out.append(slashes*2,L'\\');out+=L'"';return out;
 }
+namespace {
+struct EnvironmentLess {
+    bool operator()(const std::wstring& a,const std::wstring& b) const {
+        return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;
+    }
+};
+bool startsHairGpu(std::wstring_view s) {
+    return s.size()>=8&&CompareStringOrdinal(s.data(),8,L"HAIRGPU_",8,TRUE)==CSTR_EQUAL;
+}
+std::vector<wchar_t> environmentBlock(const ProcessSpec& spec) {
+    if(spec.environment.empty()&&!spec.isolateHairGpuEnvironment)return {};
+    struct Env {
+        LPWCH p=GetEnvironmentStringsW();
+        ~Env(){if(p)FreeEnvironmentStringsW(p);}
+    } env;
+    if(!env.p)winFail("GetEnvironmentStringsW");
+    std::map<std::wstring,std::wstring,EnvironmentLess> values;
+    for(const wchar_t* p=env.p;*p;){
+        std::wstring row(p);p+=row.size()+1;
+        const auto pos=row.find(L'=',row[0]==L'='?1:0);
+        if(pos==std::wstring::npos)continue;
+        auto key=row.substr(0,pos);
+        if(spec.isolateHairGpuEnvironment&&startsHairGpu(key))continue;
+        values[key]=row.substr(pos+1);
+    }
+    for(const auto& kv:spec.environment){
+        require(!kv.first.empty()&&kv.first.find(L'=')==std::wstring::npos&&
+                kv.first.find(L'\0')==std::wstring::npos&&kv.second.find(L'\0')==std::wstring::npos,
+                "Invalid environment override");
+        values[kv.first]=kv.second;
+    }
+    std::vector<wchar_t> block;
+    for(const auto& kv:values){
+        auto row=kv.first+L"="+kv.second;
+        block.insert(block.end(),row.begin(),row.end());block.push_back(L'\0');
+    }
+    if(block.empty())block.push_back(L'\0');
+    block.push_back(L'\0');return block;
+}
+}
 ProcessResult runProcess(const ProcessSpec& spec) {
     require(spec.executable.is_absolute()&&fs::is_regular_file(spec.executable),"Process executable must be an existing absolute file");
     require(spec.workingDirectory.is_absolute()&&fs::is_directory(spec.workingDirectory),"Process cwd must be an existing absolute directory");
@@ -168,6 +208,11 @@ ProcessResult runProcess(const ProcessSpec& spec) {
     std::vector<Json> args;std::wstring command=quoteWindowsArgument(spec.executable.wstring());
     for(const auto& arg:spec.arguments){args.push_back(Json::string(utf8(arg)));command+=L" "+quoteWindowsArgument(arg);}
     record.object["arguments"]=Json::list(std::move(args));
+    record.object["isolateHairGpuEnvironment"]=Json::boolean(spec.isolateHairGpuEnvironment);
+    record.object["guardWindow"]=Json::boolean(spec.guardWindow);
+    std::vector<Json> envKeys;
+    for(const auto& kv:spec.environment)envKeys.push_back(Json::string(utf8(kv.first)));
+    record.object["environmentOverrideKeys"]=Json::list(std::move(envKeys));
     writeNewJson(dir/L"process_started.json",record);
     ProcessResult result;bool haveExit=false;
     try {
@@ -184,18 +229,43 @@ ProcessResult runProcess(const ProcessSpec& spec) {
         HANDLE inherited[]={in.h,out.h,err.h};Attributes attributes(inherited,3);
         STARTUPINFOEXW si{};si.StartupInfo.cb=sizeof(si);si.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
         si.StartupInfo.hStdInput=in.h;si.StartupInfo.hStdOutput=out.h;si.StartupInfo.hStdError=err.h;si.lpAttributeList=attributes.p;
+        auto environment=environmentBlock(spec);
         PROCESS_INFORMATION pi{};
         if(!CreateProcessW(spec.executable.c_str(),command.data(),nullptr,nullptr,TRUE,
-           CREATE_SUSPENDED|EXTENDED_STARTUPINFO_PRESENT,nullptr,spec.workingDirectory.c_str(),&si.StartupInfo,&pi))winFail("CreateProcessW");
+           CREATE_SUSPENDED|EXTENDED_STARTUPINFO_PRESENT|CREATE_UNICODE_ENVIRONMENT,environment.empty()?nullptr:environment.data(),spec.workingDirectory.c_str(),&si.StartupInfo,&pi))winFail("CreateProcessW");
         Handle process(pi.hProcess),thread(pi.hThread);
         if(!AssignProcessToJobObject(job.h,process.h)){auto e=GetLastError();TerminateProcess(process.h,125);WaitForSingleObject(process.h,10000);winFail("AssignProcessToJobObject",e);}
         record.object["pid"]=Json::number(pi.dwProcessId);
         if(ResumeThread(thread.h)==static_cast<DWORD>(-1))winFail("ResumeThread");
-        DWORD wait=WaitForSingleObject(process.h,spec.timeoutMs?spec.timeoutMs:INFINITE);
+        DWORD wait=WAIT_TIMEOUT;
+        WindowGuard guard(pi.dwProcessId);
+        if(!spec.guardWindow)wait=WaitForSingleObject(process.h,spec.timeoutMs?spec.timeoutMs:INFINITE);
+        else {
+            const auto start=GetTickCount64();
+            for(;;){
+                wait=WaitForSingleObject(process.h,0);
+                if(wait!=WAIT_TIMEOUT)break;
+                guard.observe();
+                const auto elapsed=GetTickCount64()-start;
+                if(spec.timeoutMs&&elapsed>=spec.timeoutMs)break;
+                // 50 ms samples cover startup, shutdown and client-area changes.
+                // Continue until native exit to preserve authoritative native failures.
+                const auto interval=spec.timeoutMs?static_cast<DWORD>(std::min<ULONGLONG>(50,spec.timeoutMs-elapsed)):50u;
+                wait=WaitForSingleObject(process.h,interval);
+                if(wait!=WAIT_TIMEOUT)break;
+            }
+        }
         if(wait==WAIT_TIMEOUT){result.timedOut=true;if(!TerminateJobObject(job.h,124))winFail("Terminate timed-out job");wait=WaitForSingleObject(process.h,10000);}
         if(wait!=WAIT_OBJECT_0)winFail("Wait for child",wait==WAIT_FAILED?GetLastError():ERROR_TIMEOUT);
         DWORD exitCode=0;if(!GetExitCodeProcess(process.h,&exitCode))winFail("GetExitCodeProcess");
+        result.nativeExitCode=exitCode;
         result.exitCode=exitCode;haveExit=true;
+        if(spec.guardWindow){
+            guard.finish();
+            result.guardPassed=guard.passed();
+            writeNewJson(dir/L"development_window_guard.json",guard.evidence(exitCode));
+            result.exitCode=guardedExitCode(exitCode,result.guardPassed);
+        }
         // Finish remaining descendants; this runner does not support detached workers.
         if(!TerminateJobObject(job.h,124))winFail("Close process tree");
         const ULONGLONG stopDeadline=GetTickCount64()+10000;
@@ -211,10 +281,13 @@ ProcessResult runProcess(const ProcessSpec& spec) {
     }catch(const std::exception& e){
         record.object["status"]=Json::string("ERROR");record.object["message"]=Json::string(safeMessage(e.what()));
         record.object["exitCode"]=haveExit?Json::number(result.exitCode):Json{};
+        record.object["nativeExitCode"]=haveExit?Json::number(result.nativeExitCode):Json{};
         record.object["timedOut"]=Json::boolean(result.timedOut);record.object["finishedAtUtc"]=Json::string(utcNow());
         try{writeNewJson(dir/L"process.json",record);}catch(...){/* started marker remains; original exception preserved */}
         throw;
     }
+    record.object["nativeExitCode"]=Json::number(result.nativeExitCode);
+    record.object["guardPassed"]=spec.guardWindow?Json::boolean(result.guardPassed):Json{};
     record.object["exitCode"]=Json::number(result.exitCode);record.object["timedOut"]=Json::boolean(result.timedOut);
     record.object["finishedAtUtc"]=Json::string(utcNow());writeNewJson(dir/L"process.json",record);
     return result;

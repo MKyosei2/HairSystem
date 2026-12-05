@@ -61,3 +61,24 @@ session or formal qualification result. It is not a substitute for the
 existing formal runner. The qualification plan records the 30 fixed
 diagnostic runs plus 2/4/6 thermal-conditioning runs; it does not run them.
 The legacy Python files remain reachable from the old formal runner and CI.
+
+## Native matrix and guarded process increment
+
+--matrix-plan REPO formal emits the 90 scheduled runs (45 each B0/P).
+--matrix-plan REPO qualification N emits the 30 fixed diagnostic runs plus
+2*N thermal runs (N=1..3). These are plans, never execution evidence. Thermal
+cycles are candidates, not an observed plateau. Scenario files and contract
+are hashed but seeded events and exact canonical physical inputs are not yet
+materialized. Do not launch the Viewer for these cases until the case builder,
+hash-equivalence and validation path have been implemented.
+
+ProcessSpec supports child-only environment overrides and removal of inherited
+HAIRGPU_ variables (case-insensitive). The development Window Guard is integrated
+into runProcess as an opt-in mode. It requires a 1920x1080 client and primary
+display, disables resize/maximize, monitors client/display, allows a two-second
+window-loss grace only after lock, preserves native nonzero exit codes, and
+maps native success without valid guard evidence to 96. Its separate evidence
+schema is explicitly nonformal. Self-tests cover a child without a window and
+native 92; actual visible-window acquisition, DPI and resize testing on the
+target GPU host remain required. No Qualification or formal runs are executed
+by the new plan commands.

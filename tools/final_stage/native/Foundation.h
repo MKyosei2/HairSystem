@@ -43,10 +43,15 @@ struct ProcessSpec {
     fs::path executable, workingDirectory, evidenceDirectory;
     std::vector<std::wstring> arguments;
     std::uint32_t timeoutMs = 0;
+    std::map<std::wstring,std::wstring> environment;
+    bool isolateHairGpuEnvironment = false;
+    bool guardWindow = false;
 };
 struct ProcessResult {
     std::uint32_t exitCode = 0;
     bool timedOut = false;
+    std::uint32_t nativeExitCode = 0;
+    bool guardPassed = false;
 };
 ProcessResult runProcess(const ProcessSpec& spec);
 void createDevelopmentSession(const fs::path& outputRoot, const std::wstring& id,
@@ -60,4 +65,23 @@ struct PrepareSpec {
 void prepareDevelopment(const PrepareSpec& spec);
 Json qualificationPlan();
 void preparationSelfTest();
+Json experimentRunPlan(const fs::path& repo, bool qualification, unsigned thermalCycles = 3);
+void matrixSelfTest();
+struct WindowGuard {
+    explicit WindowGuard(std::uint32_t pid);
+    // observe() is called while the process is alive; finish() only after exit.
+    void observe();
+    void finish();
+    bool passed() const;
+    Json evidence(std::uint32_t nativeExitCode) const;
+private:
+    std::uint32_t pid_;
+    std::uintptr_t hwnd_ = 0;
+    std::uint64_t started_, lostAt_ = 0;
+    bool locked_ = false, lost_ = false, finished_ = false;
+    std::string failure_;
+    std::vector<Json> violations_;
+    void fail(const std::string& kind, Json observed = {});
+};
+std::uint32_t guardedExitCode(std::uint32_t nativeExitCode, bool passed);
 }

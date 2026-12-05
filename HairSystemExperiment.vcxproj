@@ -38,6 +38,8 @@
     <ClCompile Include="tools\final_stage\native\WindowsFoundation.cpp" />
     <ClCompile Include="tools\final_stage\native\ExperimentMain.cpp" />
     <ClCompile Include="tools\final_stage\native\Preparation.cpp" />
+    <ClCompile Include="tools\final_stage\native\ExperimentMatrix.cpp" />
+    <ClCompile Include="tools\final_stage\native\WindowGuard.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
