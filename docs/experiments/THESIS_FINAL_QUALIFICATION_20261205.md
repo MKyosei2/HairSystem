@@ -115,3 +115,22 @@ rebuilds stamp topology, reject non-finite local coordinates, and do not carry
 an incompatible topology's previous local endpoint. Shadow NaN errors force
 revalidation; baseline fallback flags also mark guide dirty ranges. The SS
 source tests run in the existing Windows Build and Test workflow.
+
+## SS ownership and recovery hardening
+
+- Reset owner tables before initialization or a new contiguous baseline rebase.
+  Publish the actual destination generation in partial dispatch constants.
+- Fixed-slot remap reuses only its own matching owner; the non-optional
+  ablation carries slots once and publishes ownership without scattering
+  obsolete owner references into extensions. Formal invariants distinguish
+  optional static groups from intentionally retained non-optional slots.
+- Strict non-fault qualification reads post-remap counters before live
+  physics; rejection triggers the existing capacity-admission fallback
+  reason. Both readbacks are included in capacityGuardMs. Fault experiments
+  retain their diagnostic route and are not a safety guarantee.
+- Even/odd repair dispatches separate neighboring segment reads/writes;
+  shared-point resolution restricts writes to the owning endpoint and
+  follower propagation uses a conservative two-segment halo for bends.
+- These are source-level changes, not evidence of race freedom or measured
+  correctness. Rebuild and rerun qualification, fault recovery, ablations,
+  and timing. Historical results must not be relabeled as this commit.

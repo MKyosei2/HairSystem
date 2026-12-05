@@ -44,6 +44,40 @@ class SSCorrectness(unittest.TestCase):
         body = section("N01BuildGuideDirtyRangesCS", "N01PropagateFollowerRenderRangesCS")
         self.assertIn("(core.flags & N01_CORE_BASELINE_FALLBACK) != 0u", body)
 
+    def test_repair_dispatches_are_colored(self):
+        body = section("N01RepairCS", "N01UpdateCacheCS")
+        self.assertIn("(core.localGroupIndex & 1u) != (gSolverPhase & 1u)", body)
+        self.assertIn("repairPhase < 2u", HOST)
+        self.assertIn("updateConstants(0u, 0u, repairPhase)", HOST)
+
+    def test_post_remap_guard_before_physics(self):
+        begin = HOST.index("        ExecuteNovelty01PostCompactionLifecycle();")
+        end = HOST.index("const auto bindMode4", begin)
+        guard = HOST[begin:end]
+        for check in ("Counter_Fallback", "Counter_PayloadOverflow",
+                      "Counter_DuplicatePayloadOwner", "Counter_PayloadOwnerMismatch",
+                      "Counter_PayloadVersionMismatch", "Counter_InvalidPayloadIndex",
+                      "Counter_DispatchMismatch", "StepFullDynamic(dt)", "return;"):
+            self.assertIn(check, guard)
+        self.assertIn("runtime.capacityGuardMs +=", guard)
+        self.assertIn("runtime.strictCapacityAdmission && runtime.faultKind == 0u", guard)
+
+    def test_generation_reset_and_fixed_slot_ablation(self):
+        self.assertGreaterEqual(HOST.count("runtime.zeroPayloadOwners.data(), 0u, 0u"), 2)
+        self.assertIn("constants.payloadGeneration = nextPayloadIndex", HOST)
+        remap = section("N01RemapPayloadCS", "N01ApplyStaticCS")
+        self.assertIn("extension.payloadIndex == targetPayloadIndex", remap)
+        self.assertIn("sameActiveOwner;", remap)
+        retire = SHADER.split("void N01RetirePayloadOwnersCS(", 1)[1].split("#endif // mode 7", 1)[0]
+        self.assertNotIn("N01LifecycleExtensionsOut[owner.groupIndex] = extension", retire)
+        self.assertIn("!N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD)", retire)
+
+    def test_boundary_write_and_follower_halo(self):
+        shared = SHADER.split("void N01ResolveSharedPointsCS(", 1)[1].split("#endif // mode 6", 1)[0]
+        self.assertIn("winner.targetPointIndex == core.endPointIndex", shared)
+        follower = section("N01PropagateFollowerRenderRangesCS", "N01FinalizeGuideDirtyRangeCountersCS")
+        self.assertIn("followerRange.guardBand = 2u", follower)
+
     def test_stale_follower_dependency_is_full_range(self):
         body = section("N01PropagateFollowerRenderRangesCS", "N01FinalizeGuideDirtyRangeCountersCS")
         self.assertIn("candidate.dependencyVersion != gDependencyVersion", body)

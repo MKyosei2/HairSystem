@@ -1726,9 +1726,14 @@ void N01CarryNonOptionalPayloadsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     SegmentGroupCore core = N01Cores[groupIndex];
     CoreExtension extension = N01Extensions[groupIndex];
     DynamicPayload payload = (DynamicPayload)0;
+    const PayloadOwner owner = N01OldPayloadOwnersForRemap[groupIndex];
     const bool oldPayloadValid =
-        extension.payloadIndex != N01_INVALID &&
-        extension.payloadIndex < gPayloadCapacity;
+        extension.payloadIndex == groupIndex &&
+        (core.flags & N01_CORE_PAYLOAD_VALID) != 0u &&
+        (!N01FeatureEnabled(N01_FEATURE_PAYLOAD_OWNER) ||
+         (owner.state == 1u && owner.groupIndex == groupIndex &&
+          owner.generation == extension.payloadGeneration &&
+          owner.payloadVersion == extension.payloadVersion));
     if (oldPayloadValid)
     {
         payload = N01OldPayloads[extension.payloadIndex];
@@ -1766,8 +1771,19 @@ void N01RemapPayloadCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     SegmentGroupCore core = N01Cores[groupIndex];
     CoreExtension extension = N01Extensions[groupIndex];
+    // The non-optional ablation already carried every fixed slot in a
+    // separate dispatch; remapping it again would read a new-generation
+    // extension against old-generation owners.
+    if (!N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD))
+        return;
+
     // Generation-local dense slots: rank is only a destination in a distinct
     // write buffer. The previous payload is read through the old group mapping.
     if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
@@ -1830,6 +1846,9 @@ void N01RemapPayloadCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     if (targetPayloadIndex >= gPayloadCapacity)
     {
+        N01CounterAdd(N01_COUNTER_PAYLOAD_OVERFLOW, 1u);
+        uint ignored;
+        InterlockedOr(N01Counters[N01_COUNTER_FULL_DYNAMIC], 1u, ignored);
         extension.payloadIndex = N01_INVALID;
         core.flags &=
             ~N01_CORE_PAYLOAD_VALID;
@@ -1887,9 +1906,9 @@ void N01RemapPayloadCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     DynamicPayload payload = (DynamicPayload)0;
     const bool oldPayloadValid =
-        extension.payloadIndex != N01_INVALID &&
-        extension.payloadIndex < gPayloadCapacity &&
-        (core.flags & N01_CORE_PAYLOAD_VALID) != 0u;
+        extension.payloadIndex == targetPayloadIndex &&
+        (core.flags & N01_CORE_PAYLOAD_VALID) != 0u &&
+        sameActiveOwner;
 
     const float3 currentEnd =
         N01Positions[core.endPointIndex].xyz;
@@ -2032,7 +2051,16 @@ void N01RepairCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01RepairListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     SegmentGroupCore core = N01Cores[groupIndex];
+    // Even/odd segments run in distinct dispatches so a repaired endpoint
+    // cannot race with the next segment reading it as its start.
+    if ((core.localGroupIndex & 1u) != (gSolverPhase & 1u))
+        return;
     CoreExtension extension = N01Extensions[groupIndex];
     const StaticCache cache = N01Caches[groupIndex];
 
@@ -4063,6 +4091,7 @@ void N01ResolveSharedPointsCS(
 
     if (winner.valid != 0u &&
         winner.finite != 0u &&
+        winner.targetPointIndex == core.endPointIndex &&
         winner.targetPointIndex != N01_INVALID)
     {
         const float4 previous =
@@ -4111,6 +4140,7 @@ void N01ValidatePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     SegmentGroupCore core = N01LifecycleCoresOut[groupIndex];
     CoreExtension extension = N01LifecycleExtensionsOut[groupIndex];
     const bool expectsPayload =
+        !N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD) ||
         core.state == N01_STATE_DYNAMIC ||
         core.state == N01_STATE_FORCED_DYNAMIC;
 
@@ -4172,6 +4202,9 @@ void N01ValidatePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const bool ownerMismatch =
         owner.groupIndex != groupIndex ||
         owner.generation != extension.payloadGeneration ||
+        extension.payloadGeneration != gPayloadGeneration ||
+        (!N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) &&
+         extension.payloadIndex != groupIndex) ||
         owner.state != 1u;
     const bool versionMismatch =
         owner.payloadVersion != extension.payloadVersion;
@@ -4216,12 +4249,25 @@ void N01WritePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         extension.payloadIndex != N01_INVALID &&
         extension.payloadIndex < gPayloadCapacity;
 
-    if (!dynamicState || !payloadValid)
+    if ((!dynamicState && N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD)) || !payloadValid)
     {
         return;
     }
 
     const uint targetPayloadIndex = extension.payloadIndex;
+    if (extension.payloadGeneration != gPayloadGeneration ||
+        (!N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) &&
+         targetPayloadIndex != groupIndex))
+    {
+        core.flags = (core.flags & ~N01_CORE_PAYLOAD_VALID) | N01_CORE_BASELINE_FALLBACK;
+        core.dirtyFlags |= N01_DIRTY_PAYLOAD;
+        extension.payloadIndex = N01_INVALID;
+        N01LifecycleCoresOut[groupIndex] = core;
+        N01LifecycleExtensionsOut[groupIndex] = extension;
+        N01LifecycleCounter(N01_COUNTER_PAYLOAD_OWNER_MISMATCH, 1u);
+        N01LifecycleCounter(N01_COUNTER_FALLBACK, 1u);
+        return;
+    }
 
     PayloadOwner newOwner = (PayloadOwner)0;
     newOwner.groupIndex = groupIndex;
@@ -4235,9 +4281,10 @@ void N01WritePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         : gFrameIndex;
     newOwner.state = 1u;
 
-    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) ||
+        !N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD))
     {
-        // The old owner table is immutable for this dispatch; dense ranks are unique.
+        // Dense ranks and non-optional fixed group slots are unique.
         N01NewPayloadOwners[targetPayloadIndex] = newOwner;
         return;
     }
@@ -4308,21 +4355,12 @@ void N01RetirePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01NewPayloadOwners[payloadIndex] = (PayloadOwner)0;
         return;
     }
-    if (!N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD) &&
-        owner.groupIndex < gGroupCount)
+    if (!N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD))
     {
-        SegmentGroupCore core = N01LifecycleCoresOut[owner.groupIndex];
-        CoreExtension extension = N01LifecycleExtensionsOut[owner.groupIndex];
-        owner.generation = gPayloadGeneration;
-        owner.state = 1u;
-        owner.retireEpoch = 0u;
-        owner.safeReuseEpoch = gFrameIndex + gPayloadRetireDelayFrames;
-        extension.payloadIndex = payloadIndex;
-        extension.payloadGeneration = gPayloadGeneration;
-        core.flags |= N01_CORE_PAYLOAD_VALID;
-        N01LifecycleCoresOut[owner.groupIndex] = core;
-        N01LifecycleExtensionsOut[owner.groupIndex] = extension;
-        N01NewPayloadOwners[payloadIndex] = owner;
+        // Carry already updated the group extension. Never scatter old
+        // owners back into extensions; the following owner-write pass
+        // publishes the unique fixed slots of this generation.
+        N01NewPayloadOwners[payloadIndex] = (PayloadOwner)0;
         return;
     }
     if (owner.state == 0u)
@@ -4467,7 +4505,9 @@ void N01PropagateFollowerRenderRangesCS(
     followerRange.segmentBegin = N01_INVALID;
     followerRange.segmentEnd = 0u;
     followerRange.dependencyVersion = gDependencyVersion;
-    followerRange.guardBand = 1u;
+    // Bend constraints can modify endpoints beyond the active segment.
+    // Include two neighboring segments for follower reconstruction.
+    followerRange.guardBand = 2u;
 
     renderRange.strandIndex = strandIndex;
     renderRange.pointBegin = N01_INVALID;
@@ -4783,18 +4823,21 @@ void N01VerifyInvariantsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         core.state == N01_STATE_DYNAMIC ||
         core.state == N01_STATE_FORCED_DYNAMIC;
 
-    if (isStatic &&
+    if (isStatic && N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD) &&
         ((core.flags & N01_CORE_PAYLOAD_VALID) != 0u ||
          extension.payloadIndex != N01_INVALID))
     {
         violation = true;
     }
 
-    if (isDynamic &&
+    if ((isDynamic || !N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD)) &&
         (core.flags & N01_CORE_BASELINE_FALLBACK) == 0u)
     {
         if ((core.flags & N01_CORE_PAYLOAD_VALID) == 0u ||
-            extension.payloadIndex >= gPayloadCapacity)
+            extension.payloadIndex >= gPayloadCapacity ||
+            extension.payloadGeneration != gPayloadGeneration ||
+            (!N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) &&
+             extension.payloadIndex != groupIndex))
         {
             violation = true;
             N01FormalCounter(N01_COUNTER_INVALID_PAYLOAD_INDEX, 1u);

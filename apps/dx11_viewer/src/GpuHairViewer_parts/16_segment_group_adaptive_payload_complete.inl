@@ -2957,6 +2957,14 @@
             runtime.lastBaselineRebaseFrame + 1u == m_globalFrameIndex ? 1u : 0u;
         constants.payloadGeneration = runtime.payloadReadIndex;
         N01UnbindCompute(m_context.Get());
+        if (constants.solverPhase == 0u)
+        {
+            // Rebase invalidates extension ownership. Clear all generations
+            // once at the beginning of each contiguous baseline interval.
+            for (auto& owners : runtime.payloadOwners)
+                m_context->UpdateSubresource(owners.buffer.Get(), 0u, nullptr,
+                    runtime.zeroPayloadOwners.data(), 0u, 0u);
+        }
         m_context->UpdateSubresource(runtime.constantBuffer.Get(), 0u, nullptr, &constants, 0u, 0u);
         ID3D11Buffer* cb = runtime.constantBuffer.Get();
         m_context->CSSetConstantBuffers(0u, 1u, &cb);
@@ -3135,6 +3143,15 @@
 
         if (!runtime.initialized)
         {
+            // Reset every owner generation before publishing new extensions.
+            // Ordered immediate-context updates occur before any SRV/UAV bind.
+            N01UnbindCompute(m_context.Get());
+            for (auto& owners : runtime.payloadOwners)
+                m_context->UpdateSubresource(owners.buffer.Get(), 0u, nullptr,
+                    runtime.zeroPayloadOwners.data(), 0u, 0u);
+            runtime.payloadReadIndex = 0u;
+            runtime.payloadGeneration = 0u;
+            constants.payloadGeneration = 0u;
             // The full-dynamic solver changed positions without updating the
             // certificate buffers. Rebuild every block after resetting cores.
             constants.runtimeFlags |= N01RuntimeFlag_ForceAllDirty;
@@ -3355,6 +3372,7 @@
 
         const uint32_t nextPayloadIndex =
             runtime.payloadGeneration;
+        constants.payloadGeneration = nextPayloadIndex;
         const auto bindMode2 = [&](uint32_t oldPayloadIndex,
                                    uint32_t newPayloadIndex)
         {
@@ -3404,6 +3422,62 @@
         dispatch(runtime.remapPayloadCS.Get(), runtime.groupCount, 64u);
         N01UnbindCompute(m_context.Get());
         ExecuteNovelty01PostCompactionLifecycle();
+
+        // The count-only admission cannot detect fixed-slot rejection or
+        // owner publication failures. In the strict qualification arm,
+        // inspect the actual remap counters before any live physics writes.
+        if (runtime.strictCapacityAdmission && runtime.faultKind == 0u)
+        {
+            LARGE_INTEGER guardStart = {}, guardEnd = {};
+            QueryPerformanceCounter(&guardStart);
+            N01UnbindCompute(m_context.Get());
+            m_context->CopyResource(runtime.capacityGuardStaging.Get(), runtime.counters.buffer.Get());
+            D3D11_MAPPED_SUBRESOURCE mapped = {};
+            if (FAILED(m_context->Map(runtime.capacityGuardStaging.Get(), 0u, D3D11_MAP_READ, 0u, &mapped)))
+            {
+                EndGpuPassTiming(GpuPassId::Compaction);
+                SetFatalExperimentFailure(1522u, L"Post-remap admission Map failed.");
+                return;
+            }
+            std::array<uint32_t, hairgpu::novelty01::kCounterCount> postRemap = {};
+            if (!mapped.pData)
+            {
+                m_context->Unmap(runtime.capacityGuardStaging.Get(), 0u);
+                EndGpuPassTiming(GpuPassId::Compaction);
+                SetFatalExperimentFailure(1523u, L"Post-remap admission data missing.");
+                return;
+            }
+            std::memcpy(postRemap.data(), mapped.pData, sizeof(postRemap));
+            m_context->Unmap(runtime.capacityGuardStaging.Get(), 0u);
+            QueryPerformanceCounter(&guardEnd);
+            runtime.capacityGuardMs += static_cast<float>(guardEnd.QuadPart - guardStart.QuadPart) * 1000.0f /
+                static_cast<float>(m_qpcFrequency.QuadPart);
+            if (postRemap[hairgpu::novelty01::Counter_Fallback] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_PayloadOverflow] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_FullDynamicRequested] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_DuplicatePayloadOwner] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_PayloadOwnerMismatch] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_PayloadVersionMismatch] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_InvalidPayloadIndex] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_DispatchMismatch] != 0u)
+            {
+                EndGpuPassTiming(GpuPassId::Compaction);
+                runtime.fullDynamicDecisionReasons |= 1u << 13u;
+                const bool savedAudit = m_n01SuppressAppliedInputAudit;
+                m_n01SuppressAppliedInputAudit = true;
+                StepFullDynamic(dt);
+                m_n01SuppressAppliedInputAudit = savedAudit;
+                runtime.lastFrameUsedFullDynamic = true;
+                runtime.formalGroundTruthValidThisFrame = false;
+                runtime.forceAllFollowers = true;
+                runtime.recoveryProbeRemaining = 0u;
+                if (runtime.rebaseHistory) RefreshNovelty01BaselineHistory();
+                else { runtime.initialized = false; runtime.payloadReadIndex = 0u; }
+                ++m_noveltyTelemetry.fallbackCount;
+                ++m_noveltyTelemetry.physicsFallbackCount;
+                return;
+            }
+        }
         EndGpuPassTiming(GpuPassId::Compaction);
 
         const auto bindMode4 = [&](bool reference = false)
@@ -3629,10 +3703,13 @@
         EndGpuPassTiming(GpuPassId::VelocityRecovery);
 
         BeginGpuPassTiming(GpuPassId::RepairSolve);
-        updateConstants(0u, 0u, 0u);
-        bindMode2(runtime.payloadReadIndex, nextPayloadIndex);
-        dispatch(runtime.repairCS.Get(), runtime.groupCount, 64u);
-        N01UnbindCompute(m_context.Get());
+        for (uint32_t repairPhase = 0u; repairPhase < 2u; ++repairPhase)
+        {
+            updateConstants(0u, 0u, repairPhase);
+            bindMode2(runtime.payloadReadIndex, nextPayloadIndex);
+            dispatch(runtime.repairCS.Get(), runtime.groupCount, 64u);
+            N01UnbindCompute(m_context.Get());
+        }
         EndGpuPassTiming(GpuPassId::RepairSolve);
 
         BeginGpuPassTiming(GpuPassId::FollowerReconstruction);
@@ -3705,6 +3782,7 @@
         ExecuteNovelty01BuildIndirectArguments();
 
         constants = runtime.constants;
+        constants.payloadGeneration = nextPayloadIndex;
         if (runtime.sameFollowerReference &&
             (m_globalFrameIndex % runtime.groundTruthIntervalFrames) == 0u &&
             runtime.groundTruthPositions[0].uav && runtime.groundTruthPreviousPositions[0].uav)
