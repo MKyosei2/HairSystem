@@ -142,8 +142,8 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
         set("HAIRGPU_TELEMETRY_RUN_NAME",id);set("HAIRGPU_COMMIT_SHA",sha);
         set("HAIRGPU_EXECUTABLE_SHA256",scalar(field(preparation,"viewerSha256")));set("HAIRGPU_SCENARIO_TIMELINE_SHA256",scalar(c["scenario_input_sha256"]));
         set("HAIRGPU_ASSET_MANIFEST_SHA256",scalar(field(preparation,"assetManifestSha256")));set("HAIRGPU_SHADER_BUNDLE_SHA256",scalar(field(preparation,"shaderBundleSha256")));
-        set("HAIRGPU_ASSET_SHA256",scalar(field(manifest,"sourceAssetSha256")));set("HAIRGPU_FORMAL_ASSET_SHA256",scalar(field(manifest,"sourceAssetSha256")));
-        set("HAIRGPU_FORMAL_TOPOLOGY_SHA256",scalar(field(manifest,"generatedTopologySha256")));set("HAIRGPU_GENERATOR_SETTINGS_SHA256",scalar(field(manifest,"generatorSettingsSha256")));
+        set("HAIRGPU_ASSET_SHA256",scalar(field(manifest,"sourceAssetSha256")));
+        for(auto& kv:checkedAssetBinding(manifest,asset/L"asset/novelty01_100k.hairbin",asset/L"topology/novelty01_100k_topology.bin",asset/L"settings/generator_settings.json"))spec.environment[kv.first]=kv.second;
         auto methodHash=sha256Bytes(dumpJson(c["method_settings"]));set("HAIRGPU_REQUESTED_METHOD_SETTINGS_SHA256",methodHash);set("HAIRGPU_APPLIED_METHOD_SETTINGS_SHA256",methodHash);
         for(const auto& kv:c["method_settings"].object)set(kv.first=="forceAllDynamic"?"HAIRGPU_FORCEALLDYNAMIC":kv.first=="stateStorage"?"HAIRGPU_STATESTORAGE":flagEnvironment(kv.first),envValue(kv.second));
         std::map<std::string,Json> actual;for(const auto& kv:spec.environment)actual[utf8(kv.first)]=Json::string(utf8(kv.second));writeNewJson(base/L"runtime_environment.json",Json::record(std::move(actual)));

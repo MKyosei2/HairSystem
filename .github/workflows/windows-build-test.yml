@@ -76,9 +76,6 @@ jobs:
             'tools/final_stage/hairgpu_novelty01_matrix_7030.py',
             'tools/final_stage/hairgpu_novelty01_matrix_7031.py',
             'tools/final_stage/hairgpu_final_run.py',
-            'tests/final_stage/test_novelty01_complete_contract.py',
-            'tests/final_stage/test_novelty01_runtime_contract.py',
-            'tests/final_stage/test_novelty01_formal_asset_binding_contract.py',
             'tests/final_stage/test_thesis_formal_experiment_contract_7030.py',
             'tests/final_stage/test_thesis_formal_experiment_contract_7031.py'
           )

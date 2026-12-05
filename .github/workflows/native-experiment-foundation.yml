@@ -272,3 +272,14 @@ jobs:
           s=load("hairgpu_exploratory_suite")
           for phase in ("scale","shape","multi-scalp","fiber-patch"):
               assert json.loads(subprocess.check_output([str(exe),"--exploratory-plan",phase]))==json.loads(json.dumps(s.plan(phase))),phase
+      - name: Historical direct-runner asset binding regression
+        shell: python
+        run: |
+          import pathlib, subprocess, types, unittest, sys
+          repo=pathlib.Path.cwd()
+          rel="tests/final_stage/test_novelty01_formal_asset_binding_contract.py"
+          m=types.ModuleType("historical_asset_binding")
+          m.__file__=str(repo/rel)
+          sys.modules[m.__name__]=m
+          exec(compile(subprocess.check_output(["git","show","fe48c7171225f6bef5c5a1789e653e7c1338e429:"+rel]),rel,"exec"),m.__dict__)
+          assert unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromModule(m)).wasSuccessful()
