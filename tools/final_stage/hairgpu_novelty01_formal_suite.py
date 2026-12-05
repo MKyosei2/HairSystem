@@ -83,8 +83,8 @@ def main() -> int:
 
     script_root = repo / "tools/final_stage"
     matrix = script_root / "hairgpu_novelty01_matrix.py"
-    report = script_root / "hairgpu_novelty01_report.py"
-    gate = script_root / "hairgpu_novelty01_gate.py"
+    native = repo / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not native.is_file(): raise FileNotFoundError(native)
 
     profiles = [
         ("formal", "all", "all"),
@@ -119,25 +119,17 @@ def main() -> int:
             outputs["gtx1660"],
             evidence / "novelty01_gtx1660_summary.json")
 
-    run([
-        sys.executable, str(report),
-        "--matrix-summary", str(evidence / "novelty01_matrix_summary.json"),
-        "--performance-matrix-summary",
-        str(evidence / "novelty01_performance_matrix_summary.json"),
-        "--output", str(evidence),
-        "--bootstrap-samples", str(args.bootstrap_samples),
-        "--confidence", "0.95",
-        "--strict-gates",
-    ], cwd=repo)
-
-    gate_command = [
-        sys.executable, str(gate),
-        "--evidence-root", str(evidence),
-        "--output", str(evidence / "novelty01_merge_gate.json"),
-    ]
-    if args.skip_gtx1660:
-        gate_command.append("--allow-missing-gtx1660")
-    run(gate_command, cwd=repo)
+    report_config = evidence / "native_report_config.json"
+    report_config.write_text(json.dumps({
+        "matrix_summary": str(evidence / "novelty01_matrix_summary.json"),
+        "performance_matrix_summary": str(evidence / "novelty01_performance_matrix_summary.json"),
+        "output": str(evidence), "bootstrap_samples": args.bootstrap_samples,
+        "confidence": 0.95, "strict_gates": True,
+    }), encoding="utf-8")
+    run([str(native), "--novelty-report", str(report_config)], cwd=repo)
+    run([str(native), "--novelty-gate", str(evidence),
+         str(evidence / "novelty01_merge_gate.json"),
+         "diagnostic" if args.skip_gtx1660 else "strict"], cwd=repo)
 
     payload = json.loads(
         (evidence / "novelty01_merge_gate.json").read_text(encoding="utf-8"))
