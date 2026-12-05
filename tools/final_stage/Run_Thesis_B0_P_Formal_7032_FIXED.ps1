@@ -148,9 +148,15 @@ function Assert-RepositoryState {
         throw "Formal execution requires main. Observed=$branch"
     }
     $head = (& git.exe -C $Repo rev-parse HEAD | Out-String).Trim().ToLowerInvariant()
+    if ($LASTEXITCODE -ne 0 -or $head -notmatch "^[0-9a-f]{40}$") {
+        throw "Could not resolve a valid repository HEAD."
+    }
     $originMain = (& git.exe -C $Repo rev-parse origin/main | Out-String).Trim().ToLowerInvariant()
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not resolve origin/main."
+    if ($LASTEXITCODE -ne 0 -or $originMain -notmatch "^[0-9a-f]{40}$") {
+        throw "Could not resolve a valid origin/main."
+    }
+    if ($head -ne $originMain) {
+        throw "Local HEAD and origin/main differ. HEAD=$head origin/main=$originMain"
     }
     if ($ExpectedCommit) {
         $expected = $ExpectedCommit.Trim().ToLowerInvariant()
