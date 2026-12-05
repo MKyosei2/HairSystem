@@ -358,6 +358,7 @@ ProcessResult runProcess(const ProcessSpec& spec) {
         std::unique_ptr<GpuMemoryProbe> gpuMemory;
         std::unique_ptr<NvmlProbe> gpuHealth;
         if(spec.sampleProcess){gpuMemory=std::make_unique<GpuMemoryProbe>();gpuHealth=std::make_unique<NvmlProbe>();}
+        ULONGLONG sampleDuration=0;
         if(!spec.guardWindow&&!spec.sampleProcess)wait=WaitForSingleObject(process.h,spec.timeoutMs?spec.timeoutMs:INFINITE);
         else {
             const auto start=GetTickCount64();
@@ -381,7 +382,8 @@ ProcessResult runProcess(const ProcessSpec& spec) {
                     row.object["userObjectCount"]=Json::number(GetGuiResources(process.h,GR_USEROBJECTS));
                     gpuMemory->sample(row,pi.dwProcessId);gpuHealth->sample(row);
                     if(WaitForSingleObject(process.h,0)==WAIT_TIMEOUT)samples.push_back(std::move(row));
-                    nextSample=elapsed+std::max<std::uint32_t>(100,spec.sampleIntervalMs);
+                    const auto period=std::max<std::uint32_t>(100,spec.sampleIntervalMs);
+                    nextSample=(elapsed/period+1)*period;
                 }
                 if(spec.timeoutMs&&elapsed>=spec.timeoutMs)break;
                 // 50 ms samples cover startup, shutdown and client-area changes.
@@ -390,6 +392,7 @@ ProcessResult runProcess(const ProcessSpec& spec) {
                 wait=WaitForSingleObject(process.h,interval);
                 if(wait!=WAIT_TIMEOUT)break;
             }
+            sampleDuration=GetTickCount64()-start;
         }
         if(wait==WAIT_TIMEOUT){result.timedOut=true;if(!TerminateJobObject(job.h,124))winFail("Terminate timed-out job");wait=WaitForSingleObject(process.h,10000);}
         if(wait!=WAIT_OBJECT_0)winFail("Wait for child",wait==WAIT_FAILED?GetLastError():ERROR_TIMEOUT);
@@ -397,6 +400,9 @@ ProcessResult runProcess(const ProcessSpec& spec) {
         result.nativeExitCode=exitCode;
         result.exitCode=exitCode;haveExit=true;
         if(spec.sampleProcess){
+            record.object["samplingDurationMs"]=Json::number(sampleDuration);
+            record.object["samplingIntervalMs"]=Json::number(std::max<std::uint32_t>(100,spec.sampleIntervalMs));
+            record.object["samplingCount"]=Json::number(samples.size());
             std::string lines;for(const auto& sample:samples)lines+=dumpJson(sample)+"\n";
             writeNewFile(dir/L"development_process_samples.jsonl",lines);
         }

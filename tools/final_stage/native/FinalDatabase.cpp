@@ -242,8 +242,7 @@ std::uint64_t importFinalRun(NativeSqlite& db,const Json& meta,const fs::path& d
     for(auto& m:runMetrics){auto value=numeric(metric(m.aliases),m.integer);if(value.kind!=Json::Kind::Null||!r.count(m.name))r[m.name]=value;}
     r["fatal_runtime_failure_count"]=Json::number(0);r["synthetic_metric_count"]=Json::number(0);r["created_at"]=Json::string(utcNow());
     auto csv=parseCsv(readFile(files.at("frame_csv")));need(csv.size()>1&&!csv.front().empty(),"Missing frame rows");std::set<std::string> headers(csv.front().begin(),csv.front().end());need(headers.size()==csv.front().size(),"Duplicate frame headers");
-    std::vector<Json> frames;frames.reserve(csv.size()-1);std::set<std::uint64_t> indices;for(std::size_t i=1;i<csv.size();++i){need(csv[i].size()==csv.front().size(),"Frame CSV width mismatch");std::map<std::string,Json> row;for(std::size_t j=0;j<csv.front().size();++j)row[csv.front()[j]]=Json::string(csv[i][j]);auto f=frame(Json::record(row));need(indices.insert(count(get(f,"sample_index"))).second,"Duplicate frame index");frames.push_back(std::move(f));}
-    if(r["sample_count"].kind!=Json::Kind::Null)need(count(r["sample_count"])==frames.size(),"Summary/frame count mismatch");
+    if(r["sample_count"].kind!=Json::Kind::Null)need(count(r["sample_count"])==csv.size()-1,"Summary/frame count mismatch");
     // The caller validates suite completeness before import. Import itself never
     // overwrites an existing run and must not be used as a fresh formal gate.
     db.script("BEGIN IMMEDIATE");
@@ -251,7 +250,15 @@ std::uint64_t importFinalRun(NativeSqlite& db,const Json& meta,const fs::path& d
         auto exp=get(meta,"experiment_name");need(!exp.scalar.empty(),"Experiment name required");auto found=db.query("SELECT experiment_id FROM experiments WHERE experiment_name=? ORDER BY experiment_id DESC LIMIT 1",{exp});r["experiment_id"]=found.rows.empty()?Json::number(db.insert("experiments",Json::record({{"experiment_name",exp},{"created_at",Json::string(utcNow())},{"operator_name",get(meta,"operator_name")},{"notes",get(meta,"notes")}}))):get(found.rows[0],"experiment_id");
         need(db.query("SELECT run_id FROM runtime_runs WHERE run_name=?",{r["run_name"]}).rows.empty(),"Existing evidence run must be preserved");
         auto id=db.insert("runtime_runs",filtered(Json::record(r),columns(db,"runtime_runs")));auto cols=columns(db,"runtime_frame_metrics");
-        for(auto& f:frames){f.object["run_id"]=Json::number(id);f=filtered(f,cols);}db.insertRows("runtime_frame_metrics",frames);
+        std::vector<Json> frames;frames.reserve(2048);std::set<std::uint64_t> indices;
+        for(std::size_t i=1;i<csv.size();++i){
+            need(csv[i].size()==csv.front().size(),"Frame CSV width mismatch");std::map<std::string,Json> row;
+            for(std::size_t j=0;j<csv.front().size();++j)row[csv.front()[j]]=Json::string(csv[i][j]);
+            auto f=frame(Json::record(std::move(row)));need(indices.insert(count(get(f,"sample_index"))).second,"Duplicate frame index");
+            f.object["run_id"]=Json::number(id);frames.push_back(filtered(f,cols));
+            if(frames.size()==2048){db.insertRows("runtime_frame_metrics",frames);frames.clear();}
+        }
+        db.insertRows("runtime_frame_metrics",frames);
         if(table(db,"run_artifacts"))for(auto& kv:files){auto v=Json::record({{"run_id",Json::number(id)},{"category",Json::string(kv.first=="manifest_json"?"integrity":kv.first=="validation_json"?"validation":"telemetry")},{"label",Json::string(kv.first)},{"artifact_path",path(fs::canonical(kv.second))},{"sha256",Json::string(sha256File(kv.second))},{"size_bytes",Json::number(fs::file_size(kv.second))},{"created_at",Json::string(utcNow())}});db.insert("run_artifacts",filtered(v,columns(db,"run_artifacts")));}
         db.script("COMMIT");return id;
     }catch(...){db.script("ROLLBACK");throw;}
@@ -290,6 +297,7 @@ void exportNativeFormalDatabase(const fs::path& sessionInput,const fs::path& sch
         finalWorkbookExport(output/L"formal.sqlite",output/L"formal.xlsx");
         started.object["status"]=Json::string("PASS");started.object["runCount"]=Json::number(runs);
         started.object["databaseSha256"]=Json::string(sha256File(output/L"formal.sqlite"));started.object["workbookSha256"]=Json::string(sha256File(output/L"formal.xlsx"));
+        auto frameIndex=output/L"formal.xlsx.frames/index.json";if(fs::is_regular_file(frameIndex))started.object["rawFrameIndexSha256"]=Json::string(sha256File(frameIndex));
         writeNewJson(output/L"result.json",started);
     }catch(const std::exception& ex){started.object["status"]=Json::string("FAIL");started.object["runCount"]=Json::number(runs);started.object["failureReason"]=Json::string(ex.what());try{writeNewJson(output/L"result.json",started);}catch(...){}throw;}
 }
@@ -307,5 +315,10 @@ void finalDatabaseSelfTest(const fs::path& schema,const fs::path& output){
     auto tampered=meta;tampered.object["run_name"]=Json::string("r2");writeNewFile(dir/L"bad.txt","bad");fs::remove(dir/L"r_frames.csv");writeNewFile(dir/L"r_frames.csv","sampleIndex,frameMilliseconds\n0,1\n");rejected=false;try{importFinalRun(db,tampered,dir,"r");}catch(...){rejected=true;}need(rejected,"Tampered evidence accepted");
     finalWorkbookExport(output/L"final.sqlite",output/L"formal.xlsx");need(fs::is_regular_file(output/L"formal.xlsx")&&fs::file_size(output/L"formal.xlsx")>1000,"Formal workbook export fixture failed");
     auto integrity=db.query("PRAGMA integrity_check").rows;need(integrity.size()==1&&integrity[0].object.begin()->second.scalar=="ok","SQLite integrity check failed");
+    // Additional rows are synthetic CI fixtures, not research measurements.
+    db.script("INSERT INTO runtime_frame_metrics(run_id,sample_index) SELECT run_id,1 FROM runtime_runs");
+    finalWorkbookExport(output/L"final.sqlite",output/L"split.xlsx",1);
+    auto index=read(output/L"split.xlsx.frames/index.json");need(count(get(index,"rowCount"))==2&&get(index,"parts").array.size()==2,"Raw-frame split regression");
+    for(const auto& row:get(index,"parts").array){auto part=output/L"split.xlsx.frames"/wide(str(row,"part"));need(sha256File(part)==str(row,"sha256"),"Raw-frame part hash mismatch");}
 }
 }

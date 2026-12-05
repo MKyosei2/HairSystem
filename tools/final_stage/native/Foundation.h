@@ -103,7 +103,7 @@ int proxyPipeline(const Json& config,bool research);
 void proxyResearchSelfTest();
 void proxyDatabaseSelfTest(const fs::path& repo,const fs::path& output);
 void phaseWorkbookExport(const fs::path& db,const fs::path& output);
-void finalWorkbookExport(const fs::path& db,const fs::path& output);
+void finalWorkbookExport(const fs::path& db,const fs::path& output,std::size_t framePartRows=25000);
 Json formalOutcomePolicy(const Json& validation,const std::string& revision);
 void formalOutcomeSelfTest();
 int completionGate(const fs::path& config,const fs::path& output,const std::string& mode);

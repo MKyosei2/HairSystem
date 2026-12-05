@@ -116,6 +116,7 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         c["allowed_asset_source_branches"]=Json::list({Json::string(branch)});
         if(formal)c["formal_revision"]=Json::string(revision);
         c["real_measurement_required"]=Json::boolean(true);
+        c["process_sample_interval_ms"]=Json::number(1000);
         c["scenario_input_sha256"]=Json::string(sha256File(timelinePath));c["physical_scenario_input_sha256"]=field(field(timeline,"seedInput"),"physicalInputSha256");
         c["seed_algorithm"]=field(field(timeline,"seedInput"),"algorithm");
         c["assertions"]=Json::record({{"min_applied_events",Json::number(field(timeline,"events").array.size())}});
@@ -163,7 +164,7 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         writeNewJson(casePath,config);
         ProcessSpec spec{viewer,viewer.parent_path(),base/L"process",{L"--formal-run",L"--no-local-capture"},uintValue(c["timeout_seconds"])*1000u};
         spec.isolateHairGpuEnvironment=true;spec.guardWindow=true;spec.sampleProcess=true;
-        spec.sampleIntervalMs=1000;
+        spec.sampleIntervalMs=uintValue(c["process_sample_interval_ms"]);
         if(formal){
             if(revision=="70.31"||revision=="70.32"){
                 spec.formalWindowRevision=revision;spec.formalWindowEvidence=base/wide(revision=="70.32"?"formal_window_guard_7032.json":"formal_window_guard_7031.json");

@@ -1,4 +1,5 @@
 #include "NativeSqlite.h"
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <set>
@@ -28,14 +29,16 @@ SqlRows validity(const SqlRows& input){
     for(auto& row:input.rows){std::map<std::string,Json> r;auto pass=[](bool b){return Json::string(b?"PASS":"FAIL");};auto m=str(row,"method_code");
         r["method_identity"]=pass(!m.empty()&&m==str(row,"requested_method_code")&&m==str(row,"applied_method_code")&&m==str(row,"observed_method_code"));
         for(auto k:{"run_name","validation_status","gpu_timing_coverage","same_frame_readback_count","synthetic_metric_count","fatal_runtime_failure_count"})r[k]=get(row,k);
-        for(auto k:{"real_measurement","thermal_evidence_available","thermal_valid","environment_valid","ground_truth_valid","determinism_valid","long_run_valid"})r[k]=pass(str(row,k)=="1");
+        for(auto k:{"real_measurement","thermal_evidence_available","thermal_valid","environment_valid","ground_truth_valid","determinism_valid","long_run_valid"})r[k]=get(row,k).kind==Json::Kind::Null?Json::string("N/A"):pass(str(row,k)=="1");
         r["metric_coverage_valid"]=pass(str(row,"required_metric_coverage_valid")=="1");
         for(auto kv:std::map<std::string,std::string>{{"manifest_present","manifest_json_path"},{"canonical_hash_present","canonical_result_sha256"},{"result_manifest_hash_present","result_manifest_sha256"}})r[kv.first]=pass(!str(row,kv.second).empty());
         result.rows.push_back(Json::record(r));}
     return result;
 }
 }
-void finalWorkbookExport(const fs::path& dbPath,const fs::path& output){
+void finalWorkbookExport(const fs::path& dbPath,const fs::path& output,std::size_t framePartRows){
+    need(framePartRows>0&&framePartRows<=25000,"Raw frame part size out of range");
+    need(!fs::exists(output),"Workbook output already exists");
     need(fs::is_regular_file(dbPath),"Final evidence database missing");NativeSqlite db(dbPath);need(exists(db,"runtime_runs"),"Final database runtime_runs missing");db.script("BEGIN");
     try{
         std::vector<std::pair<std::string,SqlRows>> sheets;auto summary=db.query(R"SQL(SELECT COUNT(*) AS run_count, COUNT(DISTINCT method_code) AS method_count, COUNT(DISTINCT scenario_code) AS scenario_count, MIN(created_at) AS first_created_at, MAX(created_at) AS last_created_at, AVG(avg_frame_ms) AS avg_frame_ms, AVG(p95_frame_ms) AS avg_p95_frame_ms, AVG(p99_frame_ms) AS avg_p99_frame_ms, AVG(avg_hair_gpu_ms) AS avg_hair_gpu_ms, AVG(avg_fps) AS avg_fps, AVG(sixty_fps_ratio) AS avg_sixty_fps_ratio, AVG(false_static_rate) AS avg_false_static_rate, AVG(predictive_wake_recall) AS avg_predictive_wake_recall, AVG(repair_verified_success_rate) AS avg_repair_verified_success_rate, AVG(collision_miss_rate) AS avg_collision_miss_rate FROM runtime_runs WHERE is_valid=1)SQL");SqlRows summaryRows;summaryRows.columns={"metric","value"};
@@ -43,7 +46,26 @@ void finalWorkbookExport(const fs::path& dbPath,const fs::path& output){
         auto runRows=db.query("SELECT * FROM runtime_runs ORDER BY run_id"),comparison=db.query(R"SQL(SELECT method_code, scenario_code, COUNT(*) AS run_count, AVG(avg_frame_ms) AS avg_frame_ms, AVG(p95_frame_ms) AS avg_p95_frame_ms, AVG(p99_frame_ms) AS avg_p99_frame_ms, AVG(worst_frame_ms) AS avg_worst_frame_ms, AVG(avg_hair_gpu_ms) AS avg_hair_gpu_ms, AVG(avg_fps) AS avg_fps, AVG(sixty_fps_ratio) AS avg_sixty_fps_ratio, AVG(false_static_rate) AS avg_false_static_rate, AVG(predictive_wake_recall) AS avg_predictive_wake_recall, AVG(repair_verified_success_rate) AS avg_repair_verified_success_rate, AVG(collision_miss_rate) AS avg_collision_miss_rate, AVG(state_oscillation_rate) AS avg_state_oscillation_rate, AVG(max_boundary_error_mm) AS avg_max_boundary_error_mm, AVG(avg_edit_locality) AS avg_edit_locality, AVG(avg_boundary_naturalness) AS avg_boundary_naturalness, AVG(avg_edit_to_run_latency_ms) AS avg_edit_to_run_latency_ms, AVG(avg_penetration_per_sec) AS avg_penetration_per_sec FROM runtime_runs WHERE is_valid=1 GROUP BY method_code, scenario_code ORDER BY method_code, scenario_code)SQL");
         sheets.push_back({"MethodComparison",db.query(R"SQL(SELECT method_code, COUNT(*) AS run_count, AVG(avg_frame_ms) AS avg_frame_ms, AVG(p95_frame_ms) AS avg_p95_frame_ms, AVG(p99_frame_ms) AS avg_p99_frame_ms, AVG(avg_hair_gpu_ms) AS avg_hair_gpu_ms, AVG(avg_fps) AS avg_fps, AVG(sixty_fps_ratio) AS avg_sixty_fps_ratio, AVG(false_static_rate) AS avg_false_static_rate, AVG(predictive_wake_recall) AS avg_predictive_wake_recall, AVG(repair_verified_success_rate) AS avg_repair_verified_success_rate, AVG(collision_miss_rate) AS avg_collision_miss_rate FROM runtime_runs WHERE is_valid=1 GROUP BY method_code ORDER BY method_code)SQL")});sheets.push_back({"ScenarioSummary",db.query(R"SQL(SELECT scenario_code, COUNT(*) AS run_count, AVG(avg_frame_ms) AS avg_frame_ms, AVG(p95_frame_ms) AS avg_p95_frame_ms, AVG(p99_frame_ms) AS avg_p99_frame_ms, AVG(worst_frame_ms) AS avg_worst_frame_ms, AVG(avg_hair_gpu_ms) AS avg_hair_gpu_ms, AVG(avg_fps) AS avg_fps, AVG(sixty_fps_ratio) AS avg_sixty_fps_ratio, AVG(false_static_rate) AS avg_false_static_rate, AVG(predictive_wake_recall) AS avg_predictive_wake_recall, AVG(repair_verified_success_rate) AS avg_repair_verified_success_rate, AVG(collision_miss_rate) AS avg_collision_miss_rate, AVG(state_oscillation_rate) AS avg_state_oscillation_rate, AVG(max_boundary_error_mm) AS avg_max_boundary_error_mm FROM runtime_runs WHERE is_valid=1 GROUP BY scenario_code ORDER BY scenario_code)SQL")});
         for(auto kv:std::vector<std::pair<std::string,std::string>>{{"B8_Representation","B8"},{"B6_Performance","B6"},{"B0_QualityReference","B0"}})sheets.push_back({kv.first,compare(comparison,"P",kv.second)});
-        sheets.push_back({"FormalValidity",validity(runRows)});sheets.push_back({"RawRuns",runRows});sheets.push_back({"RawFrames",optionalTable(db,"runtime_frame_metrics","run_id, sample_index")});
+        sheets.push_back({"FormalValidity",validity(runRows)});sheets.push_back({"RawRuns",runRows});if(exists(db,"runtime_frame_metrics")){
+            auto total=std::stoull(str(db.query("SELECT COUNT(*) AS n FROM runtime_frame_metrics").rows.at(0),"n"));
+            const std::string select="SELECT * FROM runtime_frame_metrics ORDER BY run_id, sample_index";
+            if(total<=framePartRows)sheets.push_back({"RawFrames",db.streamRows(select,{},static_cast<std::size_t>(total))});
+            else{
+                auto parts=fs::absolute(output);parts+=L".frames";need(fs::create_directory(parts),"Raw-frame part directory already exists");
+                SqlRows index;index.columns={"part","first_row","last_row","row_count","sha256"};std::vector<Json> manifest;std::uint64_t exported=0;
+                while(exported<total){
+                    auto count=static_cast<std::size_t>(std::min<std::uint64_t>(framePartRows,total-exported));
+                    auto name="frames_"+std::to_string(index.rows.size()+1)+".xlsx";auto target=parts/wide(name);
+                    auto page=db.streamRows(select+" LIMIT ? OFFSET ?",{Json::number(count),Json::number(exported)},count);
+                    writeNativeWorkbook(target,{{"RawFrames",std::move(page)}});
+                    auto row=Json::record({{"part",Json::string(name)},{"first_row",Json::number(exported+1)},{"last_row",Json::number(exported+count)},{"row_count",Json::number(count)},{"sha256",Json::string(sha256File(target))}});
+                    index.rows.push_back(row);manifest.push_back(row);exported+=count;
+                }
+                need(exported==total,"Raw-frame export count mismatch");
+                writeNewJson(parts/L"index.json",Json::record({{"schema",Json::string("native-raw-frame-parts-v1")},{"rowCount",Json::number(total)},{"parts",Json::list(manifest)}}));
+                sheets.push_back({"RawFrameIndex",std::move(index)});
+            }
+        }else sheets.push_back({"RawFrames",SqlRows{}});
         for(auto row:std::vector<Columns>{{"Artifacts","run_artifacts","run_id, artifact_id"},{"DerivedMetrics","derived_metrics","run_id, metric_id"},{"ScenarioCoverage","scenario_coverage","suite_name, scenario_code, required_method_code"},{"HypothesisChecks","hypothesis_checks","suite_name, hypothesis_id, check_id"},{"UserTasks","user_task_results","task_result_id"}})sheets.push_back({row[0],optionalTable(db,row[1],row[2])});
         SqlRows user;if(exists(db,"user_task_results")){auto cols=db.query("PRAGMA table_info(user_task_results)");std::set<std::string> present;for(auto& r:cols.rows)present.insert(str(r,"name"));bool valid=true;for(auto k:{"method_code","completion_seconds","redo_count","unintended_change_score","satisfaction_score"})valid=valid&&present.count(k);if(valid)user=db.query(R"SQL(SELECT method_code, COUNT(*) AS task_count, AVG(completion_seconds) AS avg_completion_seconds, AVG(redo_count) AS avg_redo_count, AVG(unintended_change_score) AS avg_unintended_change_score, AVG(satisfaction_score) AS avg_satisfaction_score FROM user_task_results GROUP BY method_code ORDER BY method_code)SQL");}sheets.push_back({"UserTaskSummary",user});
         for(auto kv:std::vector<std::pair<std::string,Columns>>{

@@ -50,6 +50,20 @@ NativeSqlite::NativeSqlite(const fs::path& p){need(!p.empty(),"Database path req
 NativeSqlite::~NativeSqlite()=default;
 void NativeSqlite::script(const std::string& sql){char* err=nullptr;auto rc=impl_->exec(impl_->db,sql.c_str(),nullptr,nullptr,&err);std::string msg=err?err:"";if(err)impl_->freeSql(err);if(rc!=OK)throw std::runtime_error("SQL script failed: "+msg);}
 SqlRows NativeSqlite::query(const std::string& sql,const std::vector<Json>& args){Impl::Statement st(*impl_,sql);impl_->bind(st.stmt,args);SqlRows out;for(int i=0;i<impl_->colCount(st.stmt);++i)out.columns.push_back(impl_->colName(st.stmt,i));int rc;while((rc=impl_->step(st.stmt))==ROW){std::map<std::string,Json> j;for(int i=0;i<static_cast<int>(out.columns.size());++i)need(j.emplace(out.columns[i],impl_->value(st.stmt,i)).second,"Duplicate SQL result column");out.rows.push_back(Json::record(j));}need(rc==DONE,std::string("SQL execution failed: ")+impl_->errmsg(impl_->db));return out;}
+SqlRows NativeSqlite::streamRows(const std::string& sql,const std::vector<Json>& args,std::size_t expectedRows){
+    SqlRows out;
+    {Impl::Statement st(*impl_,sql);impl_->bind(st.stmt,args);for(int i=0;i<impl_->colCount(st.stmt);++i)out.columns.push_back(impl_->colName(st.stmt,i));}
+    auto columns=out.columns;out.streamedCount=expectedRows;
+    out.stream=[this,sql,args,columns,expectedRows](const SqlRowVisitor& visitor){
+        Impl::Statement st(*impl_,sql);impl_->bind(st.stmt,args);std::size_t count=0;int rc;
+        while((rc=impl_->step(st.stmt))==ROW){
+            need(count<expectedRows,"Streamed SQL row count exceeded");std::map<std::string,Json> row;
+            for(int i=0;i<static_cast<int>(columns.size());++i)need(row.emplace(columns[i],impl_->value(st.stmt,i)).second,"Duplicate SQL result column");
+            visitor(Json::record(std::move(row)));++count;
+        }
+        need(rc==DONE&&count==expectedRows,"Streamed SQL row count or execution mismatch");
+    };return out;
+}
 std::uint64_t NativeSqlite::insert(const std::string& table,const Json& row,bool ignore){need(row.kind==Json::Kind::Object&&!row.object.empty(),"SQL row object required");std::vector<std::string> cols,marks;std::vector<Json> args;for(auto& kv:row.object){cols.push_back(quoted(kv.first));marks.push_back("?");args.push_back(kv.second);}query("INSERT "+std::string(ignore?"OR IGNORE ":"")+"INTO "+quoted(table)+"("+join(cols,",")+") VALUES("+join(marks,",")+")",args);auto id=impl_->lastId(impl_->db);need(id>=0,"Negative row id");return static_cast<std::uint64_t>(id);}
 void NativeSqlite::insertRows(const std::string& table,const std::vector<Json>& rows){
     if(rows.empty())return;std::vector<std::string> cols,keys,marks;for(auto& kv:rows.front().object){cols.push_back(quoted(kv.first));keys.push_back(kv.first);marks.push_back("?");}need(!keys.empty(),"Empty SQL bulk row");

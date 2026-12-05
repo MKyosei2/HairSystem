@@ -35,7 +35,7 @@ Opt slope(const std::vector<Json>& rows,const char* key,double scale){
     if(p.size()<2)return {};double a=0,b=0;for(auto x:p){a+=x.first;b+=x.second;}a/=p.size();b/=p.size();
     double xx=0,xy=0;for(auto x:p){xx+=(x.first-a)*(x.first-a);xy+=(x.first-a)*(x.second-b);}return xx>0?Opt{xy/xx}:Opt{};
 }
-Json audit(const std::vector<Json>& rows,const Json& cfg){
+Json audit(const std::vector<Json>& rows,const Json& cfg,const Json& process=Json{}){
     auto warm=setting(cfg,"warmup_frames",600),measure=setting(cfg,"measurement_frames",6000);
     if(measure<=0||warm<0)throw std::runtime_error("Invalid hardware measurement frame range");
     auto measured=measurement(rows,warm,warm+measure);
@@ -57,7 +57,26 @@ Json audit(const std::vector<Json>& rows,const Json& cfg){
     constexpr double mib=1048576;
     auto priv=values(rows,"privateBytes",mib),local=values(rows,"dedicatedGpuBytes",mib);
     auto temp=maximum(values(health,"gpuTemperatureC")),range=spread(values(loaded,"gpuTemperatureC")),drop=drawdown(values(loaded,"gpuGraphicsClockMHz"));
-    double denominator=static_cast<double>(std::max<std::size_t>(1,rows.size()));
+    double denominator=static_cast<double>(std::max<std::size_t>(1,rows.size()));double maximumGap=0;
+    auto expectedInterval=num(cfg,"process_sample_interval_ms");
+    auto duration=num(process,"samplingDurationMs"),interval=num(process,"samplingIntervalMs"),recordedCount=num(process,"samplingCount"),recordedPid=num(process,"pid");
+    if(expectedInterval){
+        auto status=process.object.find("status");
+        if(!duration||!interval||!recordedCount||!recordedPid||!pid||*pid!=*recordedPid||*recordedCount!=rows.size()||*interval!=*expectedInterval||*interval<=0||*duration<=0||status==process.object.end()||status->second.scalar!="PASS"||rows.empty())samplingSequence=false;
+        else{
+            // One terminal partial sampling slot may end before the probe is retained.
+            double expected=std::max(1.0,std::ceil(*duration/ *interval)-1);
+            denominator=std::max(denominator,expected);
+            double last=0;
+            for(const auto& row:rows){
+                auto elapsed=num(row,"elapsedMs"),samplePid=num(row,"pid");
+                if(!elapsed||!samplePid||*samplePid!=*recordedPid||*elapsed>*duration){samplingSequence=false;continue;}
+                maximumGap=std::max(maximumGap,*elapsed-last);last=*elapsed;
+            }
+            maximumGap=std::max(maximumGap,*duration-last);
+            if(maximumGap>2.5* *interval)samplingSequence=false;
+        }
+    }
     auto coverage=priv.size()/denominator,gpuCoverage=local.size()/denominator;
     auto peakPrivate=maximum(priv),peakLocal=maximum(local);
     bool sufficient=samplingSequence&&!rows.empty()&&coverage>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&gpuCoverage>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&health.size()/denominator>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&peakPrivate&&peakLocal&&temp&&range&&drop&&loaded.size()>=3;
@@ -65,7 +84,7 @@ Json audit(const std::vector<Json>& rows,const Json& cfg){
     bool stable=sufficient&&*temp<=setting(cfg,"maximum_gpu_temperature_c",88)&&*range<=setting(cfg,"maximum_gpu_temperature_spread_c",12)&&*drop<=setting(cfg,"maximum_gpu_clock_drop_ratio",0.15);
     return Json::record({{"schema",Json::string("hairsystem-cpp-development-hardware-audit-v1")},{"formalEvidence",Json::boolean(false)},
         {"status",Json::string(!sufficient?"INSUFFICIENT_EVIDENCE":!memoryWithin?"MEMORY_LIMIT_EXCEEDED":stable?"OBSERVED_WITHIN_LIMITS":"THERMAL_OR_CLOCK_OUTCOME_MISSED")},
-        {"sampleCount",Json::number(rows.size())},{"sampleSequenceValid",Json::boolean(samplingSequence)},{"sampleCoverage",real(coverage)},{"gpuSampleCoverage",real(gpuCoverage)},
+        {"sampleCount",Json::number(rows.size())},{"sampleSequenceValid",Json::boolean(samplingSequence)},{"expectedSampleDenominator",real(denominator)},{"maximumSamplingGapMs",real(maximumGap)},{"samplingDurationMs",real(duration)},{"sampleCoverage",real(coverage)},{"gpuSampleCoverage",real(gpuCoverage)},
         {"peakProcessPrivateMiB",real(peakPrivate)},{"peakDxgiLocalUsageMiB",real(peakLocal)},{"peakDxgiNonLocalUsageMiB",real(maximum(values(rows,"sharedGpuBytes",mib)))},
         {"gpuTemperatureMaxC",real(temp)},{"gpuTemperatureSpreadC",real(range)},{"gpuClockDropRatio",real(drop)},
         {"gpuHealthSampleCoverage",real(health.size()/denominator)},{"gpuHealthSampleCount",Json::number(loaded.size())},{"gpuHealthMeasurementSampleCount",Json::number(measuredHealth.size())},{"gpuHealthActivityFilterApplied",Json::boolean(activity)},
@@ -75,7 +94,10 @@ Json audit(const std::vector<Json>& rows,const Json& cfg){
         {"gdiObjectCountSlopePerMin",real(slope(measured,"gdiObjectCount",1))},{"userObjectCountSlopePerMin",real(slope(measured,"userObjectCount",1))}});
 }
 }
-Json auditProcessSamples(const fs::path& path,const Json& config){return audit(parseJsonLines(readFile(path)),config);}
+Json auditProcessSamples(const fs::path& path,const Json& config){
+    Json process;if(config.object.count("process_sample_interval_ms"))process=parseJson(readFile(path.parent_path()/L"process.json"));
+    return audit(parseJsonLines(readFile(path)),config,process);
+}
 void hardwareSelfTest(){
     std::vector<Json> a;
     for(unsigned i=0;i<6;++i)a.push_back(Json::record({{"elapsedMs",Json::number(i*3000)},{"privateBytes",Json::number(1024ull*1048576)},{"dedicatedGpuBytes",Json::number(2048ull*1048576)},
@@ -83,6 +105,12 @@ void hardwareSelfTest(){
     auto r=audit(a,parseJson(R"({"warmup_frames":600,"measurement_frames":6000})"));
     if(r.object.at("status").scalar!="OBSERVED_WITHIN_LIMITS"||r.object.at("gpuClockDropRatio").scalar!="0")throw std::runtime_error("Hardware audit self-test");
     if(audit({},Json::record({})).object.at("status").scalar!="INSUFFICIENT_EVIDENCE")throw std::runtime_error("Empty GPU evidence accepted");
+    auto strict=parseJson(R"({"warmup_frames":600,"measurement_frames":6000,"process_sample_interval_ms":3000})");
+    for(auto& row:a)row.object["pid"]=Json::number(123);
+    auto proc=parseJson(R"({"status":"PASS","pid":123,"samplingDurationMs":18000,"samplingIntervalMs":3000,"samplingCount":6})");
+    if(audit(a,strict,proc).object.at("status").scalar!="OBSERVED_WITHIN_LIMITS")throw std::runtime_error("Timed sample fixture rejected");
+    proc.object["samplingDurationMs"]=Json::number(60000);
+    if(audit(a,strict,proc).object.at("status").scalar!="INSUFFICIENT_EVIDENCE")throw std::runtime_error("Lost sampling time accepted");
     a[2].object["elapsedMs"]=a[1].object.at("elapsedMs");
     if(audit(a,Json::record({})).object.at("status").scalar!="INSUFFICIENT_EVIDENCE")throw std::runtime_error("Duplicate sample timestamp accepted");
 }

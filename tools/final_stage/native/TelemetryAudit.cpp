@@ -91,7 +91,7 @@ Json audit(const std::vector<std::vector<std::string>>& csv,const std::vector<Js
         const auto mask=integer(get("availabilityMask"))|integer(get("metricAvailabilityMask"));
         need((mask&requiredMask)==requiredMask,"Required availability missing");
         auto f=numeric(get("frameMilliseconds")),g=numeric(get("gpuHairMilliseconds"));
-        need(f>0&&g>=0,"Invalid frame duration");frame.push_back(f);++gpuCount;if(f>100.0)++over100;
+        need(f>0&&g>=0,"Invalid frame duration");frame.push_back(f);if(mask&(1ull<<2))++gpuCount;if(f>100.0)++over100;
     }
     const auto budget=numeric(scalar(field(cfg,"maximum_p95_frame_ms")));
     auto stats=summarize(frame,1000.0/60.0);

@@ -163,6 +163,7 @@ void validateObservedSettings(const Json& cfg,const Json& settings,const Json& s
         need(req.object.count(kv.first)&&scalarEqual(req.object.at(kv.first),kv.second),"Requested flag differs from case: "+kv.first);
     }
     for(auto k:{"requestedMethodCode","appliedMethodCode"})need(str(settings,k)==method,"Method route mismatch");
+    need(str(summary,"observedMethodCode")==method,"Observed method route mismatch");
     const auto& runtime=get(settings,"observed");
     for(const auto& kv:std::map<std::string,std::string>{{"renderWidth","width"},{"renderHeight","height"},{"displayStrandCount","display_strand_count"},{"guideCount","guide_strand_count"},{"particlesPerGuide","particles_per_guide"},{"solverIterations","solver_iterations"},{"vsync","vsync"},{"presentSyncInterval","present_sync_interval"}})
         need(scalarEqual(get(runtime,kv.first),get(cfg,kv.second)),"Observed workload mismatch: "+kv.first);
