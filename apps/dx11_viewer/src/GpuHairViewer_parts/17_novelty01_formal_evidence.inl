@@ -110,7 +110,7 @@
         N01UnbindCompute(m_context.Get());
     }
 
-    void GpuHairViewer::ExecuteNovelty01DirtyRangePropagation()
+    void GpuHairViewer::ExecuteNovelty01BuildGuideDirtyRanges()
     {
         const N01RuntimePointer runtimePointer = N01FindRuntime(this);
         if (!runtimePointer || !runtimePointer->ready)
@@ -169,6 +169,17 @@
                 N01DispatchGroups(runtime.groupCount, 64u), 1u, 1u);
             N01UnbindCompute(m_context.Get());
         }
+
+    }
+
+    void GpuHairViewer::ExecuteNovelty01DirtyRangePropagation()
+    {
+        const N01RuntimePointer runtimePointer = N01FindRuntime(this);
+        if (!runtimePointer || !runtimePointer->ready)
+            return;
+        Novelty01RuntimeState& runtime = *runtimePointer;
+        // Rebuild after solving, then generate follower/render work once.
+        ExecuteNovelty01BuildGuideDirtyRanges();
 
         {
             ID3D11Buffer* localCb = runtime.constantBuffer.Get();

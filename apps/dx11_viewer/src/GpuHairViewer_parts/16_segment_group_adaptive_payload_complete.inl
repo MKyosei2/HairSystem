@@ -3041,6 +3041,20 @@
             m_context->Dispatch(groups, 1u, 1u);
         };
 
+        // Reuse the already-produced GPU argument table. The list kernels
+        // use compacted ranks; guide-wide kernels keep their direct dispatch.
+        const auto dispatchCompacted = [&](ID3D11ComputeShader* shader, uint32_t offset)
+        {
+            if (shader && runtime.indirectDispatchReady &&
+                (runtime.featureMask & hairgpu::novelty01::Feature_IndirectDispatch) != 0u)
+            {
+                m_context->CSSetShader(shader, nullptr, 0u);
+                m_context->DispatchIndirect(runtime.indirectArguments.Get(), offset);
+            }
+            else
+                dispatch(shader, runtime.groupCount, 64u);
+        };
+
         const std::array<uint32_t, hairgpu::novelty01::kCounterCount>
             zeroCounters = {};
         m_context->UpdateSubresource(
@@ -3416,11 +3430,11 @@
                 runtime.carryNonOptionalPayloadsCS.Get(),
                 runtime.groupCount,
                 64u);
-            N01UnbindCompute(m_context.Get());
-            updateConstants(0u, 0u, 0u);
-            bindMode2(runtime.payloadReadIndex, nextPayloadIndex);
         }
-        dispatch(runtime.remapPayloadCS.Get(), runtime.groupCount, 64u);
+        else
+        {
+            dispatchCompacted(runtime.remapPayloadCS.Get(), 0u);
+        }
         N01UnbindCompute(m_context.Get());
         ExecuteNovelty01PostCompactionLifecycle();
 
@@ -3517,7 +3531,7 @@
         BeginGpuPassTiming(GpuPassId::StaticTransform);
         updateConstants(0u, 0u, 0u);
         bindMode2(runtime.payloadReadIndex, nextPayloadIndex);
-        dispatch(runtime.applyStaticCS.Get(), runtime.groupCount, 64u);
+        dispatchCompacted(runtime.applyStaticCS.Get(), 12u);
         N01UnbindCompute(m_context.Get());
         EndGpuPassTiming(GpuPassId::StaticTransform);
 
@@ -3546,7 +3560,9 @@
             m_context->CSSetUnorderedAccessViews(0u, 8u, uavs, nullptr);
         };
 
-        ExecuteNovelty01DirtyRangePropagation();
+        // The guide solver consumes guide ranges only. Follower/render
+        // intervals and their counters are generated once, after repair.
+        ExecuteNovelty01BuildGuideDirtyRanges();
 
         BeginGpuPassTiming(GpuPassId::DynamicSolve);
         const bool useBaselineEquivalentGuideSolve =
@@ -3620,7 +3636,7 @@
 
                     updateConstants(0u, iteration, 0u);
                     bindMode3();
-                    dispatch(runtime.selfCollisionCS.Get(), runtime.groupCount, 64u);
+                    dispatchCompacted(runtime.selfCollisionCS.Get(), 0u);
                     N01UnbindCompute(m_context.Get());
                 }
             }
@@ -3637,7 +3653,7 @@
         {
             updateConstants(0u, 0u, 0u);
             bindMode3();
-            dispatch(runtime.integrateDynamicCS.Get(), runtime.groupCount, 64u);
+            dispatchCompacted(runtime.integrateDynamicCS.Get(), 0u);
             N01UnbindCompute(m_context.Get());
 
             const uint32_t iterations = std::max<uint32_t>(
@@ -3649,19 +3665,19 @@
                 {
                     updateConstants(0u, iteration, phase);
                     bindMode3();
-                    dispatch(runtime.distanceConstraintCS.Get(), runtime.groupCount, 64u);
+                    dispatchCompacted(runtime.distanceConstraintCS.Get(), 0u);
                     N01UnbindCompute(m_context.Get());
                 }
                 for (uint32_t phase = 0u; phase < 3u; ++phase)
                 {
                     updateConstants(0u, iteration, phase);
                     bindMode3();
-                    dispatch(runtime.bendConstraintCS.Get(), runtime.groupCount, 64u);
+                    dispatchCompacted(runtime.bendConstraintCS.Get(), 0u);
                     N01UnbindCompute(m_context.Get());
                 }
                 updateConstants(0u, iteration, 0u);
                 bindMode3();
-                dispatch(runtime.collisionCS.Get(), runtime.groupCount, 64u);
+                dispatchCompacted(runtime.collisionCS.Get(), 0u);
                 N01UnbindCompute(m_context.Get());
             }
         }
@@ -3699,7 +3715,7 @@
         BeginGpuPassTiming(GpuPassId::VelocityRecovery);
         updateConstants(0u, 0u, 0u);
         bindMode3();
-        dispatch(runtime.velocityRecoveryCS.Get(), runtime.groupCount, 64u);
+        dispatchCompacted(runtime.velocityRecoveryCS.Get(), 0u);
         N01UnbindCompute(m_context.Get());
         EndGpuPassTiming(GpuPassId::VelocityRecovery);
 
@@ -3708,7 +3724,7 @@
         {
             updateConstants(0u, 0u, repairPhase);
             bindMode2(runtime.payloadReadIndex, nextPayloadIndex);
-            dispatch(runtime.repairCS.Get(), runtime.groupCount, 64u);
+            dispatchCompacted(runtime.repairCS.Get(), 24u);
             N01UnbindCompute(m_context.Get());
         }
         EndGpuPassTiming(GpuPassId::RepairSolve);
@@ -3869,7 +3885,7 @@
         {
             updateConstants(0u, 0u, 0u);
             bindMode2(runtime.payloadReadIndex, nextPayloadIndex);
-            dispatch(runtime.shadowValidateCS.Get(), runtime.groupCount, 64u);
+            dispatchCompacted(runtime.shadowValidateCS.Get(), 12u);
             N01UnbindCompute(m_context.Get());
         }
         EndGpuPassTiming(GpuPassId::CacheUpdate);

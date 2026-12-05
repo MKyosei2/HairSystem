@@ -168,3 +168,17 @@ adds a provisional 120-frame deadline and detects observed subsequent relapse;
 post-confirmation support requires five or more observed partial samples and
 90% coverage. These new criteria are proposals fixed before confirmation,
 not historical results or proof of leak-free/geometry-correct execution.
+
+## Performance-preserving scheduling refactor
+
+The pre-solve range pass now builds only the guide ranges consumed by the
+solver. Follower/render intervals are produced once after repair, eliminating
+an unused pre-solve follower pass and duplicate range counters. Existing
+GPU-generated indirect arguments dispatch the compacted dynamic/static/repair
+lists rather than launching groupCount threads for each list kernel. The
+non-optional arm skips a remap dispatch that was guaranteed to return. The
+clean-block shortcut tests cheap eligibility before loading endpoint data.
+The safety predicates, equation/iteration counts, strict admission readbacks,
+reference instrumentation and direct-dispatch ablation remain intact. This
+changes workload submission and accounting, not proof of speedup; rebuild,
+re-run quality gates and time paired runs on the same commit.

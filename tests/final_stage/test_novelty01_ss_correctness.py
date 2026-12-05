@@ -14,7 +14,7 @@ def section(begin, end):
 class SSCorrectness(unittest.TestCase):
     def test_cached_reuse_requires_current_certificate(self):
         body = section("N01DescribeClassifyCS", "N01FinalizeBlocksCS")
-        guard = body.split("const bool cachedCertificateCurrent =", 1)[1].split("uint4 cachedFlags", 1)[0]
+        guard = body.split("const bool shortcutEligible =", 1)[1].split("uint4 cachedFlags", 1)[0]
         for field in ("rootTransformVersion", "topologyVersion", "forceVersion",
                       "colliderVersion", "editVersion", "dependencyVersion"):
             self.assertIn("extension." + field, guard)
@@ -25,6 +25,18 @@ class SSCorrectness(unittest.TestCase):
                       "cachedCertificateCurrent)", "(gRuntimeFlags & (1u << 7u)) == 0u"):
             self.assertIn(check, guard)
         self.assertIn("N01Finite3(previousStart)", body)
+
+    def test_work_is_dispatched_only_for_compacted_lists(self):
+        for name, offset in (("remapPayloadCS",0),("applyStaticCS",12),
+                             ("repairCS",24),("velocityRecoveryCS",0),("shadowValidateCS",12)):
+            self.assertIn(f"dispatchCompacted(runtime.{name}.Get(), {offset}u)", HOST)
+        self.assertIn("dispatch(shader, runtime.groupCount, 64u)", HOST)
+        self.assertIn("ExecuteNovelty01BuildGuideDirtyRanges();", HOST)
+        self.assertEqual(HOST.count("ExecuteNovelty01DirtyRangePropagation();"), 1)
+        lifecycle = (ROOT / "apps/dx11_viewer/src/GpuHairViewer_parts/17_novelty01_formal_evidence.inl").read_text(encoding="utf-8")
+        guide_only = lifecycle.split("void GpuHairViewer::ExecuteNovelty01BuildGuideDirtyRanges()",1)[1].split("void GpuHairViewer::ExecuteNovelty01DirtyRangePropagation()",1)[0]
+        self.assertNotIn("propagateFollowerRenderRangesCS", guide_only)
+        self.assertIn("buildGuideDirtyRangesCS", guide_only)
 
     def test_cache_rebuild_and_expiration(self):
         classify = section("N01DescribeClassifyCS", "N01FinalizeBlocksCS")

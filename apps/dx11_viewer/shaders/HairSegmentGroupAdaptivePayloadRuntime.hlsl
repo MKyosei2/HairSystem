@@ -969,53 +969,59 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const bool forcedDynamicFloor = (gScenarioFlags & 256u) != 0u && groupIndex < gScenarioTargetGroup;
     // A clean block is only a hint. A reuse certificate must still match
     // the individual group's versions and must not have expired.
-    const bool cachedCertificateCurrent =
-        core.state == N01_STATE_STATIC_REUSE &&
-        N01FeatureEnabled(N01_FEATURE_STATIC_CACHE) &&
-        cache.valid != 0u && (core.flags & N01_CORE_CACHE_VALID) != 0u &&
-        cache.topologyVersion == gTopologyVersion &&
-        cache.rootTransformVersion == gRootTransformVersion &&
-        extension.rootTransformVersion == gRootTransformVersion &&
-        extension.topologyVersion == gTopologyVersion &&
-        extension.forceVersion == gForceVersion &&
-        extension.colliderVersion == gColliderVersion &&
-        extension.editVersion == gEditVersion &&
-        extension.dependencyVersion == gDependencyVersion &&
-        cache.sourceFrame <= gFrameIndex &&
-        gFrameIndex - cache.sourceFrame <= gDescriptorMaximumAge &&
-        extension.lastValidatedFrame <= gFrameIndex &&
-        gFrameIndex - extension.lastValidatedFrame <= gDescriptorMaximumAge &&
-        N01Finite3(cache.rootLocalEnd) &&
-        N01Finite3(cache.previousRootLocalEnd) &&
-        N01Finite3(N01CurrentPositions[core.startPointIndex].xyz) &&
-        N01Finite3(N01CurrentPositions[core.endPointIndex].xyz) &&
-        N01Finite3(N01PreviousPositions[core.startPointIndex].xyz) &&
-        N01Finite3(N01PreviousPositions[core.endPointIndex].xyz);
-    if (!forcedDynamicFloor && (gRuntimeFlags & (1u << 7u)) == 0u &&
+    // Cheap metadata checks first; avoid loading four position records
+    // for groups that cannot take the clean-block shortcut anyway.
+    const bool shortcutEligible = !forcedDynamicFloor &&
+        (gRuntimeFlags & (1u << 7u)) == 0u &&
         N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) &&
-        block.validFlags == 1u && block.dirtyFlags == 0u && core.dirtyFlags == 0u &&
-        cachedCertificateCurrent)
+        block.validFlags == 1u && block.dirtyFlags == 0u && core.dirtyFlags == 0u;
+    if (shortcutEligible)
     {
-        uint4 cachedFlags = uint4(0u, 0u, 0u, 0u);
-        if (core.state == N01_STATE_REPAIR ||
-            core.state == N01_STATE_INVALID)
+        const bool cachedCertificateCurrent =
+            core.state == N01_STATE_STATIC_REUSE &&
+            N01FeatureEnabled(N01_FEATURE_STATIC_CACHE) &&
+            cache.valid != 0u && (core.flags & N01_CORE_CACHE_VALID) != 0u &&
+            cache.topologyVersion == gTopologyVersion &&
+            cache.rootTransformVersion == gRootTransformVersion &&
+            extension.rootTransformVersion == gRootTransformVersion &&
+            extension.topologyVersion == gTopologyVersion &&
+            extension.forceVersion == gForceVersion &&
+            extension.colliderVersion == gColliderVersion &&
+            extension.editVersion == gEditVersion &&
+            extension.dependencyVersion == gDependencyVersion &&
+            cache.sourceFrame <= gFrameIndex &&
+            gFrameIndex - cache.sourceFrame <= gDescriptorMaximumAge &&
+            extension.lastValidatedFrame <= gFrameIndex &&
+            gFrameIndex - extension.lastValidatedFrame <= gDescriptorMaximumAge &&
+            N01Finite3(cache.rootLocalEnd) &&
+            N01Finite3(cache.previousRootLocalEnd) &&
+            N01Finite3(N01CurrentPositions[core.startPointIndex].xyz) &&
+            N01Finite3(N01CurrentPositions[core.endPointIndex].xyz) &&
+            N01Finite3(N01PreviousPositions[core.startPointIndex].xyz) &&
+            N01Finite3(N01PreviousPositions[core.endPointIndex].xyz);
+        if (cachedCertificateCurrent)
         {
-            cachedFlags.z = 1u;
-            cachedFlags.w = core.state == N01_STATE_INVALID ? 1u : 0u;
+            uint4 cachedFlags = uint4(0u, 0u, 0u, 0u);
+            if (core.state == N01_STATE_REPAIR ||
+                core.state == N01_STATE_INVALID)
+            {
+                cachedFlags.z = 1u;
+                cachedFlags.w = core.state == N01_STATE_INVALID ? 1u : 0u;
+            }
+            else if (core.state <= N01_STATE_STATIC_TRANSFORM)
+            {
+                cachedFlags.y = 1u;
+                N01CounterAdd(N01_COUNTER_CACHE_HITS, 1u);
+            }
+            else
+            {
+                cachedFlags.x = 1u;
+            }
+            descriptor.candidateState = core.state;
+            N01Descriptors[groupIndex] = descriptor;
+            N01Flags[groupIndex] = cachedFlags;
+            return;
         }
-        else if (core.state <= N01_STATE_STATIC_TRANSFORM)
-        {
-            cachedFlags.y = 1u;
-            N01CounterAdd(N01_COUNTER_CACHE_HITS, 1u);
-        }
-        else
-        {
-            cachedFlags.x = 1u;
-        }
-        descriptor.candidateState = core.state;
-        N01Descriptors[groupIndex] = descriptor;
-        N01Flags[groupIndex] = cachedFlags;
-        return;
     }
 
     const float3 start = N01CurrentPositions[core.startPointIndex].xyz;
