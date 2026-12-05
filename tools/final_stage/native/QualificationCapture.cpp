@@ -55,6 +55,8 @@ void captureDevelopmentQualification(const fs::path& repoInput,const fs::path& s
             auto base=session/L"development_runs"/L"qualification"/wide(stage)/wide(id);
             auto result=parseJson(readFile(base/L"run_result.json"));
             need(str(result,"status")=="CAPTURED_PENDING_FULL_VALIDATION","Unexpected run status");
+            auto health=str(result,"hardwareStatus");
+            need(health=="OBSERVED_WITHIN_LIMITS"||health=="THERMAL_OR_CLOCK_OUTCOME_MISSED","Qualification resource evidence missing or memory limit exceeded");
             captures.push_back(Json::record({{"runKey",Json::string(key)},{"resultSha256",Json::string(sha256File(base/L"run_result.json"))},
                 {"p95FrameMilliseconds",result.object.at("p95FrameMilliseconds")},{"p95ThresholdPassed",result.object.at("p95ThresholdPassed")}}));
             if(isThermal&&str(run,"stageRunOrder")=="1"){

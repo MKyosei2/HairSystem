@@ -109,7 +109,18 @@ try {
             Invoke-Checked $exe @('--capture-development-qualification',$Repo,$Session,$git,$NvidiaSmiExe)
         }
         'CheckPrepared' {
-            Invoke-Checked $exe @('--check-development-ready',$Repo,$Session)
+            $ready = @(& $exe '--check-development-ready' $Repo $Session)
+            if ($LASTEXITCODE -ne 0) { throw 'Native readiness verification failed.' }
+            $record = ($ready | Out-String | ConvertFrom-Json)
+            if ($record.status -ne 'DEVELOPMENT_READY_FOR_DIAGNOSTIC_MATRIX' -or $record.formalEvidence -ne $false) { throw 'Unexpected readiness classification.' }
+            $readyPath = Join-Path $Session 'development_preparation_ready.json'
+            if (Test-Path -LiteralPath $readyPath) {
+                $previous = Get-Content -LiteralPath $readyPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                foreach($key in @('status','formalEvidence','commit','sessionId','preparationSha256','qualificationSha256','qualificationRunCount')) {
+                    if ([string]$previous.$key -cne [string]$record.$key) { throw "Readiness identity changed: $key" }
+                }
+            } else { [IO.File]::WriteAllText($readyPath,($record | ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false))) }
+            Write-Host "DEVELOPMENT_READY_FOR_DIAGNOSTIC_MATRIX: $readyPath"
         }
         'Matrix' {
             Invoke-Checked $exe @('--check-development-ready',$Repo,$Session)

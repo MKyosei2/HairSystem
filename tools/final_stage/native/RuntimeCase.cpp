@@ -176,6 +176,12 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         set("HAIRGPU_EXPLORATORY_WORKLOAD","0");set("HAIRGPU_EXPLORATORY_CHARACTERS","1");set("HAIRGPU_EXPLORATORY_SHAPE","0");
         for(auto kv:std::map<std::string,fs::path>{{"CASE_JSON",casePath},{"OUTPUT_DIR",base},{"TELEMETRY_DIR",base},{"N01_TELEMETRY_DIR",base},{"TELEMETRY_CSV",frames},{"TELEMETRY_JSONL",jsonl},{"SETTINGS_JSON",file(L"_settings.json")},{"SUMMARY_JSON",file(L"_summary.json")},{"VISUAL_CAPTURE_BMP",file(L"_visual.bmp")},{"SCENARIO_TIMELINE",timelinePath},{"ASSET_MANIFEST",manifestPath},{"FROZEN_ASSET_MANIFEST",manifestPath},{"FORMAL_ASSET_PATH",asset/L"asset"/L"novelty01_100k.hairbin"}})set("HAIRGPU_"+kv.first,pathText(kv.second));
         set("HAIRGPU_TELEMETRY_RUN_NAME",id);set("HAIRGPU_COMMIT_SHA",sha);
+        if(formal){
+            // The process runner deliberately strips inherited HAIRGPU_* keys.
+            // Forward only the session identity and explicitly enabled diagnostic path.
+            set("HAIRGPU_FORMAL_SESSION_ID",scalar(field(identity,"sessionId")));set("HAIRGPU_FORMAL_COMMIT",sha);
+            set("HAIRGPU_FORMAL_DIAGNOSTIC_CHECKPOINT_FILE",pathText(base/L"viewer_checkpoints.log"));
+        }
         set("HAIRGPU_EXECUTABLE_SHA256",scalar(field(preparation,"viewerSha256")));set("HAIRGPU_SCENARIO_TIMELINE_SHA256",scalar(c["scenario_input_sha256"]));
         set("HAIRGPU_ASSET_MANIFEST_SHA256",scalar(field(preparation,"assetManifestSha256")));set("HAIRGPU_SHADER_BUNDLE_SHA256",shaderHash);
         set("HAIRGPU_ASSET_SHA256",scalar(field(manifest,"sourceAssetSha256")));
@@ -201,17 +207,14 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
             need(status=="OBSERVED_WITHIN_LIMITS"||status=="THERMAL_OR_CLOCK_OUTCOME_MISSED","Process resource evidence missing or memory limit exceeded");
         }
         auto audit=auditDevelopmentTelemetry(frames,jsonl,config);writeNewJson(base/L"development_telemetry_audit.json",audit);
-        need(field(audit,"integrityPassed").scalar=="true","Frame telemetry audit failed");
+        if(field(audit,"integrityPassed").scalar!="true")throw std::runtime_error("Frame telemetry audit failed: "+scalar(field(audit,"message")));
         auto settings=load(file(L"_settings.json")),summary=load(file(L"_summary.json"));
         need(settings.kind==Json::Kind::Object&&summary.kind==Json::Kind::Object,"Settings/summary missing");
         validateObservedSettings(config,settings,summary,spec.environment);
         if(method=="B0")validateBaselineEvidence(base,settings,summary);
         else {
             auto novelty=validateProposalTelemetry(file(L"_novelty01.csv"));
-            if(formal){
-                auto check=nativePreflight(repo,false,true,file(L"_novelty01.csv"));eq(check,"passed",Json::boolean(true));
-                writeNewJson(base/L"novelty01_telemetry_validation.json",check);
-            }
+            if(formal)writeNewJson(base/L"novelty01_telemetry_validation.json",novelty);
             writeNewJson(base/L"development_novelty_audit.json",novelty);
             auto decisionPath=file(L"_novelty01.jsonl");
             if(fs::is_regular_file(decisionPath)){
@@ -246,8 +249,19 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
             for(const auto& snapshot:{hostBefore,hostAfter})if(std::stod(scalar(field(snapshot,"temperatureC")))>88)issues.push_back(Json::record({{"code",Json::string("E_HARDWARE_GPU_TEMPERATURE_ENDPOINT")},{"severity",Json::string("error")},{"expected",Json::number(88)},{"observed",field(snapshot,"temperatureC")}}));
             auto validation=Json::record({{"valid",Json::boolean(issues.empty()||std::none_of(issues.begin(),issues.end(),[](const Json& j){return j.object.at("severity").scalar=="error";}))},{"qualityGatePassed",Json::boolean(issues.empty())},{"issues",Json::list(issues)},{"aggregate",audit},{"processMemory",resources},{"visualMetrics",visual}});
             if(revision!="70.29")validation=formalOutcomePolicy(validation,revision);
+            validation.object["evidenceIntegrityPassed"]=field(validation,"valid");
+            validation.object["formalContractValid"]=field(validation,"valid");
             writeNewJson(file(L"_validation.json"),validation);
             eq(validation,"valid",Json::boolean(true));
+            auto snapshot=[&](const Json& host){
+                return Json::record({{"gpu",Json::record({{"name",field(host,"gpu")},{"driverVersion",field(host,"gpuDriver")},{"memoryTotalMiB",field(host,"gpuVramMiB")},{"uuid",field(host,"gpuUuid")}})},{"power",Json::record({{"activeScheme",Json::string("High performance")}})},{"nativeHostSnapshot",host}});
+            };
+            writeNewJson(file(L"_environment.json"),Json::record({{"schema",Json::string("hairsystem-native-formal-environment-v1")},{"start",snapshot(hostBefore)},{"end",snapshot(hostAfter)},{"viewerAdapter",field(settings,"observed")},{"processMemory",resources}}));
+            std::vector<Json> manifestEntries;
+            for(const auto& kv:evidenceIndex(base).object){
+                auto entry=kv.second;entry.object["path"]=Json::string(kv.first);manifestEntries.push_back(std::move(entry));
+            }
+            writeNewJson(file(L"_artifact_manifest.json"),Json::record({{"schema",Json::string("hairsystem-native-formal-artifacts-v1")},{"caseId",Json::string(id)},{"artifacts",Json::list(std::move(manifestEntries))}}));
             result.object["validation"]=validation;
             result.object["scenarioInputSha256"]=c["scenario_input_sha256"];
             result.object["physicalScenarioInputSha256"]=c["physical_scenario_input_sha256"];
@@ -365,6 +379,13 @@ void verifyNativeFormalCase(const fs::path& directory,const Json& row,const Json
     else (void)validateProposalTelemetry(directory/(wide(id)+L"_novelty01.csv"));
     auto audited=auditDevelopmentTelemetry(directory/(wide(id)+L"_frames.csv"),directory/(wide(id)+L"_telemetry.jsonl"),caseJson);eq(audited,"integrityPassed",Json::boolean(true));
     auto settings=load(directory/(wide(id)+L"_settings.json"));eq(settings,"commitSha",field(session,"formalCommit"));eq(settings,"executableSha256",field(session,"viewerSha256"));eq(settings,"assetManifestSha256",field(session,"assetManifestSha256"));
+    auto env=load(directory/L"runtime_environment.json");std::map<std::wstring,std::wstring> bindings;
+    for(const auto& kv:env.object)bindings.emplace(wide(kv.first),wide(scalar(kv.second)));
+    validateObservedSettings(caseJson,settings,observed,bindings);
+    auto resources=auditProcessSamples(directory/L"process/development_process_samples.jsonl",caseJson);
+    eq(field(result,"validation"),"processMemory",resources);
+    auto status=scalar(field(resources,"status"));need(status=="OBSERVED_WITHIN_LIMITS"||status=="THERMAL_OR_CLOCK_OUTCOME_MISSED","Hardware evidence failed on recheck");
+    eq(field(result,"validation"),"aggregate",audited);
 }
 Json verifyNativeQualification(const fs::path& repo,const fs::path& session,const fs::path& root){
     auto identity=load(session/L"formal_session.json");

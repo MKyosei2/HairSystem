@@ -10,6 +10,8 @@ param(
     [switch]$ValidateOnly,
     [switch]$PrepareOnly,
     [switch]$ResumePrepared,
+    [switch]$RetryQualification,
+    [switch]$SyncMain,
     [switch]$NativeDevelopment,
     [string]$SigningThumbprint
 )
@@ -21,6 +23,7 @@ $ProgressPreference = "SilentlyContinue"
 # Explicitly select the native path before the historical main-only orchestrator
 # performs host setup or any Git checkout. Never silently certify development data.
 if ($NativeDevelopment) {
+    if ($RetryQualification -or $SyncMain) { throw 'Use the native migration launcher for development recovery; no main sync is performed.' }
     $nativeStage = if($ValidateOnly){'Validate'}elseif($PrepareOnly){'PrepareOnly'}elseif($ResumePrepared){'Matrix'}else{'RunAll'}
     & (Join-Path $PSScriptRoot 'Invoke-NativeMigrationEntry.ps1') -Repo $Repo -OutputRoot $OutputRoot -ExpectedCommit $ExpectedCommit -SessionId $SessionId -SigningThumbprint $SigningThumbprint -Stage $nativeStage
     return
@@ -575,6 +578,9 @@ Assert-PowerShell51
 if (($PrepareOnly -and $ResumePrepared) -or ($ValidateOnly -and ($PrepareOnly -or $ResumePrepared))) {
     throw "ValidateOnly, PrepareOnly and ResumePrepared are mutually exclusive."
 }
+if ($RetryQualification -and (-not $PrepareOnly -or $ResumePrepared -or $ValidateOnly -or [string]::IsNullOrWhiteSpace($SessionId))) {
+    throw "RetryQualification requires -PrepareOnly and the exact existing SessionId."
+}
 if ($ResumePrepared -and [string]::IsNullOrWhiteSpace($SessionId)) {
     throw "ResumePrepared requires the exact prepared SessionId."
 }
@@ -614,9 +620,13 @@ if ($null -eq (Get-Command git.exe -ErrorAction SilentlyContinue)) {
     throw "git.exe was not found."
 }
 
-Invoke-NativeChecked -FilePath "git.exe" -Arguments @("-C", $Repo, "fetch", "origin", "--prune") -Label "Fetch origin"
-Invoke-NativeChecked -FilePath "git.exe" -Arguments @("-C", $Repo, "checkout", "main") -Label "Checkout main"
-Invoke-NativeChecked -FilePath "git.exe" -Arguments @("-C", $Repo, "pull", "--ff-only", "origin", "main") -Label "Fast-forward main"
+# Source sync is explicit and never part of a qualification retry or resume.
+if ($SyncMain) {
+    if ($ResumePrepared -or $RetryQualification) { throw "Do not synchronize source during a pinned-session resume." }
+    Invoke-NativeChecked -FilePath "git.exe" -Arguments @("-C", $Repo, "fetch", "origin", "--prune") -Label "Fetch origin"
+    Invoke-NativeChecked -FilePath "git.exe" -Arguments @("-C", $Repo, "checkout", "main") -Label "Checkout main"
+    Invoke-NativeChecked -FilePath "git.exe" -Arguments @("-C", $Repo, "pull", "--ff-only", "origin", "main") -Label "Fast-forward main"
+}
 $repoState = Assert-RepositoryState
 Write-Host "Formal commit: $($repoState.Head)" -ForegroundColor Green
 
@@ -629,7 +639,25 @@ if ($SessionId -notmatch "^[A-Za-z0-9_.-]+$") {
     throw "SessionId contains unsupported characters: $SessionId"
 }
 $SessionDirectory = Join-Path (Join-Path $OutputRoot "sessions") $SessionId
-if ($ResumePrepared) {
+if ($RetryQualification) {
+    $existing = Read-JsonFile -Path (Join-Path $SessionDirectory "formal_session.json")
+    if ([string]$existing.formalCommit -cne $ExpectedCommit -or [string]$existing.formalRevision -ne $FormalRevision -or [string]$existing.status -ne "ASSET_FROZEN" -or (@($existing.completedStages) -join ',') -ne 'Prepare,Asset') { throw "Retry requires an intact frozen session with no formal measurement." }
+    Assert-WindowGuardCount -ExpectedCount 0
+    $qualificationRoot = Join-Path (Join-Path $OutputRoot 'qualification') $SessionId
+    if (Test-Path -LiteralPath (Join-Path $qualificationRoot 'preparation_ready.json')) { throw 'Readiness already recorded; use ResumePrepared.' }
+    $retryRoot = Join-Path (Join-Path $OutputRoot 'qualification_attempts') $SessionId
+    New-Item -ItemType Directory -Path $retryRoot -Force | Out-Null
+    if (Test-Path -LiteralPath $qualificationRoot) {
+        $previous = Join-Path $retryRoot ((Get-Date -Format 'yyyyMMdd_HHmmss_fff')+'_'+[guid]::NewGuid().ToString('N'))
+        Move-Item -LiteralPath $qualificationRoot -Destination $previous -ErrorAction Stop
+        Write-Host "Prior qualification attempt retained: $previous"
+    }
+    Assert-IdleMeasurementHost -Label "qualification retry"
+    Invoke-FormalStage -Stage "Qualification"
+    Assert-PreparedReadiness
+    return
+}
+elseif ($ResumePrepared) {
     Assert-PreparedReadiness
 }
 else {
@@ -657,12 +685,10 @@ if ($prepared.formalSmokeIncluded -ne $false) {
 Approve-HardwareProfile
 Invoke-FormalStage -Stage "Asset"
 Assert-WindowGuardCount -ExpectedCount 0
-if ($PrepareOnly) {
-    Assert-IdleMeasurementHost -Label "qualification"
-    Invoke-FormalStage -Stage "Qualification"
-    Assert-PreparedReadiness
-    return
-}
+Assert-IdleMeasurementHost -Label "qualification"
+Invoke-FormalStage -Stage "Qualification"
+Assert-PreparedReadiness
+if ($PrepareOnly) { return }
 }
 
 Assert-IdleMeasurementHost -Label "formal"

@@ -242,6 +242,7 @@ int wmain(int argc,wchar_t** argv) {
         if(argc==3&&std::wstring_view(argv[1])==L"--legacy-gate-aliases"){std::cout<<dumpJson(legacyGateAliases(parseJson(readFile(argv[2]))))<<"\n";return 0;}
         if(argc==4&&std::wstring_view(argv[1])==L"--legacy-gate-replay"){std::cout<<dumpJson(legacyGateReplay(parseJson(readFile(argv[2])),argv[3]))<<"\n";return 0;}
         if(argc==5&&std::wstring_view(argv[1])==L"--completion-gate")return completionGate(argv[2],argv[3],utf8(argv[4]));
+        if(argc==5&&std::wstring_view(argv[1])==L"--export-native-formal-database"){exportNativeFormalDatabase(argv[2],argv[3],argv[4]);return 0;}
         if(argc==4&&std::wstring_view(argv[1])==L"--final-database-self-test"){finalDatabaseSelfTest(argv[2],argv[3]);return 0;}
         if(argc==4&&std::wstring_view(argv[1])==L"--final-workbook"){finalWorkbookExport(argv[2],argv[3]);return 0;}
         if(argc==4&&std::wstring_view(argv[1])==L"--formal-outcome-policy"){std::cout<<dumpJson(formalOutcomePolicy(parseJson(readFile(argv[2])),utf8(argv[3])))<<"\n";return 0;}

@@ -178,6 +178,11 @@ void validateObservedSettings(const Json& cfg,const Json& settings,const Json& s
         for(auto kv:std::map<std::string,std::string>{{"actualRenderWidth","width"},{"actualRenderHeight","height"},{"actualDisplayStrandCount","display_strand_count"}})need(scalarEqual(get(summary,kv.first),get(cfg,kv.second)),"Summary runtime mismatch: "+kv.first);
         for(auto kv:std::map<std::string,std::string>{{"caseId","case_id"},{"scenario","scenario"},{"seed","seed"},{"repetitionIndex","repetition_index"},{"warmupFrames","warmup_frames"},{"measurementFrames","measurement_frames"},{"fixedTimeStepSeconds","fixed_timestep_seconds"}})need(scalarEqual(get(settings,kv.first),get(cfg,kv.second)),"Settings case mismatch: "+kv.first);
         need(str(settings,"methodFlagsMatched")=="true"&&str(settings,"realMeasurement")=="true"&&str(summary,"realMeasurement")=="true"&&str(summary,"status")=="complete_valid"&&str(summary,"gpuTimingUnresolvedFrameCount")=="0","Real measurement or GPU query integrity failed");
+        auto gpu=str(runtime,"gpuName");need(gpu=="NVIDIA GeForce RTX 4070 Ti SUPER"||gpu=="GeForce RTX 4070 Ti SUPER","Observed Viewer GPU differs from formal host");
+        need(str(summary,"gpuName")==gpu&&str(summary,"formalAssetLoaded")=="true"&&str(summary,"assetFrozen")=="true","Observed GPU or frozen asset mismatch");
+        for(auto kv:std::map<std::string,std::wstring>{{"formalAssetSha256",L"HAIRGPU_FORMAL_ASSET_SHA256"},{"formalTopologySha256",L"HAIRGPU_FORMAL_TOPOLOGY_SHA256"},{"generatorSettingsSha256",L"HAIRGPU_GENERATOR_SETTINGS_SHA256"}})
+            need(str(summary,kv.first)==utf8(env.at(kv.second)),"Observed frozen member mismatch: "+kv.first);
+        need(str(summary,"scenarioAssertionFailureCount")=="0","Viewer scenario assertion failed");
     }
 }
 Json evidenceIndex(const fs::path& directory){

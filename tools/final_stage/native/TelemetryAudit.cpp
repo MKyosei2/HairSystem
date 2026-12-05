@@ -7,8 +7,8 @@
 #include <algorithm>
 namespace experiment {
 namespace {
-void need(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
-const Json& field(const Json& v,const std::string& k){need(v.kind==Json::Kind::Object&&v.object.count(k)==1,"Missing telemetry field");return v.object.at(k);}
+void need(bool ok,const std::string& why){if(!ok)throw std::runtime_error(why);}
+const Json& field(const Json& v,const std::string& k){need(v.kind==Json::Kind::Object&&v.object.count(k)==1,"Missing telemetry field: "+k);return v.object.at(k);}
 std::string scalar(const Json& j){
     if(j.kind==Json::Kind::Number||j.kind==Json::Kind::String||j.kind==Json::Kind::Bool)return j.scalar;
     throw std::runtime_error("Non-scalar telemetry field");
@@ -58,13 +58,29 @@ Json audit(const std::vector<std::vector<std::string>>& csv,const std::vector<Js
         need(it->second.kind==Json::Kind::Array,"Invalid required availability list");
         for(const auto& v:it->second.array)requiredMask|=1ull<<availability.at(scalar(v));
     }
-    for(const auto& k:required)need(columns.count(k)==1,"Required CSV header absent");
+    for(const auto& k:required)need(columns.count(k)==1,"Required CSV header absent: "+k);
+    const std::map<std::string,unsigned> nullableCounters={{"falseStaticCount",12},{"collisionMissCount",6},{"repairSuccessCount",8}};
     auto first=integer(scalar(field(rows.front(),"sourceFrameIndex")));
     need(first<=std::numeric_limits<std::uint64_t>::max()-rows.size(),"Frame index overflow");
     std::vector<double> frame;std::size_t gpuCount=0,over100=0;
     for(std::size_t i=0;i<rows.size();++i){
         const auto& r=rows[i];const auto& c=csv[i+1];need(c.size()==columns.size(),"CSV row width mismatch");
-        for(const auto& key:required)need(parity(c[columns.at(key)],field(r,key)),"CSV/JSONL parity mismatch");
+        auto metricMask=integer(scalar(field(r,"metricAvailabilityMask")));
+        for(const auto& key:required){
+            const auto& right=field(r,key);const auto& left=c[columns.at(key)];
+            auto n=nullableCounters.find(key);
+            if(n!=nullableCounters.end()){
+                bool available=(metricMask&(1ull<<n->second))!=0;
+                if(!available){
+                    need(right.kind==Json::Kind::Null,"Unavailable counter must be null in JSONL: "+key);
+                    // CSV exposes the raw counter; never count it as a measured value.
+                    if(!left.empty()&&left!="null")(void)integer(left);
+                    continue;
+                }
+                need(right.kind==Json::Kind::Number,"Available counter missing: "+key);
+            }
+            need(right.kind!=Json::Kind::Null&&parity(left,right),"CSV/JSONL parity mismatch at row "+std::to_string(i)+" field "+key);
+        }
         auto get=[&](const char* key){return scalar(field(r,key));};
         need(get("caseId")==caseId&&get("scenario")==scenario&&integer(get("seed"))==seed,"Telemetry case identity mismatch");
         need(integer(get("sourceFrameIndex"))==first+i,"Source frame gap");
@@ -126,6 +142,14 @@ void runtimeSelfTest(){
     for(const auto& kv:row.object){csv[0].push_back(kv.first);csv[1].push_back(scalar(kv.second));csv[2].push_back(scalar(rows[1].object.at(kv.first)));}
     auto result=audit(csv,rows,cfg);
     need(field(result,"integrityPassed").scalar=="true"&&field(result,"p95ThresholdPassed").scalar=="false","Scientific outcome must not invalidate telemetry");
+    // Exercise the actual Viewer asymmetric CSV/JSONL representation.
+    cfg.object["required_telemetry_fields"]=Json::list({Json::string("falseStaticCount")});
+    csv[0].push_back("falseStaticCount");csv[1].push_back("0");csv[2].push_back("0");
+    for(auto& r:rows)r.object["falseStaticCount"]=Json{};
+    need(field(audit(csv,rows,cfg),"integrityPassed").scalar=="true","Unavailable counter rejected");
+    rows[1].object["metricAvailabilityMask"]=Json::number(1u<<12);csv[2][std::find(csv[0].begin(),csv[0].end(),"metricAvailabilityMask")-csv[0].begin()]="4096";
+    bool missingRejected=false;try{(void)audit(csv,rows,cfg);}catch(...){missingRejected=true;}need(missingRejected,"Available but missing counter accepted");
+    rows[1].object["metricAvailabilityMask"]=Json::number(0);csv[2][std::find(csv[0].begin(),csv[0].end(),"metricAvailabilityMask")-csv[0].begin()]="0";
     rows[1].object["nanStateCount"]=Json::number(1);
     bool rejected=false;try{(void)audit(csv,rows,cfg);}catch(...){rejected=true;}need(rejected,"Corrupt frame accepted");
 }
