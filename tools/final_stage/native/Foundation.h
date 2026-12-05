@@ -80,6 +80,8 @@ int legacyNoveltyGate(const fs::path& evidence,const fs::path& output,bool allow
 void legacyNoveltySelfTest();
 int legacyMatrixOrchestrator(const Json& config,bool practical);
 void legacyOrchestratorSelfTest();
+int nativeReadiness(const fs::path& repo,const fs::path& viewer,const fs::path& git,const fs::path& output,const std::string& method,unsigned warmup,unsigned timeoutSeconds);
+void readinessSelfTest();
 Json materializeBranchContext(const fs::path& repo,const fs::path& git,const fs::path& config,const fs::path& output,const fs::path& envFile,bool allowDetached);
 void branchContextSelfTest(const fs::path& git);
 Json experimentRunPlan(const fs::path& repo, bool qualification, unsigned thermalCycles = 3);

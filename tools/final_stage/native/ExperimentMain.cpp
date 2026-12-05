@@ -97,6 +97,7 @@ void selfTest(const fs::path& ownExe) {
     practicalReportSelfTest();
     legacyNoveltySelfTest();
     legacyOrchestratorSelfTest();
+    readinessSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
 }
@@ -201,6 +202,10 @@ int wmain(int argc,wchar_t** argv) {
             if(argc!=8)throw std::runtime_error("startup-test expects VIEWER REPORT REPETITIONS STARTUP_MS RUN_MS SHUTDOWN_MS");
             auto n=[](const wchar_t* p){std::wstring s(p);if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid startup test number");auto v=std::stoull(s);if(v==0||v>3600000)throw std::runtime_error("Startup test number out of range");return static_cast<unsigned>(v);};
             return startupTest(argv[2],argv[3],n(argv[4]),n(argv[5]),n(argv[6]),n(argv[7]));
+        }
+        if(argc==9&&std::wstring_view(argv[1])==L"--readiness"){
+            auto parse=[](const wchar_t* p){std::wstring s=p;if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid readiness integer");auto n=std::stoull(s);if(n>3600)throw std::runtime_error("Readiness limit exceeded");return static_cast<unsigned>(n);};
+            return nativeReadiness(argv[2],argv[3],argv[4],argv[5],utf8(argv[6]),parse(argv[7]),parse(argv[8]));
         }
         if(argc==3&&(std::wstring_view(argv[1])==L"--legacy-novelty-suite"||std::wstring_view(argv[1])==L"--legacy-practical-matrix")){
             return legacyMatrixOrchestrator(parseJson(readFile(argv[2])),std::wstring_view(argv[1])==L"--legacy-practical-matrix");

@@ -78,7 +78,6 @@ jobs:
       - name: Validate Python and contract tests
         shell: pwsh
         run: |
-          python -m py_compile tools/final_stage/hairgpu_novelty01_readiness_smoke.py
           python -m py_compile tools/final_stage/hairgpu_novelty01_matrix.py
           python -m py_compile tools/final_stage/hairgpu_final_run.py
           python tools/final_stage/hairgpu_final_run.py --self-test

@@ -66,6 +66,7 @@
     <ClCompile Include="tools\final_stage\native\PracticalReport.cpp" />
     <ClCompile Include="tools\final_stage\native\LegacyNoveltyReport.cpp" />
     <ClCompile Include="tools\final_stage\native\LegacyMatrixOrchestrator.cpp" />
+    <ClCompile Include="tools\final_stage\native\Readiness.cpp" />
     <ClCompile Include="tools\final_stage\native\ShaderSafetyContracts.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

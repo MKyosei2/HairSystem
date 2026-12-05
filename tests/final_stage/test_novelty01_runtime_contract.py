@@ -43,10 +43,10 @@ class Novelty01RuntimeContractTests(unittest.TestCase):
 
     def test_readiness_fails_closed_on_sgapt_invariants(self) -> None:
         readiness = (
-            ROOT / "tools/final_stage/hairgpu_novelty01_readiness_smoke.py"
+            ROOT / "tools/final_stage/native/Readiness.cpp"
         ).read_text(encoding="utf-8")
         for counter_index in (35, 36, 37, 38, 47, 48, 49, 58, 59, 60, 62, 63):
-            self.assertIn(f"{counter_index}:", readiness)
+            self.assertIn(f"{{{counter_index},", readiness)
         for marker in (
             "payloadActiveMax",
             "payloadOverflowMax",
@@ -102,20 +102,8 @@ class Novelty01RuntimeContractTests(unittest.TestCase):
         source = (
             ROOT / "tools/final_stage/Run_Novelty01_Readiness_Smoke.ps1"
         ).read_text(encoding="utf-8")
-        self.assertIn(
-            '$BranchAllowed = ($Branch -in @("Novelty01", "main")) -or $Branch.StartsWith("integration/novelty01-safe")',
-            source,
-        )
-        self.assertIn("if (-not $BranchAllowed)", source)
-        self.assertIn("--measurement-frames", source)
-        self.assertIn('"600"', source)
-        self.assertIn("--timeout-seconds", source)
-        self.assertIn("NOVELTY01_READINESS_RESULT.json", source)
-        self.assertIn("--require-fxc", source)
-        self.assertIn("Direct formal runner self-test", source)
-        self.assertIn("4f4c6210d7be40a0b5d522789d2684ade86d3de9", source)
-        self.assertNotIn("$FormalAssetPatcher", source)
-        self.assertNotIn("Apply/verify formal asset binding", source)
+        for marker in ("--readiness", "'600'", "'120'", "NOVELTY01_READINESS_RESULT.json", "--preflight", "'required'", "--self-test"):
+            self.assertIn(marker, source)
         self.assertNotIn("git push", source.lower())
         self.assertNotIn("git commit", source.lower())
 
@@ -267,23 +255,9 @@ class Novelty01RuntimeContractTests(unittest.TestCase):
         )
 
 
-    def test_python_readiness_accepts_safe_integration_branches(
-        self,
-    ) -> None:
-        readiness = (
-            ROOT
-            / "tools/final_stage/hairgpu_novelty01_readiness_smoke.py"
-        ).read_text(encoding="utf-8")
-
-        self.assertIn(
-            'allowed_branch_prefixes = ("integration/novelty01-safe-",)',
-            readiness,
-        )
-        self.assertIn(
-            "branch.startswith(allowed_branch_prefixes)",
-            readiness,
-        )
-
+    def test_native_readiness_accepts_safe_integration_branches(self) -> None:
+        readiness = (ROOT / "tools/final_stage/native/Readiness.cpp").read_text(encoding="utf-8")
+        self.assertIn('branch.rfind("integration/novelty01-safe-",0)==0', readiness)
 
     def test_repair_and_invalid_payload_retirement_is_not_a_descriptor_violation(
         self,

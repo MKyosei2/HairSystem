@@ -276,3 +276,7 @@ The preflight source checks, all 47 checklist entries, 52 main compute entry poi
 ## Native legacy analyses and orchestration
 
 Preflight, branch-context, H1-H5 conditional research gates, practical edit reports, legacy B8 reports and legacy merge gates are native implementations. The two legacy matrix orchestration wrappers are replaced by LegacyMatrixOrchestrator.cpp. Both intentionally still invoke the remaining Python matrix with a verified interpreter: these are not Python-free end-to-end experiments. The legacy report now pairs by seed as well as scenario/repetition and rejects duplicates, requires explicit payload-zero evidence, and retains full textual state hashes in edit reports. Branch-context overrides that mix evidence are no longer supported. No historical or development evidence is promoted to formal main evidence.
+
+## Native readiness smoke
+
+The B0 and P readiness launchers now build and invoke the native executable without Python. Each capture uses a newly exported, Viewer-validated 100k asset (32 groups per block), 120 warmup and 600 measured frames. Existing Viewer processes must be closed, not killed automatically. The native audit requires strictly increasing source indices and complete core CSV/JSONL parity, 95% finite positive timing, and P mechanism/zero-counter evidence. Readiness remains nonformal; real GPU execution is required to confirm the new path.
