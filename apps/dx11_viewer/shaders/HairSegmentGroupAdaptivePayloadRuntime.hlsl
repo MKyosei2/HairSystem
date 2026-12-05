@@ -2234,6 +2234,29 @@ void N01UpdateCacheCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
 
+    const float3 start = N01Positions[core.startPointIndex].xyz;
+    const float3 end = N01Positions[core.endPointIndex].xyz;
+    const bool endpointsFinite = N01Finite3(start) && N01Finite3(end);
+    if (N01FeatureEnabled(N01_FEATURE_WATCHDOG))
+    {
+        // Every group is checked by this full dispatch. Count once, not
+        // with a contended global atomic from each group.
+        if (groupIndex == 0u) N01CounterAdd(N01_COUNTER_WATCHDOG, gGroupCount);
+        const float lengthError = abs(length(end - start) - core.restLength) /
+            max(core.restLength, 1.0e-6f);
+        if (!endpointsFinite || lengthError > gLengthErrorThresholdRatio * 2.0f)
+        {
+            core.previousState = core.state;
+            core.state = N01_STATE_REPAIR;
+            core.dirtyFlags |= !endpointsFinite ? N01_DIRTY_NONFINITE : N01_DIRTY_WATCHDOG;
+            core.flags |= N01_CORE_FORCED_DYNAMIC;
+            extension.minimumResidenceEndFrame = gFrameIndex + gMinimumResidenceFrames;
+            // Preserve watchdog's metadata even if cache processing exits.
+            N01Cores[groupIndex] = core;
+            N01Extensions[groupIndex] = extension;
+        }
+    }
+
     if ((core.state == N01_STATE_STATIC_REUSE ||
          core.state == N01_STATE_STATIC_TRANSFORM) &&
         cache.valid != 0u &&
@@ -2245,7 +2268,7 @@ void N01UpdateCacheCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01GetRootFrame(core.strandId, false, root, tangent, bitangent, normal);
         const float3 expected = root + N01FromFrameLocal(
             cache.rootLocalEnd, tangent, bitangent, normal);
-        const float3 actual = N01Positions[core.endPointIndex].xyz;
+        const float3 actual = end;
         const float boundaryDriftMm = length(actual - expected) * 1000.0f;
         if (N01Finite3(expected) && N01Finite3(actual) &&
             boundaryDriftMm <= gStaticPositionThresholdMm)
@@ -2272,11 +2295,7 @@ void N01UpdateCacheCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
 
-    const float3 start =
-        N01Positions[core.startPointIndex].xyz;
-    const float3 end =
-        N01Positions[core.endPointIndex].xyz;
-    if (!N01Finite3(start) || !N01Finite3(end))
+    if (!endpointsFinite)
     {
         cache.valid = 0u;
         core.flags &= ~N01_CORE_CACHE_VALID;
@@ -4162,6 +4181,35 @@ void N01ResolveSharedPointsCS(
     }
 
     const SegmentGroupCore core = N01CoresIn[groupIndex];
+    if (gPassKind == 1u)
+    {
+        // The validated topology assigns one writer per end point.
+        // Parent.end and child.start are literally the same position
+        // record, so ranking two copies cannot change the result.
+        const uint segments = max(gParticlesPerStrand, 2u) - 1u;
+        const uint guide = groupIndex / segments;
+        const uint local = groupIndex % segments;
+        const uint endpoint = guide * gParticlesPerStrand + local + 1u;
+        uint positionsCount, positionsStride, previousCount, previousStride;
+        N01Positions.GetDimensions(positionsCount, positionsStride);
+        N01PreviousPositions.GetDimensions(previousCount, previousStride);
+        if (guide >= gGuideCount || core.strandId != guide ||
+            core.localGroupIndex != local || core.endPointIndex != endpoint ||
+            core.startPointIndex != endpoint - 1u ||
+            endpoint >= min(positionsCount, previousCount))
+        {
+            N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+            return;
+        }
+        const float3 position = N01Positions[endpoint].xyz;
+        if (N01Finite3(position))
+        {
+            N01Positions[endpoint] = float4(position, 1.0f);
+            if (!N01Finite3(N01PreviousPositions[endpoint].xyz))
+                N01PreviousPositions[endpoint] = float4(position, 1.0f);
+        }
+        return;
+    }
     SharedPointCandidate owner =
         N01Candidates[groupIndex * 2u + 0u];
     SharedPointCandidate child = (SharedPointCandidate)0;

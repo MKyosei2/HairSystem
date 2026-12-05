@@ -440,6 +440,10 @@
 
         bool ready = false;
         bool contiguousGuideGroups = false;
+        bool UsesOwnedEndpointResolve() const
+        {
+            return contiguousGuideGroups && faultKind == 0u;
+        }
         bool initialized = false;
         bool latestCountersValid = false;
         bool forceAllFollowers = true;
@@ -1259,6 +1263,8 @@
                 static_cast<uint32_t>(runtime->cpuCores.size());
             runtime->contiguousGuideGroups = runtime->contiguousGuideGroups &&
                 strand.pointCount == particlesPerStrand &&
+                static_cast<uint64_t>(strand.pointOffset) ==
+                    static_cast<uint64_t>(guideIndex) * particlesPerStrand &&
                 static_cast<uint64_t>(firstGroup) ==
                     static_cast<uint64_t>(guideIndex) * (particlesPerStrand - 1u);
             const uint32_t strandGroupCount = strand.pointCount - 1u;
@@ -1466,7 +1472,7 @@
             hairgpu::novelty01::kCounterCount,
             0u);
         std::vector<N01Candidate> zeroCandidates(
-            static_cast<size_t>(runtime->groupCount) * 2u);
+            runtime->UsesOwnedEndpointResolve() ? 0u : static_cast<size_t>(runtime->groupCount) * 2u);
         std::vector<uint32_t> invalidHashHeads(
             std::max<uint32_t>(m_simConfig.selfCollisionHashBucketCount, 1u),
             invalidIndex);
@@ -1560,10 +1566,10 @@
             sizeof(uint32_t),
             hairgpu::novelty01::kCounterCount,
             zeroCounters.data(), true);
-        runtime->sharedCandidates = CreateStructuredBuffer(
-            sizeof(N01Candidate),
-            static_cast<UINT>(zeroCandidates.size()),
-            zeroCandidates.data(), true);
+        if (!runtime->UsesOwnedEndpointResolve())
+            runtime->sharedCandidates = CreateStructuredBuffer(
+                sizeof(N01Candidate), static_cast<UINT>(zeroCandidates.size()),
+                zeroCandidates.data(), true);
         runtime->hashHeads = CreateStructuredBuffer(
             sizeof(uint32_t),
             static_cast<UINT>(invalidHashHeads.size()),
@@ -1724,7 +1730,8 @@
             runtime->payloadOwners[2].buffer &&
             runtime->payloadOwners[3].buffer &&
             runtime->counters.buffer &&
-            runtime->sharedCandidates.buffer && runtime->hashHeads.buffer &&
+            (runtime->UsesOwnedEndpointResolve() || runtime->sharedCandidates.buffer) &&
+            runtime->hashHeads.buffer &&
             runtime->particleNext.buffer && runtime->activeFollowerList.buffer &&
             runtime->guideDirtyRanges.buffer &&
             runtime->followerDirtyRanges.buffer &&
@@ -3657,12 +3664,15 @@
             m_context->CSSetUnorderedAccessViews(0u, 4u, uavs, nullptr);
         };
 
-        updateConstants(0u, 0u, 0u);
-        bindMode6();
-        dispatch(runtime.buildSharedCandidatesCS.Get(), runtime.groupCount, 64u);
-        N01UnbindCompute(m_context.Get());
+        if (!runtime.UsesOwnedEndpointResolve())
+        {
+            updateConstants(0u, 0u, 0u);
+            bindMode6();
+            dispatch(runtime.buildSharedCandidatesCS.Get(), runtime.groupCount, 64u);
+            N01UnbindCompute(m_context.Get());
+        }
 
-        updateConstants(0u, 0u, 0u);
+        updateConstants(runtime.UsesOwnedEndpointResolve() ? 1u : 0u, 0u, 0u);
         bindMode6();
         dispatch(runtime.resolveSharedPointsCS.Get(), runtime.groupCount, 64u);
         N01UnbindCompute(m_context.Get());
@@ -3819,17 +3829,9 @@
         N01UnbindCompute(m_context.Get());
         EndGpuPassTiming(GpuPassId::FollowerReconstruction);
 
-        if ((runtime.featureMask &
-             hairgpu::novelty01::Feature_Watchdog) != 0u)
-        {
-            BeginGpuPassTiming(GpuPassId::Watchdog);
-            updateConstants(0u, 0u, 0u);
-            bindMode3();
-            dispatch(runtime.watchdogCS.Get(), runtime.groupCount, 64u);
-            N01UnbindCompute(m_context.Get());
-            EndGpuPassTiming(GpuPassId::Watchdog);
-        }
-
+        // Watchdog and cache update read the same immutable post-solve
+        // coordinates and mutate only the current Group's metadata.
+        // Their fused elapsed GPU time is reported under CacheUpdate.
         BeginGpuPassTiming(GpuPassId::CacheUpdate);
         updateConstants(0u, 0u, 0u);
         bindMode2(runtime.payloadReadIndex, nextPayloadIndex);

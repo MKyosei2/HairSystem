@@ -277,3 +277,19 @@ Counter bytes now exclude nonexistent fixed-slot copies. Fault/rebase and
 quality comparisons must be rerun; no numerical equivalence is claimed yet.
 The owner-list regression checks were updated to require current compacted
 list binding and bounded indices instead of the old unconditional scan.
+
+## Fused watchdog/cache and shared endpoint fast path
+
+Normal post-solve CacheUpdate performs the same watchdog test first, with
+one full coverage counter increment instead of per-Group contention. Both
+checks share endpoint reads; all groups remain covered and watchdog failure
+metadata is preserved before any cache early return. Watchdog GPU time is
+now included in CacheUpdate, not a separately timed pass. Baseline history
+rebase retains its separate behavior. For validated contiguous topology,
+parent end and child start reference the identical point record, with one
+owner writer per endpoint; resolving two materialized copies is redundant.
+The owned-endpoint path checks indices and preserves the finite-position
+and previous-position repair behavior. Nonuniform and injected-fault runs
+retain the candidate/resolve path. Scratch candidates are allocated only
+when that path is used. Compare both paths against quality references before
+claiming equivalence; these are not measured performance results.

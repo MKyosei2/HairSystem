@@ -171,6 +171,22 @@ class SSCorrectness(unittest.TestCase):
         self.assertNotIn("N01LifecycleExtensionsOut[owner.groupIndex] = extension", retire)
         self.assertIn("!N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD)", retire)
 
+    def test_watchdog_fused_without_dropping_full_coverage(self):
+        body = section("N01UpdateCacheCS","N01ShadowValidateCS")
+        self.assertIn("N01FeatureEnabled(N01_FEATURE_WATCHDOG)",body)
+        self.assertIn("N01CounterAdd(N01_COUNTER_WATCHDOG, gGroupCount)",body)
+        self.assertIn("lengthError > gLengthErrorThresholdRatio * 2.0f",body)
+        self.assertIn("extension.minimumResidenceEndFrame = gFrameIndex + gMinimumResidenceFrames",body)
+        self.assertNotIn("dispatch(runtime.watchdogCS.Get()",HOST)
+
+    def test_owned_endpoint_fast_path_is_topology_guarded(self):
+        body = SHADER.split("void N01ResolveSharedPointsCS(",1)[1].split("#endif // mode 6",1)[0]
+        self.assertIn("core.endPointIndex != endpoint",body)
+        self.assertIn("endpoint >= min(positionsCount, previousCount)",body)
+        self.assertIn("if (!runtime.UsesOwnedEndpointResolve())",HOST)
+        self.assertIn("static_cast<uint64_t>(strand.pointOffset)",HOST)
+        self.assertIn("contiguousGuideGroups && faultKind == 0u",HOST)
+
     def test_boundary_write_and_follower_halo(self):
         shared = SHADER.split("void N01ResolveSharedPointsCS(", 1)[1].split("#endif // mode 6", 1)[0]
         self.assertIn("winner.targetPointIndex == core.endPointIndex", shared)
