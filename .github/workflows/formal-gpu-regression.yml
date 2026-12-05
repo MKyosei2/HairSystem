@@ -36,7 +36,6 @@ jobs:
     runs-on: [self-hosted, Windows, X64, HairSystem, RTX4070TiSUPER]
     timeout-minutes: 600
     env:
-      PYTHONUTF8: "1"
       HAIRGPU_FREEZE_OPERATOR: GitHub_Actions_RTX4070TiSUPER
       HAIRGPU_ALLOW_REVIEW_BRANCH: "1"
       HAIRGPU_HARDWARE_PROFILE: measurement_rtx4070ti_super
@@ -56,7 +55,7 @@ jobs:
           git branch --show-current
           git status --porcelain --untracked-files=normal
 
-      - name: Run pre-novelty phase
+      - name: Run pre-novelty phase (historical plan only unless asset/startup)
         if: startsWith(inputs.mode, 'prenovelty-') || inputs.mode == 'startup20'
         shell: cmd
         run: >-
@@ -65,7 +64,7 @@ jobs:
           ${{ inputs.mode }}
           out\prenovelty_baseline
 
-      - name: Run proposal/final phase or projection
+      - name: Run historical proposal/final phase (unqualified modes fail closed)
         if: ${{ !(startsWith(inputs.mode, 'prenovelty-') || inputs.mode == 'startup20') }}
         shell: cmd
         run: >-

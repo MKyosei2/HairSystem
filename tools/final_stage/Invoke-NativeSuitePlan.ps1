@@ -16,7 +16,7 @@ function Get-Rows([string]$kind,$formalRows){
     @($json | Out-String | ConvertFrom-Json)
 }
 try {
-    if($cfg.PSObject.Properties.Name -contains 'methods' -and @($cfg.methods).Count -gt 0){
+    if(($cfg.PSObject.Properties.Name -contains 'methods') -and (@($cfg.methods).Count -gt 0)){
         $formal=@(Get-Rows 'formal' @())
         $rows=@($formal)
         switch($Mode){

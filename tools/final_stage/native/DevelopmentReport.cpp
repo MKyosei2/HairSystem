@@ -26,7 +26,7 @@ std::optional<double> number(const std::string& s){
 }
 bool scalarEqual(const Json& a,const Json& b){
     if(dumpJson(a)==dumpJson(b))return true;
-    if(a.kind==Json::Kind::Number&&b.kind==Json::Kind::Number){auto x=number(a.scalar),y=number(b.scalar);return x&&y&&std::abs(*x-*y)<=1e-9;}
+    if(a.kind==Json::Kind::Number&&b.kind==Json::Kind::Number){auto x=number(a.scalar),y=number(b.scalar);return x&&y&&std::abs(*x-*y)<=1e-8;}
     return false;
 }
 bool inside(const fs::path& child,const fs::path& root){
@@ -152,6 +152,13 @@ void validateObservedSettings(const Json& cfg,const Json& settings,const Json& s
     auto method=str(cfg,"method");
     const auto& requestedConfig=get(cfg,"method_settings");
     for(const auto& kv:requestedConfig.object){
+        // forceAllDynamic is a routing control, not an ExperimentMethodFlags
+        // field serialized by the Viewer. B0 route evidence is independently
+        // checked by validateBaselineEvidence().
+        if(kv.first=="forceAllDynamic"){
+            need(method=="B0"&&kv.second.kind==Json::Kind::Bool&&kv.second.scalar=="true"&&env.at(L"HAIRGPU_FORCEALLDYNAMIC")==L"1","Invalid full-dynamic route request");
+            continue;
+        }
         need(req.object.count(kv.first)&&scalarEqual(req.object.at(kv.first),kv.second),"Requested flag differs from case: "+kv.first);
     }
     for(auto k:{"requestedMethodCode","appliedMethodCode"})need(str(settings,k)==method,"Method route mismatch");

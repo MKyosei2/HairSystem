@@ -245,5 +245,6 @@ void finalDatabaseSelfTest(const fs::path& schema,const fs::path& output){
     auto frames=db.query("SELECT false_static_rate,collision_miss_rate,final_position_hash FROM runtime_frame_metrics").rows;need(frames.size()==1&&get(frames[0],"false_static_rate").kind==Json::Kind::Null&&get(frames[0],"collision_miss_rate").kind==Json::Kind::Null&&str(frames[0],"final_position_hash")=="18446744073709551614","Frame availability mapping");
     bool rejected=false;try{importFinalRun(db,meta,dir,"r");}catch(...){rejected=true;}need(rejected,"Duplicate evidence accepted");
     auto tampered=meta;tampered.object["run_name"]=Json::string("r2");writeNewFile(dir/L"bad.txt","bad");fs::remove(dir/L"r_frames.csv");writeNewFile(dir/L"r_frames.csv","sampleIndex,frameMilliseconds\n0,1\n");rejected=false;try{importFinalRun(db,tampered,dir,"r");}catch(...){rejected=true;}need(rejected,"Tampered evidence accepted");
+    finalWorkbookExport(output/L"final.sqlite",output/L"formal.xlsx");need(fs::is_regular_file(output/L"formal.xlsx")&&fs::file_size(output/L"formal.xlsx")>1000,"Formal workbook export fixture failed");
 }
 }

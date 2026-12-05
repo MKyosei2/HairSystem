@@ -27,7 +27,6 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 75
     env:
-      PYTHONUTF8: "1"
       HAIRGPU_N01_FORMAL_TELEMETRY: "1"
 
     steps:
@@ -238,8 +237,6 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.run_formal_smoke
     runs-on: [self-hosted, Windows, X64, RTX4070TiSUPER, HairSystem]
     timeout-minutes: 120
-    env:
-      PYTHONUTF8: "1"
 
     steps:
       - name: Checkout

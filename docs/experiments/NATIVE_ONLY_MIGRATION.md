@@ -1,0 +1,15 @@
+# Native-only experiment migration
+
+The active thesis design is the paired B0/P revision 70.32 design: 10 pilot + 36 quality + 36 performance + 4 determinism + 4 soak = 90 counted runs, 45 per method. Qualification is outside counted evidence. The workload, GPU admission, signed binaries, window guard, failure policy and evidence identity checks remain mandatory.
+
+## Run paths
+
+- On the migration branch, use `tools/final_stage/Run_Thesis_B0_P_Native.ps1` with the explicit commit and appropriate stage. This produces development evidence only.
+- On main **after the migration has been reviewed and merged**, the existing `Run_Thesis_B0_P_Formal_7032_FIXED.ps1` uses the native formal matrix command. It retains the original main-branch admission requirement.
+- `Test-NativeOnlyContracts.ps1` checks the tracked source inventory, executable-launch dependencies, native self-tests and paired 90-run plan. CI does not provision or invoke an interpreter.
+
+## Compatibility and limits
+
+The historical multi-method suite, 650 combinations, practical custom-control cases and exploratory/ablation diagnostic measurement modes are **not equivalent to the current signed B0/P acquisition path**. Their planning and/or existing-evidence analysis remains available. New acquisition for these legacy modes is not qualified and returns a nonzero status rather than generating misleading measurement evidence. In particular `Invoke-NativeSuitePlan.ps1` writes explicitly nonformal plan records. Legacy reports and workbook exports consume existing data, not synthetic observations. Historical documents and commit history may still mention the retired implementation.
+
+The source inventory reaching zero retired scripts is not evidence of a real GPU test or of compatibility of every retired experiment. The native 90-run acquisition requires validation on the target Windows/RTX 4070 Ti SUPER host before thesis evidence can be certified. Do not use development results or plan-only artifacts as formal evidence.

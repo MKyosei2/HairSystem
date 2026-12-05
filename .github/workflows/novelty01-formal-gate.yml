@@ -31,7 +31,6 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 75
     env:
-      PYTHONUTF8: '1'
       HAIRGPU_N01_FORMAL_TELEMETRY: '1'
 
     steps:

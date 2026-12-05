@@ -61,7 +61,7 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         eq(identity,"viewerSigningRequired",Json::boolean(true));
         eq(identity,"viewerSignatureStatus",Json::string("Valid"));
         need(revision=="70.29"||revision=="70.30"||revision=="70.31"||revision=="70.32","Unsupported formal revision");
-        verifyFormalAsset(asset,viewer);
+        verifyFormalAsset(asset);
     }else{
         eq(preparation,"status",Json::string("DEVELOPMENT_ASSET_READY"));eq(preparation,"formalEvidence",Json::boolean(false));
         eq(identity,"formalEvidence",Json::boolean(false));eq(identity,"status",Json::string("DEVELOPMENT_SESSION_CREATED"));
@@ -297,7 +297,15 @@ int runNativeFormalMatrix(const fs::path& repoInput,const fs::path& sessionInput
     need(fs::is_directory(out)&&fs::is_empty(out),"Formal output must be a fresh empty directory");
     need(git.is_absolute()&&nvidia.is_absolute()&&fs::is_regular_file(git)&&fs::is_regular_file(nvidia),"Explicit tool paths required");
     auto manifest=load(session/L"formal_session.json");eq(manifest,"measurementEngine",Json::string("native-cpp"));eq(manifest,"branch",Json::string("main"));
-    auto plan=nativeFormalMatrixPlan(repo,profile,scenarios,seeds,repetitions,revision);writeNewJson(out/L"native_matrix_plan.json",plan);
+    auto plan=nativeFormalMatrixPlan(repo,profile,scenarios,seeds,repetitions,revision);
+    auto rel=out.lexically_normal().lexically_relative(session.lexically_normal());
+    const bool counted=!rel.empty()&&!rel.is_absolute()&&*rel.begin()!=L"..";
+    if(counted&&revision!="70.29"){
+        std::string all;for(unsigned i=1;i<=18;++i){if(i>1)all+=",";all+="S"+std::string(i<10?"0":"")+std::to_string(i);}
+        const std::map<std::string,std::pair<std::string,unsigned>> exact={{"pilot",{"S01,S07,S13,S16,S17",1}},{"formal",{all,1}},{"performance",{all,1}},{"determinism",{"S01",2}},{"soak",{"S01,S13",1}}};
+        need(exact.count(profile)==1&&exact.at(profile).first==scenarios&&exact.at(profile).second==repetitions&&seeds=="1","Counted matrix differs from the paired 90-run contract");
+    }
+    writeNewJson(out/L"native_matrix_plan.json",plan);
     auto preflight=nativePreflight(repo,true,true);writeNewJson(out/L"novelty01_preflight.json",preflight);eq(preflight,"passed",Json::boolean(true));
     std::vector<Json> results,parity,variation,determinism;bool aborted=false;std::string reason;
     std::map<std::tuple<std::string,std::string,std::string>,std::pair<std::string,std::string>> paired;
@@ -337,6 +345,11 @@ void verifyNativeFormalCase(const fs::path& directory,const Json& row,const Json
     auto id=scalar(field(row,"caseId"));auto caseJson=load(directory/(wide(id)+L"_case.json"));
     eq(caseJson,"case_id",field(row,"caseId"));eq(caseJson,"method",field(row,"variant"));eq(caseJson,"seed",field(row,"seed"));
     eq(caseJson,"repetition_index",field(row,"repetition"));
+    auto timeline=directory/L"seeded_timeline.json";eq(caseJson,"scenario_input_sha256",Json::string(sha256File(timeline)));eq(caseJson,"scenario_input_sha256",field(row,"scenarioInputSha256"));
+    auto observed=load(directory/(wide(id)+L"_summary.json"));
+    if(scalar(field(row,"variant"))=="B0")validateBaselineEvidence(directory,load(directory/(wide(id)+L"_settings.json")),observed);
+    else (void)validateProposalTelemetry(directory/(wide(id)+L"_novelty01.csv"));
+    auto audited=auditDevelopmentTelemetry(directory/(wide(id)+L"_frames.csv"),directory/(wide(id)+L"_telemetry.jsonl"),caseJson);eq(audited,"integrityPassed",Json::boolean(true));
     auto settings=load(directory/(wide(id)+L"_settings.json"));eq(settings,"commitSha",field(session,"formalCommit"));eq(settings,"executableSha256",field(session,"viewerSha256"));eq(settings,"assetManifestSha256",field(session,"assetManifestSha256"));
 }
 void nativeFormalMatrixSelfTest(const fs::path& repo){
