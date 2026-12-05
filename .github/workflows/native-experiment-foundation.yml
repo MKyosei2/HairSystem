@@ -1,0 +1,217 @@
+name: Native experiment foundation
+on:
+  push:
+    branches: [cpp-experiment-migration, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-foundation:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build native foundation
+        id: native_build
+        shell: powershell
+        run: |
+          & msbuild.exe HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { throw "Native build failed: $LASTEXITCODE" }
+      - name: Run self-tests with system-only PATH
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Foundation self-test failed: $LASTEXITCODE" }
+      - name: Native preparation and migration entry contracts without interpreter
+        shell: powershell
+        run: |
+          $git=(Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
+          $env:Path="$env:SystemRoot\System32;$env:SystemRoot;"+(Split-Path $git)
+          if(Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue){throw 'Unexpected interpreter in isolated PATH'}
+          & .\tools\final_stage\Test-NativePreparationContracts.ps1 -Repo "$PWD" -NoBuild
+          foreach($script in @('Run_Thesis_B0_P_Native.ps1','Invoke-NativeMigrationEntry.ps1','Run_Thesis_B0_P_Formal_7032_FIXED.ps1','Run_Thesis_B0_P_Formal_7032_All.ps1')){
+            $tokens=$null;$errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD ('tools\final_stage\'+$script)),[ref]$tokens,[ref]$errors)
+            if(@($errors).Count){throw "PowerShell parser failure: $script"}
+          }
+      - name: Native-only regression and dependency audit
+        shell: powershell
+        run: |
+          & .\tools\final_stage\Test-NativeOnlyContracts.ps1 -Repo $PWD.Path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify 70.32 orchestrator and native process helper
+        shell: powershell
+        run: |
+          & .\tests\final_stage\Test-FormalOrchestrator7032.ps1
+      - name: Verify nonformal session creation and overwrite refusal
+        if: github.ref == 'refs/heads/cpp-experiment-migration'
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $git = [string](Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+          if (-not [IO.File]::Exists($git)) { throw "Git path unavailable: $git" }
+          $repo = [string]$PWD.ProviderPath
+          $out = Join-Path $env:RUNNER_TEMP ("cpp_session_" + [guid]::NewGuid().ToString("N"))
+          $sha = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw "Git HEAD unavailable" }
+          $sessionArgs = @('--new-development-session', [string]$out, 'ci_check', $repo, $git, [string]$sha)
+          if ($sessionArgs.Count -ne 6 -or @($sessionArgs | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -ne 0) { throw "Invalid session arguments" }
+          & $exe @sessionArgs
+          if ($LASTEXITCODE -ne 0) { throw "Development session failed" }
+          $manifest = Get-Content -LiteralPath (Join-Path $out "ci_check\session.json") -Raw | ConvertFrom-Json
+          if ($manifest.formalEvidence -ne $false -or $manifest.commit -ne $sha -or $manifest.status -ne "DEVELOPMENT_SESSION_CREATED") { throw "Invalid session evidence" }
+          & $exe --test-session-duplicate $out ci_check $repo $git $sha
+          if ($LASTEXITCODE -ne 0) { throw "Native duplicate rejection test failed: $LASTEXITCODE" }
+      - name: Verify qualification plan (no GPU measurement)
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $json = & $exe --qualification-plan
+          if ($LASTEXITCODE -ne 0) { throw "Qualification plan failed" }
+          $plan = $json | ConvertFrom-Json
+          if ($plan.formalEvidence -ne $false -or $plan.status -ne "PLANNED_NOT_EXECUTED" -or $plan.fixedRuns -ne 30 -or $plan.minimumRuns -ne 32 -or $plan.maximumRuns -ne 36) { throw "Qualification plan mismatch" }
+      - name: Verify native run matrices against 70.32 counts
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $repo = [string]$PWD.ProviderPath
+          $raw = & $exe --matrix-plan $repo formal
+          if ($LASTEXITCODE -ne 0) { throw "Formal plan generation failed" }
+          $plan = $raw | ConvertFrom-Json
+          if ($plan.formalEvidence -ne $false -or $plan.status -ne 'PLANNED_NOT_EXECUTED' -or $plan.runs.Count -ne 90) { throw "Formal matrix count" }
+          foreach ($method in @('B0','P')) {
+            if (@($plan.runs | Where-Object { $_.variant -eq $method }).Count -ne 45) { throw "Method count: $method" }
+          }
+          foreach ($cycles in 1..3) {
+            $raw = & $exe --matrix-plan $repo qualification "$cycles"
+            if ($LASTEXITCODE -ne 0) { throw "Qualification matrix failed" }
+            $plan = $raw | ConvertFrom-Json
+            if ($plan.formalEvidence -ne $false -or $plan.runs.Count -ne (30 + 2*$cycles)) { throw "Qualification count" }
+          }
+      - name: Materialize paired inputs without Python in PATH
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $out = Join-Path $env:RUNNER_TEMP ("native_inputs_" + [guid]::NewGuid().ToString("N"))
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $exe --materialize-inputs "$PWD" $out formal
+          if ($LASTEXITCODE -ne 0) { throw "Materialization failed" }
+          $result = Get-Content -LiteralPath (Join-Path $out 'input_result.json') -Raw | ConvertFrom-Json
+          if ($result.formalEvidence -ne $false -or $result.runCount -ne 90 -or $result.status -ne 'MATERIALIZED_NOT_EXECUTED') { throw "Input result mismatch" }
+      - name: Parse native migration launcher
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/final_stage/Run_Thesis_B0_P_Native.ps1'), [ref]$tokens, [ref]$errors)
+          if ($errors.Count -ne 0) { throw ($errors | Out-String) }
+      - name: Run migrated source contracts and resource estimate without Python
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $exe --source-contract-tests "$PWD"
+          if ($LASTEXITCODE -ne 0) { throw "Source contract regressions failed" }
+          $out = Join-Path $env:RUNNER_TEMP ("resource_" + [guid]::NewGuid().ToString("N") + ".json")
+          & $exe --resource-audit "$PWD" $out --strict
+          if ($LASTEXITCODE -ne 0) { throw "Resource estimate failed" }
+          $j = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
+          if ($j.counts.groups -ne 508000 -or $j.counts.blocks -ne 15875 -or $j.counts.totalPoints -ne 12800000) { throw "Resource geometry mismatch" }
+          if ($j.totals.qualityRunPeakEstimateBytes -ne ($j.totals.proposalSteadyBytes + $j.totals.commonViewerBytes + $j.totals.groundTruthAdditionalBytes)) { throw "Resource total mismatch" }
+      - name: Native strict source and all 55 shader compiler checks
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $out = Join-Path $env:RUNNER_TEMP ("native_preflight_" + [guid]::NewGuid().ToString("N") + ".json")
+          & $exe --preflight "$PWD" $out required clean
+          if ($LASTEXITCODE -ne 0) { throw "Native preflight failed" }
+          $j = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
+          if (-not $j.passed -or $j.compiledShaderCount -ne 55 -or $j.checklistCount -ne 47) { throw "Native preflight coverage mismatch" }
+      - name: Formal interrupted stage recovery fixture
+        shell: powershell
+        run: |
+          $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $ps51 -NoProfile -NonInteractive -File .\tests\final_stage\Test-FormalRecovery.ps1 -Repo "$PWD"
+          if ($LASTEXITCODE -ne 0) { throw "Recovery fixture failed (exit $LASTEXITCODE)" }
+      - name: Formal storage and verified archive fixture
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
+        shell: powershell
+        run: |
+          $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $ps51 -NoProfile -NonInteractive -File .\tests\final_stage\Test-FormalStorageArchive.ps1 -Repo "$PWD"
+          if ($LASTEXITCODE -ne 0) { throw "Storage/archive fixture failed" }
+      - name: Native branch context integration test with temporary local Git
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
+          & $exe --branch-context-self-test $git
+          if ($LASTEXITCODE -ne 0) { throw "Native branch context regression failed" }
+      - name: Verify Viewer and native reporter build integration
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
+        id: viewer_build
+        shell: powershell
+        run: |
+          & msbuild.exe HairSystem.sln /m /p:Configuration=Release /p:Platform=x64 /p:HairGpuFormalBuild=true /p:HairGpuStep0ProfileEnabled=false
+          if ($LASTEXITCODE -ne 0) { throw "Viewer build failed" }
+          foreach ($file in @('bin/Release/HairSystem/HairSystem.exe','bin/Release/HairSystemExperiment/HairSystemExperiment.exe')) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
+          }
+      - name: Native proxy SQLite and XLSX integration
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.viewer_build.outcome == 'success' }}
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $out = Join-Path $env:RUNNER_TEMP ("native_proxy_" + [guid]::NewGuid().ToString("N"))
+          $env:HAIR_NATIVE_PROXY_FIXTURE = $out
+          & $exe --proxy-database-self-test "$PWD" $out
+          if ($LASTEXITCODE -ne 0) { throw "Proxy database fixture failed" }
+          "HAIR_NATIVE_PROXY_FIXTURE=$out" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Native formal database import integrity fixture
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.viewer_build.outcome == 'success' }}
+        shell: powershell
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP ("formal_db_" + [guid]::NewGuid().ToString("N"))
+          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --final-database-self-test "$PWD\tools\final_stage\schema.sql" $out
+          if ($LASTEXITCODE -ne 0) { throw "Formal DB integrity fixture failed" }
+      - name: Formal schema and split workbook synthetic 906000-row scale fixture
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.viewer_build.outcome == 'success' }}
+        timeout-minutes: 60
+        shell: powershell
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP ("formal_scale_" + [guid]::NewGuid().ToString("N"))
+          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --final-database-scale-self-test "$PWD" $out
+          if ($LASTEXITCODE -ne 0) { throw "Formal schema scale fixture failed" }
+          $result = Get-Content -LiteralPath (Join-Path $out 'result.json') -Raw | ConvertFrom-Json
+          if ($result.status -ne 'PASS' -or $result.formalEvidence -ne $false -or $result.runCount -ne 90 -or $result.syntheticRowCount -ne 906000 -or $result.partCount -ne 37) { throw 'Synthetic result mismatch' }
+          $dir=Join-Path $out 'synthetic.xlsx.frames'
+          $index=Get-Content -LiteralPath (Join-Path $dir 'index.json') -Raw | ConvertFrom-Json
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $total=0
+          foreach($part in $index.parts){
+            $path=Join-Path $dir $part.part
+            if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $part.sha256){throw "Part hash mismatch: $path"}
+            if($part.first_row -ne ($total+1) -or $part.last_row -ne ($total+$part.row_count)){throw "Part range mismatch: $path"}
+            $zip=[IO.Compression.ZipFile]::OpenRead($path)
+            try {
+              $entry=$zip.GetEntry('xl/worksheets/sheet1.xml')
+              if($null -eq $entry){throw 'RawFrames worksheet missing'}
+              $reader=[Xml.XmlReader]::Create($entry.Open())
+              try {
+                $count=0
+                while($reader.ReadToFollowing('row','http://schemas.openxmlformats.org/spreadsheetml/2006/main')){
+                  $count++
+                  if([int]$reader.GetAttribute('r') -ne $count){throw "Worksheet row index mismatch: $path"}
+                }
+                if($count -ne ($part.row_count+1)){throw "Worksheet row count mismatch: $path"}
+              } finally {$reader.Dispose()}
+            } finally {$zip.Dispose()}
+            $total += $part.row_count
+          }
+          if($total -ne 906000 -or $index.rowCount -ne $total -or @($index.parts).Count -ne 37){throw 'Formal split worksheet aggregate mismatch'}
+          Write-Host "SYNTHETIC_NOT_MEASURED: 90 runs, $total rows, 37 workbooks verified"

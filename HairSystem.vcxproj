@@ -221,6 +221,13 @@ exit /b 0</Command>
     <None Include="apps\hairgpu_cli\src\main.cpp" />
     <None Include="docs\PROJECT_ONE_PROJECT_NOTES.md" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="HairSystemExperiment.vcxproj">
+      <Project>{8D72AE94-672C-4FC9-9A4A-F543B78038C9}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+  </ItemGroup>
   <Target Name="HairGpuFormalSelfTests" AfterTargets="Build" Condition="'$(HairGpuFormalSelfTest)' == 'true'">
     <Exec Command="&quot;$(TargetPath)&quot; --native-self-test" />
     <Exec Command="&quot;$(TargetPath)&quot; --shader-self-test" />

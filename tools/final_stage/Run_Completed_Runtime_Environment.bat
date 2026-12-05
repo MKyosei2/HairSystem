@@ -9,11 +9,13 @@ if "%~1"=="" (
 set "ROOT=%~dp0..\.."
 for %%I in ("%ROOT%") do set "ROOT=%%~fI"
 set "CONFIG=%~f1"
+set "NATIVE=%ROOT%\bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
 set "MODE=%~2"
 if "%MODE%"=="" set "MODE=proposal-smoke"
 set "OUTPUT=%~3"
 if "%OUTPUT%"=="" (
-  for /f "usebackq delims=" %%O in (`python -c "import json,pathlib; c=pathlib.Path(r'%CONFIG%').resolve(); j=json.loads(c.read_text(encoding='utf-8-sig')); p=pathlib.Path(j['outputs_dir']); print((p if p.is_absolute() else c.parent/p).resolve())"`) do set "OUTPUT=%%O"
+  for /f "usebackq delims=" %%O in (`powershell.exe -NoProfile -NonInteractive -File "%~dp0Resolve-SuiteConfigPath.ps1" -Config "%CONFIG%" -Key outputs_dir`) do set "OUTPUT=%%O"
+  if not defined OUTPUT exit /b 9
 ) else (
   for %%I in ("%OUTPUT%") do set "OUTPUT=%%~fI"
 )
@@ -32,7 +34,7 @@ if /I "%MODE%"=="soak30" set "GATE_MODE=long-run"
 if /I "%MODE%"=="soak2h" set "GATE_MODE=long-run"
 if /I "%MODE%"=="soak8h" set "GATE_MODE=long-run"
 
-python "%~dp0hairgpu_completion_gates.py" --config "%CONFIG%" --output "%OUTPUT%" --mode "%GATE_MODE%"
+"%NATIVE%" --completion-gate "%CONFIG%" "%OUTPUT%" "%GATE_MODE%"
 exit /b %ERRORLEVEL%
 
 :run_all
@@ -46,5 +48,5 @@ call "%~dp0Run_Final_Runtime_Suite.bat" "%CONFIG%" soak2h "%OUTPUT%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 call "%~dp0Run_Final_Runtime_Suite.bat" "%CONFIG%" soak8h "%OUTPUT%"
 if errorlevel 1 exit /b %ERRORLEVEL%
-python "%~dp0hairgpu_completion_gates.py" --config "%CONFIG%" --output "%OUTPUT%" --mode all
+"%NATIVE%" --completion-gate "%CONFIG%" "%OUTPUT%" all
 exit /b %ERRORLEVEL%

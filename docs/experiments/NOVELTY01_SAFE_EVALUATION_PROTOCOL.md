@@ -108,13 +108,14 @@ ResumeはFingerprint完全一致と既存Artifact再検証を要求する。
 Freeze時Commitと正式実行時HEADを一致させる。Freeze後にAsset、Topology、Generator Settingsを変更した場合、すべての比較結果を再取得する。
 
 ```bat
-python tools\final_stage\freeze_novelty01_asset.py ^
-  --template-manifest docs\sample_assets\novelty01_100k_asset_manifest.json ^
-  --output-manifest out\novelty01_baseline\frozen_asset_manifest.json ^
-  --asset C:\HairFormalAssets\novelty01_100k.hairbin ^
-  --generator-settings C:\HairFormalAssets\generator_settings.json ^
-  --topology-file C:\HairFormalAssets\topology.bin ^
-  --operator <operator-name>
+bin\Release\HairSystemExperiment\HairSystemExperiment.exe --freeze-formal-asset ^
+  docs\sample_assets\novelty01_100k_asset_manifest.json ^
+  out\novelty01_baseline ^
+  bin\Release\HairSystem\HairSystem.exe ^
+  . "C:\Program Files\Git\cmd\git.exe" "<operator-name>" create ^
+  C:\HairFormalAssets\novelty01_100k.hairbin ^
+  C:\HairFormalAssets\topology.bin ^
+  C:\HairFormalAssets\generator_settings.json
 ```
 
 ---

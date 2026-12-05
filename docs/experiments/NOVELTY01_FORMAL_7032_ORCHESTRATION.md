@@ -43,3 +43,6 @@ It:
 - performance/quality/measured thermal-clock/determinism threshold misses: recorded outcomes, not converted into harness failures
 
 This separation is deliberate: 70.32 fixes only orchestration reliability and does not alter the thesis measurement conditions or result policy.
+
+
+Migration branch note: the historical main-only orchestrator refuses to automatically switch away from cpp-experiment-migration. Explicit `-NativeDevelopment` delegates to the native development launcher with exact commit pinning; `-PrepareOnly` in this mode performs development qualification and checks readiness, not formal certification. Python is not invoked on that path. Legacy measurement remains a separate compatibility path.

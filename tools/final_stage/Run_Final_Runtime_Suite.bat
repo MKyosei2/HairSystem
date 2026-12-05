@@ -29,18 +29,6 @@ rem soak30, detailed DB import, Excel export, graph generation, and immutable
 rem evidence packaging all pass.
 rem ---------------------------------------------------------------------------
 if /I "%MODE%"=="prenovelty-complete" (
-  where python >nul 2>nul
-  if errorlevel 1 (
-    echo ERROR: python.exe was not found in PATH.
-    exit /b 3
-  )
-  python -c "import openpyxl" >nul 2>nul
-  if errorlevel 1 (
-    echo ERROR: openpyxl is required for thesis Excel export.
-    echo Install it before the formal run: python -m pip install openpyxl==3.1.5
-    exit /b 13
-  )
-
   set "COMPLETE_ROOT=%~f3"
   if not defined COMPLETE_ROOT set "COMPLETE_ROOT=%ROOT%\out\prenovelty_complete"
   if not exist "!COMPLETE_ROOT!" mkdir "!COMPLETE_ROOT!"
@@ -63,11 +51,11 @@ if /I "%MODE%"=="prenovelty-complete" (
   call "%~f0" "%CONFIG%" prenovelty-soak30 "!COMPLETE_ROOT!\soak30"
   if errorlevel 1 exit /b !errorlevel!
 
-  python "%~dp0hairgpu_prenovelty_complete_v2.py" ^
-    --root "!COMPLETE_ROOT!" ^
-    --config "%CONFIG%" ^
-    --repo-root "%ROOT%" ^
-    --coverage-seed 1103
+  set "COMPLETE_NATIVE=%ROOT%\bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+  set "COMPLETE_GIT="
+  for /f "delims=" %%G in ('where git.exe') do if not defined COMPLETE_GIT set "COMPLETE_GIT=%%G"
+  if not defined COMPLETE_GIT exit /b 10
+  "!COMPLETE_NATIVE!" --prenovelty-aggregate "!COMPLETE_ROOT!" "%CONFIG%" "%ROOT%" "!COMPLETE_GIT!" "%SystemRoot%\System32\tar.exe" 1103 v2
   if errorlevel 1 exit /b !errorlevel!
 
   echo Pre-novelty complete evidence:
@@ -116,19 +104,10 @@ if /I not "%MODE%"=="prepare-asset" if /I not "%MODE%"=="refreeze-asset" if /I n
   exit /b 2
 )
 
-where python >nul 2>nul
-if errorlevel 1 (
-  echo ERROR: python.exe was not found in PATH.
-  exit /b 3
-)
-python -c "import sys; raise SystemExit(0 if sys.version_info >= (3,10) else 1)"
-if errorlevel 1 (
-  echo ERROR: Python 3.10 or later is required.
-  exit /b 4
-)
-set "PYTHONHASHSEED=0"
-set "PYTHONUTF8=1"
-
+if /I "%MODE%"=="prepare-asset" goto :native_setup
+if /I "%MODE%"=="refreeze-asset" goto :native_setup
+if /I "%MODE%"=="startup20" goto :native_setup
+:native_setup
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" (
   echo ERROR: vswhere.exe was not found.
@@ -180,7 +159,8 @@ if /I "%MODE%"=="soak8h" (
 
 set "FROZEN_BUNDLE=%ROOT%\benchmarks\novelty01\frozen_asset_bundle"
 if not defined HAIRGPU_FROZEN_ASSET_MANIFEST (
-  for /f "usebackq delims=" %%M in (`python -c "import json,pathlib; c=pathlib.Path(r'%CONFIG%').resolve(); j=json.loads(c.read_text(encoding='utf-8-sig')); p=pathlib.Path(j['source']['asset_manifest']); print((p if p.is_absolute() else c.parent/p).resolve())"`) do set "HAIRGPU_FROZEN_ASSET_MANIFEST=%%M"
+  for /f "usebackq delims=" %%M in (`powershell.exe -NoProfile -NonInteractive -File "%~dp0Resolve-SuiteConfigPath.ps1" -Config "%CONFIG%" -Key source.asset_manifest`) do set "HAIRGPU_FROZEN_ASSET_MANIFEST=%%M"
+  if not defined HAIRGPU_FROZEN_ASSET_MANIFEST exit /b 9
 )
 
 rem Asset creation/refreeze intentionally does not require an existing manifest.
@@ -199,6 +179,10 @@ echo [1/8] Rebuilding HairSystem Release x64 without Step0...
 "%MSBUILD%" "%ROOT%\HairSystem.sln" /m /t:Rebuild /p:Configuration=Release /p:Platform=x64 /p:HairGpuStep0ProfileEnabled=false /p:HairGpuFormalBuild=true
 if errorlevel 1 exit /b %errorlevel%
 set "VIEWER=%VIEWER_DIR%\HairSystem.exe"
+"%MSBUILD%" "%ROOT%\HairSystemExperiment.vcxproj" /m /p:Configuration=Release /p:Platform=x64
+if errorlevel 1 exit /b %errorlevel%
+set "NATIVE=%ROOT%\bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+if not exist "%NATIVE%" exit /b 7
 if not exist "%VIEWER%" (
   echo ERROR: Release viewer was not generated: "%VIEWER%"
   exit /b 7
@@ -215,52 +199,40 @@ echo [3/8] Running HLSL load/compile self-test...
 "%VIEWER%" --shader-self-test
 if errorlevel 1 exit /b %errorlevel%
 
-echo [4/8] Checking Python syntax...
-python -m py_compile "%~dp0freeze_novelty01_asset.py" "%~dp0hairgpu_final_run.py" "%~dp0hairgpu_runtime_suite.py" "%~dp0hairgpu_safe_runtime_suite.py" "%~dp0hairgpu_final_db.py" "%~dp0hairgpu_final_excel.py" "%~dp0hairgpu_prenovelty_complete.py" "%~dp0hairgpu_prenovelty_complete_v2.py" "%~dp0hairgpu_frozen_bundle_lock.py"
-if errorlevel 1 exit /b %errorlevel%
+for /f "delims=" %%G in ('where git.exe') do if not defined NATIVE_GIT set "NATIVE_GIT=%%G"
+if not defined NATIVE_GIT exit /b 10
+if /I "%MODE%"=="prepare-asset" goto :native_asset_checks
+if /I "%MODE%"=="refreeze-asset" goto :native_asset_checks
 
-echo [5/8] Running lock, telemetry-contract, suite-selection, and aggregate self-tests...
-python "%~dp0hairgpu_final_run.py" --self-test
+echo [4/8] Running native source and runtime contract tests...
+"%NATIVE%" --self-test
 if errorlevel 1 exit /b %errorlevel%
-python "%~dp0hairgpu_runtime_suite.py" --self-test
+"%NATIVE%" --source-contract-tests "%ROOT%"
 if errorlevel 1 exit /b %errorlevel%
-python "%~dp0hairgpu_prenovelty_complete.py" --self-test
+echo [5/8] Materializing the requested historical suite plan...
+powershell.exe -NoProfile -NonInteractive -File "%~dp0Invoke-NativeSuitePlan.ps1" -Repo "%ROOT%" -Config "%CONFIG%" -Mode "%MODE%" -Output "%~3"
 if errorlevel 1 exit /b %errorlevel%
-python "%~dp0hairgpu_prenovelty_complete_v2.py" --self-test
-if errorlevel 1 exit /b %errorlevel%
-python "%~dp0hairgpu_frozen_bundle_lock.py" --self-test
-if errorlevel 1 exit /b %errorlevel%
-python -m unittest discover -s "%ROOT%\tests\final_stage" -p "test_*.py"
-if errorlevel 1 exit /b %errorlevel%
+echo This historical suite configuration was not measured. Use the signed native B0/P runner for new thesis evidence.
+exit /b 5
 
-if /I "%MODE%"=="prepare-asset" goto :prepare_asset
+:native_asset_checks
+"%NATIVE%" --self-test
+if errorlevel 1 exit /b %errorlevel%
+"%NATIVE%" --source-contract-tests "%ROOT%"
+if errorlevel 1 exit /b %errorlevel%
 if /I "%MODE%"=="refreeze-asset" goto :refreeze_asset
-
-echo [6/8] Confirming active power scheme...
-powercfg /GETACTIVESCHEME
-if errorlevel 1 (
-  echo ERROR: Failed to read the active Windows power scheme.
-  exit /b 8
-)
-
-echo [7/8] Running strict dry-run preflight (%MODE%)...
-python "%~dp0hairgpu_runtime_suite.py" --config "%CONFIG%" --dry-run --viewer-exe "%VIEWER%" %RUN_KIND_ARGS% %FILTER_ARGS% %OUTPUT_ARG%
-if errorlevel 1 exit /b %errorlevel%
-
-echo [8/8] Running Release x64 suite (%MODE%)...
-python "%~dp0hairgpu_runtime_suite.py" --config "%CONFIG%" --resume --fail-policy continue --viewer-exe "%VIEWER%" %RUN_KIND_ARGS% %FILTER_ARGS% %OUTPUT_ARG%
-exit /b %errorlevel%
-
 :prepare_asset
 echo [6/8] Ensuring one immutable canonical 100k Frozen Asset bundle...
-python "%~dp0hairgpu_frozen_bundle_lock.py" ^
-  --ensure ^
-  --bundle-dir "%FROZEN_BUNDLE%" ^
-  --config "%CONFIG%" ^
-  --viewer "%VIEWER%" ^
-  --freeze-tool "%~dp0freeze_novelty01_asset.py" ^
-  --operator "%HAIRGPU_FREEZE_OPERATOR%" ^
-  --repo-root "%ROOT%"
+if not exist "%FROZEN_BUNDLE%\frozen_asset_manifest.json" (
+  if exist "%FROZEN_BUNDLE%\frozen_bundle_lock.json" exit /b 10
+  if not defined HAIRGPU_FREEZE_OPERATOR exit /b 10
+  "%NATIVE%" --freeze-formal-asset "%CONFIG%" "%FROZEN_BUNDLE%" "%VIEWER%" "%ROOT%" "%NATIVE_GIT%" "%HAIRGPU_FREEZE_OPERATOR%" create
+  if errorlevel 1 exit /b !errorlevel!
+)
+"%NATIVE%" --verify-formal-asset "%FROZEN_BUNDLE%" "%VIEWER%"
+if errorlevel 1 exit /b %errorlevel%
+
+"%NATIVE%" --bundle-lock "%FROZEN_BUNDLE%" "%CONFIG%" "%ROOT%" "%NATIVE_GIT%" ensure
 if errorlevel 1 exit /b %errorlevel%
 echo [8/8] Frozen Asset bundle verified without implicit regeneration.
 echo Manifest: "%FROZEN_BUNDLE%\frozen_asset_manifest.json"
@@ -273,14 +245,12 @@ if not defined HAIRGPU_FREEZE_OPERATOR (
   exit /b 10
 )
 echo [6/8] Explicitly regenerating and re-locking the canonical 100k bundle...
-python "%~dp0hairgpu_frozen_bundle_lock.py" ^
-  --refreeze ^
-  --bundle-dir "%FROZEN_BUNDLE%" ^
-  --config "%CONFIG%" ^
-  --viewer "%VIEWER%" ^
-  --freeze-tool "%~dp0freeze_novelty01_asset.py" ^
-  --operator "%HAIRGPU_FREEZE_OPERATOR%" ^
-  --repo-root "%ROOT%"
+"%NATIVE%" --freeze-formal-asset "%CONFIG%" "%FROZEN_BUNDLE%" "%VIEWER%" "%ROOT%" "%NATIVE_GIT%" "%HAIRGPU_FREEZE_OPERATOR%" refreeze
+if errorlevel 1 exit /b %errorlevel%
+"%NATIVE%" --verify-formal-asset "%FROZEN_BUNDLE%" "%VIEWER%"
+if errorlevel 1 exit /b %errorlevel%
+
+"%NATIVE%" --bundle-lock "%FROZEN_BUNDLE%" "%CONFIG%" "%ROOT%" "%NATIVE_GIT%" refreeze
 exit /b %errorlevel%
 
 :startup20
@@ -288,27 +258,19 @@ set "STARTUP_REPORT=%ROOT%\out\startup20\startup20_summary.json"
 if not "%~3"=="" set "STARTUP_REPORT=%~f3\startup20_summary.json"
 for %%I in ("%STARTUP_REPORT%") do if not exist "%%~dpI" mkdir "%%~dpI"
 echo Running 20 real Viewer startup/render-loop/shutdown repetitions...
-python "%~dp0hairgpu_startup_self_test.py" ^
-  --viewer "%VIEWER%" ^
-  --repetitions 20 ^
-  --startup-timeout 120 ^
-  --run-seconds 5 ^
-  --shutdown-timeout 30 ^
-  --report "%STARTUP_REPORT%"
+"%NATIVE%" --startup-test "%VIEWER%" "%STARTUP_REPORT%" 20 120000 5000 30000
 exit /b %errorlevel%
 
 :projection4070_to_1660
 set "PROJECTION_OUTPUT=%~f3"
 if "%~3"=="" (
-  for /f "usebackq delims=" %%O in (`python -c "import json,pathlib; c=pathlib.Path(r'%CONFIG%').resolve(); j=json.loads(c.read_text(encoding='utf-8-sig')); p=pathlib.Path(j.get('outputs_dir','../../out/novelty01_baseline')); print((p if p.is_absolute() else c.parent/p).resolve())"`) do set "PROJECTION_OUTPUT=%%O"
+  for /f "usebackq delims=" %%O in (`powershell.exe -NoProfile -NonInteractive -File "%~dp0Resolve-SuiteConfigPath.ps1" -Config "%CONFIG%" -Key outputs_dir -Fallback "../../out/novelty01_baseline"`) do set "PROJECTION_OUTPUT=%%O"
+  if not defined PROJECTION_OUTPUT exit /b 9
 )
 if not defined PROJECTION_OUTPUT (
   echo ERROR: Failed to resolve the projection source output directory.
   exit /b 12
 )
 echo Generating separate theoretical GTX 1660 projection from actual RTX 4070 Ti SUPER evidence...
-python "%~dp0hairgpu_runtime_suite.py" --emit-gtx1660-projection --config "%CONFIG%" --output "%PROJECTION_OUTPUT%"
-if errorlevel 1 exit /b !errorlevel!
-echo Projection report: "%PROJECTION_OUTPUT%\gtx1660_theoretical_projection.json"
-echo NOTE: This report is theoretical only and is not GTX 1660 formal evidence.
-exit /b 0
+echo The historical GTX 1660 projection requires previously validated measured evidence and is not executed by this launcher.
+exit /b 5

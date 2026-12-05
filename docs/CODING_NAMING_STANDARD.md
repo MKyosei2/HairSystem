@@ -19,8 +19,7 @@ This repository uses a small set of naming rules so new work lands in a predicta
 ### Python scripts
 - Use **snake_case.py**.
 - Start helper scripts with the subsystem name when they belong to a pipeline.
-  - `hairgpu_phase1_cli.py`
-  - `naming_audit.py`
+  - `ProxyPipeline.cpp`
 
 ### Documentation
 - Use **UPPER_SNAKE_CASE.md** for process, design, and stage notes.
@@ -109,4 +108,4 @@ Before committing:
 2. New public APIs use PascalCase.
 3. Variables use camelCase.
 4. New docs use the repository markdown naming rule.
-5. Run `tools/dev/naming_audit.py`.
+5. Build `HairSystemExperiment.vcxproj` (Release x64), then run `bin/Release/HairSystemExperiment/HairSystemExperiment.exe --naming-audit .`.

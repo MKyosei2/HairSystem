@@ -19,7 +19,9 @@ param(
     [string]$Cases = "T01,T02,T03,T04,T05,T06,T07",
 
     [Parameter(Mandatory=$false)]
-    [string]$Seeds = "1,2"
+    [string]$Seeds = "1,2",
+    [switch]$PlanOnly,
+    [switch]$ReportOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,28 +36,29 @@ if ([string]::IsNullOrWhiteSpace($Output)) {
     $Output = Join-Path $RepoRoot "thesis_practical_results\$stamp"
 }
 
-$script = Join-Path $RepoRoot "tools\final_stage\hairgpu_thesis_practical_matrix.py"
-if (-not (Test-Path $script)) { throw "Missing: $script" }
+$native = Join-Path $RepoRoot "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+if (-not (Test-Path -LiteralPath $native -PathType Leaf)) { throw "Build HairSystemExperiment.vcxproj Release x64 first." }
 if (-not (Test-Path $Template)) { throw "Missing: $Template" }
-
+if ($ReportOnly) {
+    & $native --practical-report $Output (Join-Path $Output 'report') 8
+    if ($LASTEXITCODE -ne 0) { throw 'Existing practical evidence failed validation.' }
+    return
+}
 New-Item -ItemType Directory -Force -Path $Output | Out-Null
-
-python $script `
-    --repo $RepoRoot `
-    --viewer $ViewerExe `
-    --template $Template `
-    --output $Output `
-    --profile $Profile `
-    --cases $Cases `
-    --seeds $Seeds
+$configPath = Join-Path $Output "native_practical_config.json"
+if (Test-Path -LiteralPath $configPath) { throw "Configuration already exists." }
+$config = @{dry_run=[bool]$PlanOnly; repo=$RepoRoot; viewer=$ViewerExe; template=(Resolve-Path $Template).Path; output=[IO.Path]::GetFullPath($Output);  profile=$Profile; cases=$Cases; seeds=$Seeds}
+[IO.File]::WriteAllText($configPath,($config | ConvertTo-Json -Depth 4),(New-Object Text.UTF8Encoding($false)))
+& $native --legacy-practical-matrix $configPath
 
 if ($LASTEXITCODE -ne 0) {
     throw "Thesis practical matrix failed. ExitCode=$LASTEXITCODE"
 }
 
-$reportScript = Join-Path $RepoRoot "tools\final_stage\hairgpu_thesis_practical_report.py"
+if ($PlanOnly) { return }
+$reportScript = Join-Path $RepoRoot "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
 $reportOutput = Join-Path $Output "report"
-python $reportScript --input $Output --output $reportOutput
+& $reportScript --practical-report $Output $reportOutput 8
 if ($LASTEXITCODE -ne 0) {
     throw "Evidence report is incomplete. Inspect $reportOutput"
 }

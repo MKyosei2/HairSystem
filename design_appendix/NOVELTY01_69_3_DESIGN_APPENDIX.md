@@ -242,7 +242,7 @@ Static Groupのサンプルだけを非表示で動的に解く。閾値付近�
 * 品質値はMedian／p95／Maximumを併記
 * 50ms以上、100ms以上Frame数を報告
 
-集計は`hairgpu_novelty01_report.py`を用いる。
+集計は`LegacyNoveltyReport.cpp`を用いる。
 
 ---
 
@@ -264,7 +264,7 @@ Telemetry Readback Ring/GPU Query
 OIT Render Targets
 ```
 
-`hairgpu_novelty01_resource_audit.py`でProposal、Ground Truth追加分、Peakを出力する。
+`HairSystemExperiment.exe --resource-audit . artifacts/novelty01_resource_audit.json --strict` でProposal、Ground Truth追加分、Peakを出力する（Release x64を事前にビルド）。
 
 ---
 

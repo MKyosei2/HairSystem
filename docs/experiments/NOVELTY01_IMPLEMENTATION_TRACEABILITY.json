@@ -136,7 +136,7 @@
       "requirement": "Separated quality, performance, determinism, soak and GTX1660 orchestration",
       "status": "Connected",
       "evidence": [
-        "hairgpu_novelty01_formal_suite.py",
+        "LegacyMatrixOrchestrator.cpp",
         "Run_Novelty01_Formal_Matrix_And_Gate.bat"
       ]
     },
@@ -145,7 +145,7 @@
       "requirement": "Fail-closed final merge gate",
       "status": "Connected",
       "evidence": [
-        "hairgpu_novelty01_gate.py",
+        "LegacyNoveltyReport.cpp",
         "novelty01_merge_gate.json"
       ]
     }

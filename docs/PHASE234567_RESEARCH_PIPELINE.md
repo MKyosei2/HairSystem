@@ -11,16 +11,9 @@
 
 ## 実行
 
-```bash
-python tools/research/hairgpu_research_pipeline.py \
-  --db-path out/research.db \
-  --output-dir out/research_run \
-  --cli-path build/hairgpu_cli \
-  --asset-path docs/sample_assets/import_curves_template.csv \
-  --experiment-name "Phase 2-7 Dry Run" \
-  --scenario-code S3 \
-  --method-code D
-```
+~~~powershell
+.\tools\phase1\Run-NativeProxy.ps1 -Research -DbPath out/research.db -OutputDir out/research_run -CliPath build/hairgpu_cli.exe -AssetPath docs/sample_assets/import_curves_template.csv -ExperimentName "Phase 2-7 Dry Run" -ScenarioCode S3 -MethodCode D
+~~~
 
 ## 出力
 

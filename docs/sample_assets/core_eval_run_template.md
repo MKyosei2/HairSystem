@@ -1,21 +1,24 @@
 # Core evaluation quick template
 
-Example:
+Build HairSystemExperiment.vcxproj in Release x64. Create a JSON options file:
 
-```bash
-python tools/final_stage/hairgpu_core_eval.py \
-  --cli build/cli-debug/apps/cli/hairgpu_cli \
-  --input docs/sample_assets/proposal_edit_stack.csv \
-  --teacher-dir out_suite/teacher \
-  --bundle-dir out_suite/bundle \
-  --output-dir out/core_eval \
-  --max-active-clusters 6 \
-  --max-active-guides 64 \
-  --target-frame-ms 16.67
+```json
+{
+  "cli": "bin/Release/hairgpu_cli/hairgpu_cli.exe",
+  "input": "docs/sample_assets/proposal_edit_stack.csv",
+  "teacher_dir": "out_suite/teacher",
+  "bundle_dir": "out_suite/bundle",
+  "output_dir": "out/core_eval",
+  "max_active_clusters": 6,
+  "max_active_guides": 64,
+  "target_frame_ms": 16.67
+}
 ```
 
-Generated artifacts:
+Then run:
 
-- `core_eval_manifest.json`
-- `final_project_summary.json`
-- `final_project_report.md`
+```powershell
+.\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --core-eval-config .\core_eval_options.json
+```
+
+Generated artifacts: core_eval_manifest.json, final_project_summary.json, final_project_report.md. Use a new output directory.

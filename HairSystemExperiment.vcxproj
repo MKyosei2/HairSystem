@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{8D72AE94-672C-4FC9-9A4A-F543B78038C9}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword><RootNamespace>HairSystemExperiment</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType><PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(MSBuildThisFileDirectory)bin\$(Configuration)\HairSystemExperiment\</OutDir>
+    <IntDir>$(MSBuildThisFileDirectory)bin-int\$(Configuration)\HairSystemExperiment\</IntDir>
+    <TargetName>HairSystemExperiment</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp17</LanguageStandard><WarningLevel>Level4</WarningLevel>
+      <ConformanceMode>true</ConformanceMode><ExceptionHandling>Sync</ExceptionHandling><FloatingPointModel>Strict</FloatingPointModel>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link><SubSystem>Console</SubSystem><AdditionalDependencies>bcrypt.lib;ole32.lib;powrprof.lib;psapi.lib;pdh.lib;user32.lib;wintrust.lib;crypt32.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
+  </ItemDefinitionGroup>
+  <ItemGroup><ClInclude Include="tools\final_stage\native\Foundation.h" /></ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="tools\final_stage\native\DataIO.cpp" />
+    <ClCompile Include="tools\final_stage\native\WindowsFoundation.cpp" />
+    <ClCompile Include="tools\final_stage\native\ExperimentMain.cpp" />
+    <ClCompile Include="tools\final_stage\native\Preparation.cpp" />
+    <ClCompile Include="tools\final_stage\native\ExperimentMatrix.cpp" />
+    <ClCompile Include="tools\final_stage\native\WindowGuard.cpp" />
+    <ClCompile Include="tools\final_stage\native\SeededInputs.cpp" />
+    <ClCompile Include="tools\final_stage\native\RuntimeCase.cpp" />
+    <ClCompile Include="tools\final_stage\native\TelemetryAudit.cpp" />
+    <ClCompile Include="tools\final_stage\native\VisualAudit.cpp" />
+    <ClCompile Include="tools\final_stage\native\QualificationCapture.cpp" />
+    <ClCompile Include="tools\final_stage\native\DecisionAudit.cpp" />
+    <ClCompile Include="tools\final_stage\native\DevelopmentReport.cpp" />
+    <ClCompile Include="tools\final_stage\native\HardwareAudit.cpp" />
+    <ClCompile Include="tools\final_stage\native\EvidenceContracts.cpp" />
+    <ClCompile Include="tools\final_stage\native\SourceContractTests.cpp" />
+    <ClCompile Include="tools\final_stage\native\EngineeringAudits.cpp" />
+    <ClCompile Include="tools\final_stage\native\TrajectoryAudit.cpp" />
+    <ClCompile Include="tools\final_stage\native\BundleLock.cpp" />
+    <ClCompile Include="tools\final_stage\native\StartupTest.cpp" />
+    <ClCompile Include="tools\final_stage\native\ExtendedSourceContracts.cpp" />
+    <ClCompile Include="tools\final_stage\native\ExtendedAnalysis.cpp" />
+    <ClCompile Include="tools\final_stage\native\ExploratoryAsset.cpp" />
+    <ClCompile Include="tools\final_stage\native\LegacyUtilities.cpp" />
+    <ClCompile Include="tools\final_stage\native\MigratedPhysicsTests.cpp" />
+    <ClCompile Include="tools\final_stage\native\FormalFinalGate.cpp" />
+    <ClCompile Include="tools\final_stage\native\NativePreflight.cpp" />
+    <ClCompile Include="tools\final_stage\native\BranchContext.cpp" />
+    <ClCompile Include="tools\final_stage\native\HypothesisGate.cpp" />
+    <ClCompile Include="tools\final_stage\native\PracticalReport.cpp" />
+    <ClCompile Include="tools\final_stage\native\LegacyNoveltyReport.cpp" />
+    <ClCompile Include="tools\final_stage\native\LegacyMatrixOrchestrator.cpp" />
+    <ClCompile Include="tools\final_stage\native\Readiness.cpp" />
+    <ClCompile Include="tools\final_stage\native\Step0Audit.cpp" />
+    <ClCompile Include="tools\final_stage\native\DiagnosticOrchestration.cpp" />
+    <ClCompile Include="tools\final_stage\native\AssetBinding.cpp" />
+    <ClCompile Include="tools\final_stage\native\NoveltySourceContracts.cpp" />
+    <ClCompile Include="tools\final_stage\native\LocalDebugReport.cpp" />
+    <ClCompile Include="tools\final_stage\native\NativeSqlite.cpp" />
+    <ClCompile Include="tools\final_stage\native\NativeWorkbook.cpp" />
+    <ClCompile Include="tools\final_stage\native\ProxyPipeline.cpp" />
+    <ClCompile Include="tools\final_stage\native\ProxyResearch.cpp" />
+    <ClCompile Include="tools\final_stage\native\FinalWorkbook.cpp" />
+    <ClCompile Include="tools\final_stage\native\FinalDatabase.cpp" />
+    <ClCompile Include="tools\final_stage\native\CompletionGate.cpp" />
+    <ClCompile Include="tools\final_stage\native\PreNoveltyArchive.cpp" />
+    <ClCompile Include="tools\final_stage\native\FinalEvidence.cpp" />
+    <ClCompile Include="tools\final_stage\native\FormalOutcomePolicy.cpp" />
+    <ClCompile Include="tools\final_stage\native\ShaderSafetyContracts.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

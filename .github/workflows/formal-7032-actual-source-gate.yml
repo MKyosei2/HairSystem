@@ -18,9 +18,6 @@ jobs:
   source-gate:
     runs-on: windows-2022
     timeout-minutes: 25
-    env:
-      PYTHONUTF8: "1"
-      PYTHONHASHSEED: "0"
 
     steps:
       - name: Checkout
@@ -29,34 +26,19 @@ jobs:
           fetch-depth: 0
           clean: true
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Python syntax for actual 70.32
-        shell: pwsh
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build and test native window monitor
+        shell: powershell
         run: |
-          $targets = @(
-            'tools/final_stage/hairgpu_novelty01_matrix_7032.py',
-            'tools/final_stage/hairgpu_thesis_report_7032.py',
-            'tools/final_stage/hairgpu_thesis_final_gate_7032.py',
-            'tests/final_stage/test_thesis_formal_experiment_contract_7032.py'
-          )
-          foreach ($target in $targets) {
-            python -m py_compile $target
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          & .\tools\final_stage\Build-NativeExperimentForTests.ps1 -Repo $PWD.Path
+          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Native regression failed' }
 
-      - name: 70.32 shutdown-race contract regression tests
-        shell: pwsh
+      - name: Native-only regression and formal plan audit
+        shell: powershell
         run: |
-          python -m unittest discover `
-            -s tests/final_stage `
-            -p test_thesis_formal_experiment_contract_7032.py `
-            -v
+          & .\tools\final_stage\Test-NativeOnlyContracts.ps1 -Repo $PWD.Path
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Windows PowerShell 5.1 parser check
         shell: powershell
         run: |
@@ -94,9 +76,9 @@ jobs:
       - name: Guard and contract invariants
         shell: pwsh
         run: |
-          $source = Get-Content tools/final_stage/hairgpu_novelty01_matrix_7032.py -Raw
+          $source = Get-Content tools/final_stage/native/WindowGuard.cpp -Raw
           foreach ($required in @(
-            'NORMAL_SHUTDOWN_WINDOW_GRACE_SECONDS = 2.0',
+            'graceMs=2000',
             'window-lost-before-process-exit',
             'client-area-changed',
             'primary-display-changed',

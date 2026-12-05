@@ -69,11 +69,12 @@ if ($source.IndexOf("7031", [StringComparison]::Ordinal) -ge 0) {
 }
 
 foreach ($requiredBinding in @(
-    "hairgpu_novelty01_matrix_7032.py",
-    "hairgpu_thesis_report_7032.py",
-    "hairgpu_thesis_final_gate_7032.py",
+    # The final execution owner checks the native matrix/report/gate bindings.
+    # This adapter only needs to verify the inherited transformation contract.
+    "--formal-report",
+    "--formal-final-gate",
     "NOVELTY01_FORMAL_CONTRACT_7032.json",
-    "test_thesis_formal_experiment_contract_7032.py",
+    "Test-NativePreparationContracts.ps1",
     'formalRevision = "70.32"'
 )) {
     if ($source.IndexOf($requiredBinding, [StringComparison]::Ordinal) -lt 0) {

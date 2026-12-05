@@ -27,8 +27,6 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 75
     env:
-      PYTHONUTF8: "1"
-      PYTHONHASHSEED: "0"
       HAIRGPU_N01_FORMAL_TELEMETRY: "1"
 
     steps:
@@ -38,14 +36,22 @@ jobs:
           fetch-depth: 0
           clean: true
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
       - name: Add MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      - name: Native source contract regressions
+        shell: powershell
+        run: |
+          & msbuild.exe HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { throw "Native build failed" }
+          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --source-contract-tests "$PWD"
+          if ($LASTEXITCODE -ne 0) { throw "Native source contracts failed" }
+
+      - name: Native-only regression and dependency audit
+        shell: powershell
+        run: |
+          & .\tools\final_stage\Test-NativeOnlyContracts.ps1 -Repo $PWD.Path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Locate FXC
         shell: pwsh
         run: |
@@ -59,36 +65,6 @@ jobs:
           "FXC=$fxc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Split-Path $fxc | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           Write-Host "Using FXC: $fxc"
-
-      - name: Python syntax
-        shell: pwsh
-        run: |
-          $targets = @(
-            'tools/final_stage/hairgpu_novelty01_matrix.py',
-            'tools/final_stage/hairgpu_novelty01_matrix_7030.py',
-            'tools/final_stage/hairgpu_novelty01_matrix_7031.py',
-            'tools/final_stage/hairgpu_novelty01_readiness_smoke.py',
-            'tools/final_stage/hairgpu_novelty01_preflight.py',
-            'tools/final_stage/hairgpu_final_run.py',
-            'tools/final_stage/hairgpu_thesis_report_7030.py',
-            'tools/final_stage/hairgpu_thesis_report_7031.py',
-            'tools/final_stage/hairgpu_thesis_final_gate_7030.py',
-            'tools/final_stage/hairgpu_thesis_final_gate_7031.py',
-            'tests/final_stage/test_novelty01_complete_contract.py',
-            'tests/final_stage/test_novelty01_runtime_contract.py',
-            'tests/final_stage/test_novelty01_formal_asset_binding_contract.py',
-            'tests/final_stage/test_post_sign_execution_readiness_7029.py',
-            'tests/final_stage/test_thesis_formal_experiment_contract_7030.py',
-            'tests/final_stage/test_thesis_formal_experiment_contract_7031.py'
-          )
-          foreach ($target in $targets) {
-            python -m py_compile $target
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-
-      - name: Direct formal runner self-test
-        shell: pwsh
-        run: python tools/final_stage/hairgpu_final_run.py --self-test
 
       - name: 70.29 signing script parser check
         shell: pwsh
@@ -195,23 +171,12 @@ jobs:
             -ValidateTransformOnly
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: All final-stage regression tests
-        shell: pwsh
-        run: |
-          python -m unittest discover -s tests/final_stage -p "test_*.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest discover -s tools/final_stage -p "test_hairgpu_novelty01_preflight.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Strict source and shader preflight
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          python tools/final_stage/hairgpu_novelty01_preflight.py `
-            --repo . `
-            --require-fxc `
-            --require-clean-git `
-            --json artifacts/novelty01_preflight.json
+          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --preflight "$PWD" artifacts/novelty01_preflight.json required clean
+          if ($LASTEXITCODE -ne 0) { throw "Native preflight failed" }
 
       - name: Release x64 formal rebuild
         shell: pwsh
@@ -272,9 +237,6 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.run_formal_smoke
     runs-on: [self-hosted, Windows, X64, RTX4070TiSUPER, HairSystem]
     timeout-minutes: 120
-    env:
-      PYTHONUTF8: "1"
-      PYTHONHASHSEED: "0"
 
     steps:
       - name: Checkout

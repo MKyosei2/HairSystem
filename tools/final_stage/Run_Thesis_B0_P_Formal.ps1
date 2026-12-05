@@ -32,9 +32,9 @@ $ErrorActionPreference = "Stop"
 # ----------------------------------------------------------------------
 # Formal child-process text encoding contract.
 #
-# Windows PowerShell 5.1, Python and localized Windows utilities such as
+# Windows PowerShell 5.1 and localized Windows utilities such as
 # powercfg.exe can otherwise disagree about the inherited console code page.
-# The thesis runner uses UTF-8 end-to-end so Python's text-mode subprocess
+# The thesis runner uses UTF-8 end-to-end so native subprocess
 # readers decode exactly the bytes emitted by native child processes.  This is
 # an execution-environment fix only: it does not change B0/P physics, workload,
 # thresholds, run counts, or evidence semantics.
@@ -42,8 +42,6 @@ $ErrorActionPreference = "Stop"
 $FormalUtf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = $FormalUtf8NoBom
 $OutputEncoding = $FormalUtf8NoBom
-$env:PYTHONUTF8 = "1"
-$env:PYTHONIOENCODING = "utf-8:replace"
 $env:HAIRGPU_FORMAL_TEXT_ENCODING = "utf-8"
 
 $ChcpPath = Join-Path $env:SystemRoot "System32\chcp.com"
@@ -133,7 +131,7 @@ function Enter-FormalHostGuard {
         throw "Could not activate the High Performance power scheme."
     }
 
-    # Validate by GUID, not by the localized display name.  The Python runtime
+    # Validate by GUID, not by the localized display name.  The native runtime
     # still records the localized name as evidence, but pass/fail of this host
     # guard is language-independent.
     $activeScheme = Assert-FormalHighPerformancePowerScheme
@@ -202,15 +200,6 @@ function Invoke-NativeChecked {
     $root = Join-Path (Join-Path $OutputRoot "process_logs") ("stage_" + $PID)
     [void](Invoke-HairSystemNativeProcess -FilePath $FilePath -Arguments $Arguments `
         -Label $Label -EvidenceRoot $root -WorkingDirectory $WorkingDirectory -TimeoutSeconds $TimeoutSeconds)
-}
-
-function Get-PythonCommand {
-    $py = Get-Command py.exe -ErrorAction SilentlyContinue
-    if ($null -ne $py) {
-        return [PSCustomObject]@{ FilePath = $py.Source; Prefix = @("-3") }
-    }
-    $python = Get-Command python.exe -ErrorAction Stop
-    return [PSCustomObject]@{ FilePath = $python.Source; Prefix = @() }
 }
 
 function Get-MSBuildPath {
@@ -521,7 +510,8 @@ function Write-JsonFile {
     $temporary = "$Path.tmp.$PID"
     $Value | ConvertTo-Json -Depth 30 |
         Set-Content -LiteralPath $temporary -Encoding UTF8
-    Move-Item -LiteralPath $temporary -Destination $Path -Force
+    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, $null) }
+    else { [IO.File]::Move($temporary, $Path) }
 }
 
 function Set-ObjectProperty {
@@ -673,62 +663,18 @@ function Assert-CompletedStages {
 }
 
 function Invoke-StaticContractChecks {
-    $python = Get-PythonCommand
-    $compileTargets = @(
-        "tools/final_stage/freeze_novelty01_asset.py",
-        "tools/final_stage/hairgpu_novelty01_matrix.py",
-        "tools/final_stage/hairgpu_thesis_report.py",
-        "tools/final_stage/hairgpu_thesis_final_gate.py",
-        "tests/final_stage/test_thesis_formal_experiment_contract.py",
-        "tests/final_stage/test_novelty01_performance_readback_stability.py"
-    )
-    foreach ($relative in $compileTargets) {
-        $path = Join-Path $Repo $relative
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-            throw "Formal source file is missing: $path"
-        }
-        Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @("-m", "py_compile", $path)) `
-            -Label "Python syntax: $relative"
-    }
-
-    Invoke-NativeChecked `
-        -FilePath $python.FilePath `
-        -Arguments (@($python.Prefix) + @(
-            "-m", "unittest", "discover",
-            "-s", (Join-Path $Repo "tests\final_stage"),
-            "-p", "test_thesis_formal_experiment_contract.py",
-            "-v"
-        )) `
-        -Label "Thesis formal source contract tests"
-
-    Invoke-NativeChecked `
-        -FilePath $python.FilePath `
-        -Arguments (@($python.Prefix) + @(
-            "-m", "unittest", "discover",
-            "-s", (Join-Path $Repo "tests\final_stage"),
-            "-p", "test_novelty01_performance_readback_stability.py",
-            "-v"
-        )) `
-        -Label "P/Performance query-gated readback regression tests"
-
-    $preflight = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_preflight.py"
-    $preflightJson = Join-Path $env:TEMP "hairgpu_n01_prepare_preflight_$PID.json"
-    try {
-        Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $preflight,
-                "--repo", $Repo,
-                "--json", $preflightJson
-            )) `
-            -Label "Novelty01 static source preflight"
-    }
-    finally {
-        Remove-Item -LiteralPath $preflightJson -Force -ErrorAction SilentlyContinue
-    }
-
+    $signing = Assert-FormalSigningReady
+    & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo
+    $native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+    $signLogs = Join-Path (Join-Path $OutputRoot 'process_logs') ('prepare_native_sign_'+[guid]::NewGuid().ToString('N'))
+    Invoke-NativeChecked -FilePath 'powershell.exe' -Arguments @('-NoProfile','-NonInteractive','-File',$signing.SignScript,'-BuildRoot',(Split-Path -Parent $native),'-Thumbprint',$signing.Certificate.Thumbprint,'-StoreScope',$SigningStoreScope,'-EvidenceRoot',$signLogs) -Label 'Sign native preparation tool' -TimeoutSeconds 900
+    $signature = Get-AuthenticodeSignature -LiteralPath $native
+    if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine $signing.Certificate.Thumbprint) { throw 'Native preparation signature mismatch.' }
+    & (Join-Path $Repo 'tools\final_stage\Test-NativePreparationContracts.ps1') -Repo $Repo -NoBuild
+    & (Join-Path $Repo 'tools\final_stage\Test-NativeOnlyContracts.ps1') -Repo $Repo
+    $preflightPath = Join-Path (Join-Path $OutputRoot 'process_logs') ('strict_preflight_'+[guid]::NewGuid().ToString('N')+'.json')
+    Invoke-NativeChecked -FilePath $native -Arguments @('--preflight',$Repo,$preflightPath,'required','clean') -Label 'Strict native source and shader preflight' -TimeoutSeconds 900
+    # The native regression suite runs before preparation.
     Invoke-NativeChecked `
         -FilePath "git.exe" `
         -Arguments @("-C", $Repo, "diff", "--check") `
@@ -805,10 +751,9 @@ function Capture-Hardware {
     $os = Get-CimInstance Win32_OperatingSystem |
         Select-Object Caption, Version, BuildNumber, OSArchitecture, TotalVisibleMemorySize
     $powerPlan = (& powercfg.exe /getactivescheme | Out-String).Trim()
-    $python = Get-PythonCommand
-    $pythonVersion = (
-        & $python.FilePath @($python.Prefix + @("--version")) 2>&1 | Out-String
-    ).Trim()
+    # Preparation does not require an interpreter. Actual legacy measurement
+    # records its interpreter separately before the first measured case.
+    $measurementEngine = "native-cpp"
     $msbuild = Get-MSBuildPath
     $msbuildVersion = (& $msbuild -version -nologo | Out-String).Trim()
     $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'" |
@@ -907,7 +852,7 @@ function Capture-Hardware {
         computer = $computer
         operatingSystem = $os
         powerPlan = $powerPlan
-        pythonVersion = $pythonVersion
+        measurementEngine = $measurementEngine
         msbuildPath = $msbuild
         msbuildVersion = $msbuildVersion
         visualStudioVersion = $visualStudioVersion
@@ -937,7 +882,7 @@ function Capture-Hardware {
             visualStudioVersion = $visualStudioVersion
             msvcVersion = $msvcVersion
             windowsSdkVersion = $windowsSdkVersion
-            pythonVersion = $pythonVersion
+            measurementEngine = $measurementEngine
             powerPlan = $powerPlan
             displayResolution = "1920x1080"
             acPowerRequired = $true
@@ -962,7 +907,7 @@ function Assert-HardwareProfileReady {
     $requiredTextFields = @(
         "cpu", "gpu", "gpuDriver", "windowsVersion", "windowsBuild",
         "visualStudioVersion", "msvcVersion", "windowsSdkVersion",
-        "pythonVersion", "powerPlan"
+        "measurementEngine", "powerPlan"
     )
     foreach ($field in $requiredTextFields) {
         if (
@@ -1024,6 +969,17 @@ function Assert-HardwareProfileReady {
             -Value $profileHash
         Save-Session -Session $Session
     }
+}
+
+function Assert-NativeFormalTool {
+    param([Parameter(Mandatory = $true)]$Session)
+    $native = Join-Path $Repo "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+    if (-not (Test-Path -LiteralPath $native -PathType Leaf)) { throw "Native formal tool missing; start a new session with Asset." }
+    if (-not $Session.Value.PSObject.Properties["nativeFormalToolSha256"]) { throw "Session has no pinned native formal tool." }
+    if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash.ToLowerInvariant() -cne [string]$Session.Value.nativeFormalToolSha256) { throw "Native formal tool changed after Asset." }
+    $signature = Get-AuthenticodeSignature -LiteralPath $native
+    if ($signature.Status -ne "Valid" -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine [string]$Session.Value.viewerSignatureThumbprint) { throw "Native formal tool signature mismatch." }
+    return $native
 }
 
 function Build-FormalRelease {
@@ -1088,6 +1044,14 @@ function Build-FormalRelease {
             Unblock-File -LiteralPath $_.FullName -ErrorAction SilentlyContinue
         }
 
+    $nativeProject = Join-Path $Repo "HairSystemExperiment.vcxproj"
+    $nativeRoot = Join-Path $Repo "bin\Release\HairSystemExperiment"
+    $nativeExe = Join-Path $nativeRoot "HairSystemExperiment.exe"
+    Invoke-NativeChecked `
+        -FilePath $msbuild `
+        -Arguments @($nativeProject, "/m", "/t:Rebuild", "/p:Configuration=Release", "/p:Platform=x64") `
+        -Label "Build native formal report and integrity gate"
+    if (-not (Test-Path -LiteralPath $nativeExe -PathType Leaf)) { throw "Native formal executable missing." }
     $signPhase = "SIGN_EXECUTION"
     try {
     Invoke-NativeChecked `
@@ -1187,6 +1151,15 @@ function Build-FormalRelease {
         Get-FileHash -LiteralPath $signingEvidencePath -Algorithm SHA256
     ).Hash.ToLowerInvariant()
 
+    Invoke-NativeChecked `
+        -FilePath "powershell.exe" `
+        -Arguments @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $signing.SignScript, "-BuildRoot", $nativeRoot, "-Thumbprint", $observedThumbprint, "-StoreScope", $SigningStoreScope, "-EvidenceRoot", (Join-Path $Session.Directory "integrity\native_signing_processes")) `
+        -Label "Sign native formal tool" -TimeoutSeconds 900
+    $nativeSignature = Get-AuthenticodeSignature -LiteralPath $nativeExe
+    if ($nativeSignature.Status -ne "Valid" -or $null -eq $nativeSignature.SignerCertificate -or $nativeSignature.SignerCertificate.Thumbprint -ine $observedThumbprint) { throw "Native formal tool signature mismatch." }
+    Invoke-NativeChecked -FilePath $nativeExe -Arguments @("--self-test") -Label "Signed native formal tool self-test" -TimeoutSeconds 300
+    Invoke-NativeChecked -FilePath $nativeExe -Arguments @("--source-contract-tests", $Repo) -Label "Native source and shader safety regression tests" -TimeoutSeconds 300
+    Set-ObjectProperty -Object $Session.Value -Name "nativeFormalToolSha256" -Value ((Get-FileHash -LiteralPath $nativeExe -Algorithm SHA256).Hash.ToLowerInvariant())
     Set-ObjectProperty -Object $Session.Value -Name "viewerPath" -Value $viewer
     Set-ObjectProperty -Object $Session.Value -Name "viewerSha256" -Value $viewerHash
     Set-ObjectProperty -Object $Session.Value -Name "buildLogSha256" -Value $buildLogHash
@@ -1239,16 +1212,10 @@ function Assert-FrozenInputs {
         throw "Canonical scenario tree changed after Asset freeze."
     }
 
-    $python = Get-PythonCommand
-    $freeze = Join-Path $Repo "tools\final_stage\freeze_novelty01_asset.py"
+    $native = Assert-NativeFormalTool -Session $Session
     Invoke-NativeChecked `
-        -FilePath $python.FilePath `
-        -Arguments (@($python.Prefix) + @(
-            $freeze,
-            "--bundle-dir", (Join-Path $Session.Directory "asset"),
-            "--viewer-exe", $viewer,
-            "--verify-only"
-        )) `
+        -FilePath $native `
+        -Arguments @("--verify-formal-asset", (Join-Path $Session.Directory "asset"), $viewer) `
         -Label "Verify frozen asset bytes and manifest"
 }
 
@@ -1446,11 +1413,15 @@ function Invoke-Matrix {
     Assert-FrozenInputs -Session $Session
     Enter-FormalHostGuard
     Assert-FormalDisplayResolution -Session $Session
+    # This guard creates the new directory as well as rejecting pre-existing evidence.
     Assert-NewOutputDirectory -Path $Output
 
-    $python = Get-PythonCommand
+    $native = Assert-NativeFormalTool -Session $Session
+    $gitExe = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $nvidiaExe = (Get-Command nvidia-smi.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $revision = if ($Session.Value.PSObject.Properties.Name -contains 'formalRevision') { [string]$Session.Value.formalRevision } else { '70.29' }
     $viewer = Join-Path $Repo "bin\Release\HairSystem\HairSystem.exe"
-    $matrix = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_matrix.py"
+    $matrix = $native
     $template = Join-Path $Repo "docs\sample_assets\final_runtime_suite_template.json"
     $timeline = Join-Path $Repo "benchmarks\novelty01\sgapt_scenarios"
     $manifest = Join-Path $Session.Directory "asset\frozen_asset_manifest.json"
@@ -1491,22 +1462,8 @@ function Invoke-Matrix {
 
     try {
         Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $matrix,
-                "--repo", $Repo,
-                "--viewer", $viewer,
-                "--template", $template,
-                "--timeline-root", $timeline,
-                "--output", $Output,
-                "--profile", $Profile,
-                "--variants", "B0,P",
-                "--scenarios", $Scenarios,
-                "--seeds", $SeedList,
-                "--repetitions", "$RepeatCount",
-                "--schedule", "counterbalanced",
-                "--require-fxc"
-            )) `
+            -FilePath $native `
+            -Arguments @("--native-formal-matrix", $Repo, $Session.Directory, $gitExe, $nvidiaExe, $Output, $Profile, $Scenarios, $SeedList, "$RepeatCount", $revision) `
             -Label "B0/P $Profile matrix"
 
         if ($ExpectedRunCount -gt 0) {
@@ -1861,7 +1818,7 @@ switch ($Stage) {
                 Get-Date -Format "yyyyMMdd_HHmmss"
             ), $identity.Head.Substring(0, 8)
         }
-        if ($SessionId -notmatch "^[A-Za-z0-9_.-]+$") {
+        if ($SessionId -notmatch "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$" -or $SessionId.EndsWith(".") -or $SessionId -match "^(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)") {
             throw "SessionId contains unsupported characters: $SessionId"
         }
 
@@ -1889,6 +1846,7 @@ switch ($Stage) {
 
         $sessionValue = [ordered]@{
             schema = "hairgpu-thesis-formal-session-v2"
+            measurementEngine = "native-cpp"
             status = "PREPARED"
             sessionId = $SessionId
             repository = $identity.Origin
@@ -1950,47 +1908,25 @@ switch ($Stage) {
 
         Build-FormalRelease -Session $session
 
-        $python = Get-PythonCommand
         $viewer = Join-Path $Repo "bin\Release\HairSystem\HairSystem.exe"
-        $preflight = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_preflight.py"
-        $freeze = Join-Path $Repo "tools\final_stage\freeze_novelty01_asset.py"
+        $native = Assert-NativeFormalTool -Session $session
+        $gitExe = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
         $template = Join-Path $Repo "docs\sample_assets\novelty01_100k_asset_manifest.json"
         $bundle = Join-Path $session.Directory "asset"
 
         Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $preflight,
-                "--repo", $Repo,
-                "--require-fxc",
-                "--json", (
-                    Join-Path $session.Directory "integrity\novelty01_preflight.json"
-                )
-            )) `
+            -FilePath $native `
+            -Arguments @("--preflight", $Repo, (Join-Path $session.Directory "integrity\novelty01_preflight.json"), "required", "clean") `
             -Label "Novelty01 source preflight"
 
         Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $freeze,
-                "--template-manifest", $template,
-                "--bundle-dir", $bundle,
-                "--viewer-exe", $viewer,
-                "--generate-source",
-                "--operator", $Operator,
-                "--repo-root", $Repo,
-                "--required-branch", "main"
-            )) `
+            -FilePath $native `
+            -Arguments @("--freeze-formal-asset", $template, $bundle, $viewer, $Repo, $gitExe, $Operator, "create") `
             -Label "Generate and freeze canonical 100k asset"
 
         Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $freeze,
-                "--bundle-dir", $bundle,
-                "--viewer-exe", $viewer,
-                "--verify-only"
-            )) `
+            -FilePath $native `
+            -Arguments @("--verify-formal-asset", $bundle, $viewer) `
             -Label "Verify canonical 100k asset"
 
         $frozen = Read-JsonFile -Path $assetManifest
@@ -2150,14 +2086,10 @@ switch ($Stage) {
             throw "Report already exists. Refusing overwrite: $reportPath"
         }
 
-        $python = Get-PythonCommand
-        $reporter = Join-Path $Repo "tools\final_stage\hairgpu_thesis_report.py"
+        $native = Assert-NativeFormalTool -Session $session
         Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $reporter,
-                "--session", $session.Directory
-            )) `
+            -FilePath $native `
+            -Arguments @("--formal-report", $session.Directory, "70.29") `
             -Label "Generate thesis statistical report"
         Add-CompletedStage -Session $session -Name "Report"
     }
@@ -2187,14 +2119,10 @@ switch ($Stage) {
             throw "Final gate result already exists. Refusing overwrite: $gateResult"
         }
 
-        $python = Get-PythonCommand
-        $gate = Join-Path $Repo "tools\final_stage\hairgpu_thesis_final_gate.py"
+        $native = Assert-NativeFormalTool -Session $session
         Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $gate,
-                "--session", $session.Directory
-            )) `
+            -FilePath $native `
+            -Arguments @("--formal-final-gate", $session.Directory, "70.29") `
             -Label "Thesis final integrity gate"
 
         Set-ObjectProperty `
@@ -2227,10 +2155,8 @@ switch ($Stage) {
             throw "Archive already exists. Refusing overwrite: $destination"
         }
 
-        Compress-Archive `
-            -LiteralPath $session.Directory `
-            -DestinationPath $destination `
-            -CompressionLevel Optimal
+        . (Join-Path $Repo 'tools\final_stage\FormalArchive.ps1')
+        New-VerifiedFormalArchive -SessionDirectory $session.Directory -Destination $destination
 
         $archiveHash = (
             Get-FileHash -LiteralPath $destination -Algorithm SHA256

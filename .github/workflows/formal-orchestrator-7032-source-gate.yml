@@ -18,9 +18,6 @@ jobs:
   source-gate:
     runs-on: windows-2022
     timeout-minutes: 20
-    env:
-      PYTHONUTF8: "1"
-      PYTHONHASHSEED: "0"
 
     steps:
       - name: Checkout
@@ -29,25 +26,16 @@ jobs:
           fetch-depth: 0
           clean: true
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: 70.32 Python contract syntax
-        shell: pwsh
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build native regression fixture
+        shell: powershell
         run: |
-          python -m py_compile tests/final_stage/test_thesis_formal_orchestrator_7032.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: 70.32 orchestrator contract tests
-        shell: pwsh
+          & msbuild.exe HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { throw "Native build failed" }
+      - name: 70.32 orchestrator contract tests (PowerShell and C++)
+        shell: powershell
         run: |
-          python -m unittest discover `
-            -s tests/final_stage `
-            -p test_thesis_formal_orchestrator_7032.py `
-            -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\tests\final_stage\Test-FormalOrchestrator7032.ps1
 
       - name: 70.32 Windows PowerShell 5.1 parser check
         shell: powershell

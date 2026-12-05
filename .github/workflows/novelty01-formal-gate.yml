@@ -31,8 +31,6 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 75
     env:
-      PYTHONUTF8: '1'
-      PYTHONHASHSEED: '0'
       HAIRGPU_N01_FORMAL_TELEMETRY: '1'
 
     steps:
@@ -42,14 +40,22 @@ jobs:
           fetch-depth: 0
           clean: true
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
       - name: Add MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      - name: Native source contract regressions
+        shell: powershell
+        run: |
+          & msbuild.exe HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { throw "Native build failed" }
+          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --source-contract-tests "$PWD"
+          if ($LASTEXITCODE -ne 0) { throw "Native source contracts failed" }
+
+      - name: Native-only regression and dependency audit
+        shell: powershell
+        run: |
+          & .\tools\final_stage\Test-NativeOnlyContracts.ps1 -Repo $PWD.Path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Locate FXC
         shell: pwsh
         run: |
@@ -67,24 +73,11 @@ jobs:
         shell: pwsh
         run: New-Item -ItemType Directory -Force artifacts | Out-Null
 
-      - name: Validate Python and contract tests
-        shell: pwsh
-        run: |
-          python -m py_compile tools/final_stage/hairgpu_novelty01_preflight.py
-          python -m py_compile tools/final_stage/hairgpu_novelty01_readiness_smoke.py
-          python -m py_compile tools/final_stage/hairgpu_novelty01_matrix.py
-          python -m py_compile tools/final_stage/hairgpu_final_run.py
-          python tools/final_stage/hairgpu_final_run.py --self-test
-          python -m unittest discover -s tests/final_stage -p 'test_novelty01_*.py' -v
-
       - name: Validate C++ header and all Novelty01 shaders
         shell: pwsh
         run: |
-          python tools/final_stage/hairgpu_novelty01_preflight.py `
-            --repo . `
-            --require-fxc `
-            --require-clean-git `
-            --json artifacts/novelty01_preflight.json
+          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --preflight "$PWD" artifacts/novelty01_preflight.json required clean
+          if ($LASTEXITCODE -ne 0) { throw "Native preflight failed" }
 
       - name: Release x64 formal rebuild
         shell: pwsh

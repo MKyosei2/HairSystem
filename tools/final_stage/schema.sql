@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS runtime_runs (
     applied_method_code TEXT NOT NULL,
     observed_method_code TEXT NOT NULL,
     measurement_mode TEXT,
+    experiment_profile TEXT NOT NULL DEFAULT '',
     seed INTEGER,
     repetition_index INTEGER,
 
@@ -166,7 +167,8 @@ ON runtime_runs (
     COALESCE(seed, -1),
     COALESCE(hardware_profile, ''),
     COALESCE(repetition_index, -1),
-    COALESCE(measurement_mode, '')
+    COALESCE(measurement_mode, ''),
+    experiment_profile
 );
 
 CREATE TABLE IF NOT EXISTS runtime_frame_metrics (

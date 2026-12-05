@@ -51,17 +51,13 @@ $Repo = [IO.Path]::GetFullPath($Repo)
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 $LegacyRunner = Join-Path $Repo "tools\final_stage\Run_Thesis_B0_P_Formal.ps1"
 $Contract7030 = Join-Path $Repo "docs\experiments\NOVELTY01_FORMAL_CONTRACT_7030.json"
-$Matrix7030 = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_matrix_7030.py"
-$Report7030 = Join-Path $Repo "tools\final_stage\hairgpu_thesis_report_7030.py"
-$FinalGate7030 = Join-Path $Repo "tools\final_stage\hairgpu_thesis_final_gate_7030.py"
-$Test7030 = Join-Path $Repo "tests\final_stage\test_thesis_formal_experiment_contract_7030.py"
+$Matrix7030 = Join-Path $Repo "tools\final_stage\native\RuntimeCase.cpp"
+$Test7030 = Join-Path $Repo "tools\final_stage\Test-NativePreparationContracts.ps1"
 
 foreach ($required in @(
     $LegacyRunner,
     $Contract7030,
     $Matrix7030,
-    $Report7030,
-    $FinalGate7030,
     $Test7030
 )) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
@@ -92,40 +88,9 @@ function Replace-RegexOnce {
     return $regex.Replace($Text, $evaluator, 1)
 }
 
-function Invoke-7030PythonContractChecks {
-    $py = Get-Command py.exe -ErrorAction SilentlyContinue
-    $filePath = $null
-    $prefix = @()
-    if ($null -ne $py) {
-        $filePath = $py.Source
-        $prefix = @("-3")
-    }
-    else {
-        $python = Get-Command python.exe -ErrorAction Stop
-        $filePath = $python.Source
-    }
-
-    foreach ($target in @($Matrix7030, $Report7030, $FinalGate7030, $Test7030)) {
-        & $filePath @($prefix + @("-m", "py_compile", $target))
-        if ($LASTEXITCODE -ne 0) {
-            throw "70.30 Python syntax check failed: $target"
-        }
-    }
-
-    & $filePath @($prefix + @(
-        "-m", "unittest", "discover",
-        "-s", (Join-Path $Repo "tests\final_stage"),
-        "-p", "test_thesis_formal_experiment_contract_7030.py",
-        "-v"
-    ))
-    if ($LASTEXITCODE -ne 0) {
-        throw "70.30 thesis contract tests failed."
-    }
-}
-
-if ($Stage -eq "Prepare") {
-    Invoke-7030PythonContractChecks
-}
+# Local preparation is checked by the native admission routine in the base runner.
+# The revision adapter and historical regression files are still required source
+# inputs, but no interpreter is started until a legacy measurement is requested.
 
 $source = Get-Content -LiteralPath $LegacyRunner -Raw -Encoding UTF8
 
@@ -144,16 +109,12 @@ $source = Replace-RegexOnce -Text $source `
     -Replacement '$ReducedSamplingPolicy = "paired-thesis-90-v1"' `
     -Label "sampling-policy"
 $source = Replace-RegexOnce -Text $source `
-    -Pattern '\$matrix\s*=\s*Join-Path \$Repo "tools\\final_stage\\hairgpu_novelty01_matrix\.py"' `
-    -Replacement '$matrix = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_matrix_7030.py"' `
-    -Label "matrix-runtime-path"
-$source = Replace-RegexOnce -Text $source `
-    -Pattern '\$reporter\s*=\s*Join-Path \$Repo "tools\\final_stage\\hairgpu_thesis_report\.py"' `
-    -Replacement '$reporter = Join-Path $Repo "tools\final_stage\hairgpu_thesis_report_7030.py"' `
+    -Pattern '"--formal-report",\s*\$session\.Directory,\s*"70\.29"' `
+    -Replacement '"--formal-report", $session.Directory, "70.30"' `
     -Label "report-runtime-path"
 $source = Replace-RegexOnce -Text $source `
-    -Pattern '\$gate\s*=\s*Join-Path \$Repo "tools\\final_stage\\hairgpu_thesis_final_gate\.py"' `
-    -Replacement '$gate = Join-Path $Repo "tools\final_stage\hairgpu_thesis_final_gate_7030.py"' `
+    -Pattern '"--formal-final-gate",\s*\$session\.Directory,\s*"70\.29"' `
+    -Replacement '"--formal-final-gate", $session.Directory, "70.30"' `
     -Label "final-gate-runtime-path"
 
 # Asset now ends after build/sign/freeze. Qualification is detached.
@@ -280,7 +241,21 @@ function Invoke-SoakThermalConditioning {
 
         Start-Sleep -Milliseconds 250
         $gpu = Get-NvidiaFormalGpuState
-        $isLoaded = (
+        $endpoint = $gpu
+        $live = $null
+        $matrixResult = Read-JsonFile -Path (Join-Path $cycleOutput 'novelty01_matrix_summary.json')
+        foreach ($row in @($matrixResult.results)) {
+            $sampleFile = Join-Path (Join-Path $cycleOutput ([string]$row.caseId)) 'process\development_process_samples.jsonl'
+            foreach ($line in [IO.File]::ReadLines($sampleFile)) {
+                if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                $sample = $line | ConvertFrom-Json
+                if ($null -ne $sample.gpuPState -and [int]$sample.gpuPState -ne 8 -and $null -ne $sample.gpuTemperatureC -and [double]$sample.gpuUtilizationPercent -ge $minimumLoadedUtilizationPercent -and [double]$sample.gpuGraphicsClockMHz -ge $minimumLoadedClockMHz) {
+                    $live = [PSCustomObject]@{temperatureC=$sample.gpuTemperatureC; graphicsClockMHz=$sample.gpuGraphicsClockMHz; utilizationPercent=$sample.gpuUtilizationPercent; pstate=('P'+$sample.gpuPState); powerDrawW=if($null -ne $sample.gpuPowerMilliwatts){[double]$sample.gpuPowerMilliwatts/1000}else{$null}; powerLimitW=if($null -ne $sample.gpuPowerLimitMilliwatts){[double]$sample.gpuPowerLimitMilliwatts/1000}else{$null}; sourceCaseId=[string]$row.caseId; elapsedMs=$sample.elapsedMs}
+                }
+            }
+        }
+        if ($null -ne $live) { $gpu = $live }
+        $isLoaded = ($null -ne $live -and
             [string]$gpu.pstate -ne "P8" -and
             [double]$gpu.utilizationPercent -ge $minimumLoadedUtilizationPercent -and
             [double]$gpu.graphicsClockMHz -ge $minimumLoadedClockMHz
@@ -292,9 +267,11 @@ function Invoke-SoakThermalConditioning {
             graphicsClockMHz = [double]$gpu.graphicsClockMHz
             utilizationPercent = [double]$gpu.utilizationPercent
             pstate = [string]$gpu.pstate
-            powerDrawW = [double]$gpu.powerDrawW
-            powerLimitW = [double]$gpu.powerLimitW
+            powerDrawW = $gpu.powerDrawW
+            powerLimitW = $gpu.powerLimitW
             loaded = [bool]$isLoaded
+            liveSample = $live
+            endpoint = $endpoint
         }
         $states += $state
         if ($isLoaded) {
@@ -371,6 +348,19 @@ $source = $source.Replace(
     "Paired 90-run thesis runner requires"
 )
 
+# Verify bindings on the final transformed execution owner, not the intermediate
+# revision adapter text (which does not itself invoke the native matrix).
+foreach ($requiredBinding in @(
+    '"--native-formal-matrix"',
+    '"--formal-report", $session.Directory, "70.30"',
+    '"--formal-final-gate", $session.Directory, "70.30"',
+    "NOVELTY01_FORMAL_CONTRACT_7030.json",
+    'formalRevision = "70.30"'
+)) {
+    if ($source.IndexOf($requiredBinding, [StringComparison]::Ordinal) -lt 0) {
+        throw "70.30 transformed execution owner is missing required binding: $requiredBinding"
+    }
+}
 $script = [ScriptBlock]::Create($source)
 
 if ($ValidateTransformOnly) {
@@ -390,4 +380,10 @@ $forward = @{
     SigningStoreScope = $SigningStoreScope
 }
 
-& $script @forward
+$previousRevision = [Environment]::GetEnvironmentVariable('HAIRGPU_FORMAL_REVISION','Process')
+try {
+    $env:HAIRGPU_FORMAL_REVISION = "70.30"
+    & $script @forward
+} finally {
+    [Environment]::SetEnvironmentVariable('HAIRGPU_FORMAL_REVISION',$previousRevision,'Process')
+}

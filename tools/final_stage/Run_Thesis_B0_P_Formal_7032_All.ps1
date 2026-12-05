@@ -7,12 +7,29 @@ param(
     [string]$SigningSubjectLike = "HairSystem Internal Test Signing",
     [ValidateSet("CurrentUser", "LocalMachine")]
     [string]$SigningStoreScope = "CurrentUser",
-    [switch]$ValidateOnly
+    [switch]$ValidateOnly,
+    [switch]$NativeDevelopment,
+    [string]$SigningThumbprint
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+
+# Explicitly select the native path before the historical main-only orchestrator
+# performs host setup or any Git checkout. Never silently certify development data.
+if ($NativeDevelopment) {
+    $nativeStage = if($ValidateOnly){'Validate'}else{'RunAll'}
+    & (Join-Path $PSScriptRoot 'Invoke-NativeMigrationEntry.ps1') -Repo $Repo -OutputRoot $OutputRoot -ExpectedCommit $ExpectedCommit -SessionId $SessionId -SigningThumbprint $SigningThumbprint -Stage $nativeStage
+    return
+}
+if (-not $ValidateOnly) {
+    $currentBranch = @(& git.exe -C $Repo branch --show-current)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine current repository branch.' }
+    if (($currentBranch -join '').Trim() -eq 'cpp-experiment-migration') {
+        throw 'Migration branch: use -NativeDevelopment with exact -ExpectedCommit (development evidence only). Refusing automatic checkout of main.'
+    }
+}
 
 # 70.32 is an orchestration-only revision.
 #
@@ -359,7 +376,7 @@ function Approve-HardwareProfile {
 
     foreach ($field in @(
         "cpu", "gpu", "gpuDriver", "windowsVersion", "windowsBuild",
-        "visualStudioVersion", "msvcVersion", "windowsSdkVersion", "pythonVersion"
+        "visualStudioVersion", "msvcVersion", "windowsSdkVersion", "measurementEngine"
     )) {
         if (
             -not ($profile.PSObject.Properties.Name -contains $field) -or
