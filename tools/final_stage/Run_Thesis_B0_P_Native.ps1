@@ -1,0 +1,96 @@
+# Native migration entry point. Development evidence only, never a formal gate.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory=$true)][ValidateSet('Validate','Prepare','Qualification','Matrix','Archive')][string]$Stage,
+    [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedCommit,
+    [string]$Repo = (Join-Path $PSScriptRoot '..\..'),
+    [string]$OutputRoot = 'C:\HairSystemNativeResults',
+    [string]$SessionId,
+    [string]$SigningThumbprint,
+    [string]$MSBuildExe,
+    [string]$NvidiaSmiExe
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5) { throw 'Use Windows PowerShell 5.1.' }
+$Repo = (Resolve-Path -LiteralPath $Repo).ProviderPath
+$OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
+if (-not $SessionId) {
+    if ($Stage -ne 'Validate' -and $Stage -ne 'Prepare') { throw 'Specify the prepared SessionId.' }
+    $SessionId = 'NATIVE_DEV_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff')
+}
+if ($SessionId -notmatch '^[A-Za-z0-9_-]{1,100}$') { throw 'Invalid SessionId' }
+$Session = Join-Path $OutputRoot $SessionId
+function Resolve-Application([string]$Name) {
+    $app = Get-Command $Name -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    if (-not $app -or -not [IO.File]::Exists($app.Source)) { throw "Executable not found: $Name" }
+    return [string]$app.Source
+}
+function Invoke-Checked([string]$Exe,[string[]]$Argv) {
+    & $Exe @Argv
+    if ($LASTEXITCODE -ne 0) { throw "Native command failed: $Exe (ExitCode=$LASTEXITCODE)" }
+}
+$git = Resolve-Application 'git.exe'
+Push-Location -LiteralPath $Repo
+try {
+    $branch = (& $git branch --show-current).Trim()
+    if ($LASTEXITCODE -ne 0 -or $branch -ne 'cpp-experiment-migration') { throw 'Migration branch required.' }
+    $head = (& $git rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $head -cne $ExpectedCommit) { throw 'HEAD differs from ExpectedCommit.' }
+    $dirty = @(& $git status --porcelain=v1 --untracked-files=all)
+    if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) { throw 'Dirty worktree.' }
+    if ($Stage -in @('Prepare','Qualification','Matrix') -and (Get-Process HairSystem -ErrorAction SilentlyContinue)) { throw 'Close other HairSystem instances before capture.' }
+    if (-not $MSBuildExe -and $Stage -in @('Validate','Prepare')) {
+        $cmd = Get-Command msbuild.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cmd) { $MSBuildExe = $cmd.Source }
+        else {
+            $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+            if (-not [IO.File]::Exists($vswhere)) { throw 'Specify -MSBuildExe.' }
+            $found = @(& $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\Current\Bin\amd64\MSBuild.exe' | Select-Object -First 1)
+            if ($LASTEXITCODE -ne 0 -or $found.Count -ne 1) { throw 'MSBuild unavailable.' }
+            $MSBuildExe = $found[0]
+        }
+    }
+    $exe = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+    if ($Stage -in @('Validate','Prepare')) {
+        $MSBuildExe = (Resolve-Path -LiteralPath $MSBuildExe).ProviderPath
+        Invoke-Checked $MSBuildExe @((Join-Path $Repo 'HairSystemExperiment.vcxproj'),'/m','/t:Rebuild','/p:Configuration=Release','/p:Platform=x64')
+        Invoke-Checked $exe @('--self-test')
+    } else {
+        if (-not [IO.File]::Exists($exe)) { throw 'Native executable unavailable; run Validate first.' }
+        $preparation = Get-Content -LiteralPath (Join-Path $Session 'preparation_result.json') -Raw | ConvertFrom-Json
+        if ($preparation.commit -cne $ExpectedCommit -or $preparation.status -ne 'DEVELOPMENT_ASSET_READY' -or $preparation.formalEvidence -ne $false) { throw 'Preparation identity mismatch.' }
+        $launcher = Get-Content -LiteralPath (Join-Path $Session 'native_launcher_binding.json') -Raw | ConvertFrom-Json
+        if ($launcher.commit -cne $ExpectedCommit -or $launcher.executableSha256 -cne (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()) { throw 'Native executable changed after preparation.' }
+    }
+    if ($Stage -in @('Prepare','Qualification')) {
+        if (-not $NvidiaSmiExe) { $NvidiaSmiExe = Resolve-Application 'nvidia-smi.exe' }
+        $NvidiaSmiExe = (Resolve-Path -LiteralPath $NvidiaSmiExe).ProviderPath
+    }
+    switch ($Stage) {
+        'Validate' {
+            Invoke-Checked $exe @('--matrix-plan',$Repo,'formal')
+            Write-Host 'NATIVE_VALIDATION_PASS (no measurement)'
+        }
+        'Prepare' {
+            if ($SigningThumbprint -notmatch '^[0-9a-fA-F]{40}$') { throw 'Specify a 40-hex -SigningThumbprint.' }
+            if (Test-Path -LiteralPath $Session) { throw 'Session already exists.' }
+            $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            Invoke-Checked $exe @('--prepare-development',$OutputRoot,$SessionId,$Repo,$git,$MSBuildExe,$NvidiaSmiExe,$powershell,$SigningThumbprint,$ExpectedCommit)
+            $binding = [ordered]@{formalEvidence=$false;commit=$ExpectedCommit;executableSha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()}
+            $bindingPath = Join-Path $Session 'native_launcher_binding.json'
+            if (Test-Path -LiteralPath $bindingPath) { throw 'Binding already exists.' }
+            [IO.File]::WriteAllText($bindingPath,($binding | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
+            Write-Host "DEVELOPMENT_ASSET_READY: $Session"
+        }
+        'Qualification' { Invoke-Checked $exe @('--capture-development-qualification',$Repo,$Session,$git,$NvidiaSmiExe) }
+        'Matrix' { Invoke-Checked $exe @('--capture-development-matrix',$Repo,$Session,$git) }
+        'Archive' {
+            $tar = Resolve-Application 'tar.exe'
+            Invoke-Checked $exe @('--archive-development',$Session,(Join-Path $OutputRoot ($SessionId+'_archive')),$tar)
+        }
+    }
+    Write-Host 'formalEvidence=false; not approved for thesis use.'
+} finally {
+    Pop-Location
+}

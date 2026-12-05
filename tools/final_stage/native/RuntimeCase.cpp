@@ -160,6 +160,8 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
         validateObservedSettings(config,settings,summary,spec.environment);
         if(method=="B0")validateBaselineEvidence(base,settings,summary);
         else {
+            auto novelty=validateProposalTelemetry(file(L"_novelty01.csv"));
+            writeNewJson(base/L"development_novelty_audit.json",novelty);
             auto decisionPath=file(L"_novelty01.jsonl");
             if(fs::is_regular_file(decisionPath)){
                 auto decision=auditDecisionLog(decisionPath,0,0,false);

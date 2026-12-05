@@ -153,6 +153,10 @@ void reportDevelopmentMatrix(const fs::path& repoInput,const fs::path& sessionIn
         for(const auto& kv:env.object)environment.emplace(wide(kv.first),wide(value(kv.second)));
         validateObservedSettings(cfg,settings,summary,environment);
         if(variant=="B0")validateBaselineEvidence(dir,settings,summary);
+        else {
+            auto novelty=validateProposalTelemetry(file(L"_novelty01.csv"));
+            equal(novelty,read(dir/L"development_novelty_audit.json"),"novelty telemetry audit");
+        }
         for(const auto& kv:std::map<std::string,std::string>{{"commitSha","commit"},{"executableSha256","viewerSha256"},{"shaderBundleSha256","shaderBundleSha256"},{"assetManifestSha256","assetManifestSha256"}})equal(get(settings,kv.first),get(prep,kv.second),kv.first);
         auto telemetry=auditDevelopmentTelemetry(file(L"_frames.csv"),file(L"_telemetry.jsonl"),cfg);
         need(str(telemetry,"integrityPassed")=="true","Telemetry revalidation failed");
@@ -212,9 +216,31 @@ void reportDevelopmentMatrix(const fs::path& repoInput,const fs::path& sessionIn
     table(out/L"development_paired_b0_p.csv",{"profile","scenario","seed","repetition","scenarioInputHashMatch","physicalScenarioInputHashMatch","scenarioInputSha256","physicalScenarioInputSha256","frameMillisecondsB0Median","frameMillisecondsPMedian","frameMillisecondsDeltaMs","frameMillisecondsImprovementRate","gpuHairMillisecondsB0Median","gpuHairMillisecondsPMedian","gpuHairMillisecondsDeltaMs","gpuHairMillisecondsImprovementRate"},pairs);
     writeNewJson(out/L"development_integrity_gate.json",Json::record({{"schema",Json::string("hairsystem-cpp-development-gate-v1")},{"formalEvidence",Json::boolean(false)},{"status",Json::string("DEVELOPMENT_CAPTURE_INTEGRITY_PASS")},{"caseCount",Json::number(90)},{"pairCount",Json::number(45)},{"guardCount",Json::number(90)},{"formalCertification",Json::string("NOT_PERFORMED")},{"reportSha256",Json::string(sha256File(out/L"development_statistical_report.json"))}}));
 }
-void captureDevelopmentMatrix(const fs::path& repo,const fs::path& session,const fs::path& git){
+void validateDevelopmentQualification(const fs::path& repo,const fs::path& session){
     auto q=read(session/L"development_qualification_capture"/L"result.json");
     need(str(q,"status")=="CAPTURED_PENDING_FULL_VALIDATION"&&str(q,"formalEvidence")=="false","Development qualification capture required");
+    auto cyclesText=str(q,"thermalCycles");
+    need(cyclesText=="1"||cyclesText=="2"||cyclesText=="3","Invalid thermal cycle count");
+    const auto cycles=static_cast<unsigned>(cyclesText[0]-'0');
+    auto plan=experimentRunPlan(repo,true,cycles);
+    const auto& records=get(q,"capturedRuns");
+    need(records.kind==Json::Kind::Array&&records.array.size()==30+2*cycles&&str(q,"runCount")==std::to_string(records.array.size()),"Qualification count mismatch");
+    const auto& runs=get(plan,"runs").array;
+    for(std::size_t i=0;i<runs.size();++i){
+        const auto& run=runs[i];const auto& record=records.array[i];
+        equal(get(run,"runKey"),get(record,"runKey"),"Qualification run order");
+        auto base=session/L"development_runs"/L"qualification"/wide(str(run,"stage"))/wide(str(run,"caseId"));
+        need(sha256File(base/L"run_result.json")==str(record,"resultSha256"),"Qualification result changed");
+        auto result=read(base/L"run_result.json");
+        need(str(result,"status")=="CAPTURED_PENDING_FULL_VALIDATION"&&str(result,"formalEvidence")=="false","Qualification case incomplete");
+        equal(get(result,"runKey"),get(run,"runKey"),"Qualification case key");
+        verifyEvidenceIndex(base,get(result,"artifactIndex"));
+        auto guard=read(base/L"process"/L"development_window_guard.json");
+        need(str(guard,"status")=="PASS"&&str(guard,"nativeExitCode")=="0"&&str(guard,"effectiveExitCode")=="0"&&str(guard,"referenceRevision")=="fixed-client-window-guard-v2"&&get(guard,"violations").array.empty(),"Qualification window guard failed");
+    }
+}
+void captureDevelopmentMatrix(const fs::path& repo,const fs::path& session,const fs::path& git){
+    validateDevelopmentQualification(repo,session);
     auto plan=experimentRunPlan(repo,false);
     auto dir=session/L"development_matrix_capture";need(fs::create_directory(dir),"Matrix capture already started");
     writeNewJson(dir/L"plan.json",plan);

@@ -186,3 +186,16 @@ and the migration source branch. The baseline contamination audit and eight
 frame performance thresholds are now connected. Qualification uses in-process
 loaded GPU samples for thermal evidence rather than post-exit utilization.
 These are not a claim of formal gate parity or actual GPU execution.
+
+## Native entry point
+
+Run_Thesis_B0_P_Native.ps1 is a Windows PowerShell 5.1 entry point with
+explicit Validate, Prepare, Qualification, Matrix and Archive stages. It
+does not invoke Python or modify the Git branch. A full expected commit is
+mandatory; the native binary hash is pinned at preparation and checked
+before later stages. Matrix capture now rechecks the qualification run
+count, exact ordering, per-case result digests, artifact indexes and guard
+evidence. The proposal CSV schema and descriptive quality metrics are checked
+using C++. No actual GPU experiment is initiated by the new CI parser check.
+This entry point does not replace the main-branch formal runner, and still
+produces only development evidence. Do not present it as READY_FOR_FORMAL.

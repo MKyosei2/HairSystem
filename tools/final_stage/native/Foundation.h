@@ -92,6 +92,8 @@ Json auditProcessSamples(const fs::path& path,const Json& config);
 void hardwareSelfTest();
 Json verifyViewerSignature(const fs::path& viewer,const std::string& thumbprint);
 void validateBaselineEvidence(const fs::path& directory,const Json& settings,const Json& summary);
+Json validateProposalTelemetry(const fs::path& path);
+void validateDevelopmentQualification(const fs::path& repo,const fs::path& session);
 void captureDevelopmentQualification(const fs::path& repo,const fs::path& session,const fs::path& git,const fs::path& nvidia);
 struct WindowGuard {
     explicit WindowGuard(std::uint32_t pid);

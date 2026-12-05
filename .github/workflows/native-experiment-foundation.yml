@@ -156,3 +156,10 @@ jobs:
           $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
           & $exe --self-test
           if ($LASTEXITCODE -ne 0) { throw "Native replacement regressions failed" }
+      - name: Parse native migration launcher
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/final_stage/Run_Thesis_B0_P_Native.ps1'), [ref]$tokens, [ref]$errors)
+          if ($errors.Count -ne 0) { throw ($errors | Out-String) }

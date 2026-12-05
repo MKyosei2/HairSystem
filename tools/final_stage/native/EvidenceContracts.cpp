@@ -6,6 +6,9 @@
 #include <softpub.h>
 #include <wincrypt.h>
 #include <algorithm>
+#include <set>
+#include <charconv>
+#include <cmath>
 #include <stdexcept>
 namespace experiment {
 namespace {
@@ -47,6 +50,32 @@ Json verifyViewerSignature(const fs::path& viewer,const std::string& thumbprint)
         {"signatureStatus",Json::string("Valid")},{"thumbprint",Json::string(actual)},{"viewerSha256",Json::string(before)},
         {"hashRecordedAfterSigning",Json::boolean(true)},{"trustPolicy",Json::string("WinVerifyTrust cache-only; no online revocation lookup")},
         {"verifiedAtUtc",Json::string(utcNow())}});
+}
+Json validateProposalTelemetry(const fs::path& path){
+    const auto rows=parseCsv(readFile(path));
+    need(rows.size()>=2,"Novelty01 telemetry has no rows");
+    std::set<std::string> required={"schema_version","frame","source_frame","variant","feature_mask","proposal_ms_ewma","full_dynamic_ms_ewma","used_full_dynamic","ground_truth_samples","false_static_samples","false_dynamic_samples","position_rmse_mm","position_max_mm","follower_error_mm","render_error_mm"};
+    for(unsigned i=0;i<64;++i)required.insert("counter_"+std::to_string(i));
+    std::map<std::string,std::size_t> columns;
+    for(std::size_t i=0;i<rows.front().size();++i)need(columns.emplace(rows.front()[i],i).second,"Duplicate novelty header");
+    for(const auto& name:required)if(!columns.count(name))throw std::runtime_error("Missing novelty telemetry field: "+name);
+    const std::vector<std::string> metrics={"ground_truth_samples","false_static_samples","false_dynamic_samples","position_rmse_mm","position_max_mm","follower_error_mm","render_error_mm"};
+    std::map<std::string,std::vector<double>> samples;
+    for(std::size_t i=1;i<rows.size();++i){
+        need(rows[i].size()==columns.size(),"Novelty telemetry row width mismatch");
+        for(const auto& metric:metrics){
+            const auto& s=rows[i][columns.at(metric)];double d=0;
+            auto r=std::from_chars(s.data(),s.data()+s.size(),d,std::chars_format::general);
+            if(r.ec==std::errc{}&&r.ptr==s.data()+s.size()&&std::isfinite(d)&&d>=0)samples[metric].push_back(d);
+        }
+    }
+    auto real=[](double d){char buf[96];auto r=std::to_chars(buf,buf+sizeof(buf),d,std::chars_format::general);need(r.ec==std::errc{},"Novelty statistic formatting");return parseJson(std::string_view(buf,r.ptr-buf));};
+    std::map<std::string,Json> evidence;
+    for(const auto& metric:metrics){
+        auto s=summarize(samples[metric],0);
+        evidence[metric]=Json::record({{"count",Json::number(s.count)},{"mean",s.count?real(s.mean):Json{}},{"p95",s.count?real(s.p95):Json{}},{"maximum",s.count?real(s.maximum):Json{}}});
+    }
+    return Json::record({{"formalEvidence",Json::boolean(false)},{"status",Json::string("STRUCTURE_VALID")},{"rowCount",Json::number(rows.size()-1)},{"sha256",Json::string(sha256File(path))},{"metrics",Json::record(evidence)}});
 }
 void validateBaselineEvidence(const fs::path& directory,const Json& settings,const Json& summary){
     for(const auto& e:fs::recursive_directory_iterator(directory))if(e.is_regular_file()){
