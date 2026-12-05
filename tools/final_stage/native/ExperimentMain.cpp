@@ -59,6 +59,7 @@ void selfTest(const fs::path& ownExe) {
     auto slow=runProcess({ownExe,tmp.p,tmp.p/L"timeout",{L"--test-child-sleep"},200});
     check(slow.timedOut&&slow.exitCode==124,"Timeout termination");
     check(parseJson(readFile(tmp.p/L"timeout"/L"process.json")).object.at("status").scalar=="TIMEOUT","Timeout evidence");
+    preparationSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
 }
@@ -77,14 +78,29 @@ int wmain(int argc,wchar_t** argv) {
         if(argc==2&&std::wstring_view(argv[1])==L"--test-child-sleep"){Sleep(10000);return 0;}
         if(argc==3&&std::wstring_view(argv[1])==L"--sha256"){std::cout<<sha256File(argv[2])<<"\n";return 0;}
         if(argc==3&&std::wstring_view(argv[1])==L"--validate-json"){(void)parseJson(readFile(argv[2]));std::cout<<"JSON_VALID\n";return 0;}
-        if(argc==7&&std::wstring_view(argv[1])==L"--new-development-session"){
+        if(argc>=2&&std::wstring_view(argv[1])==L"--prepare-development"){
+            if(argc!=11)throw std::runtime_error("prepare-development expects 9 arguments; received "+std::to_string(argc-2));
+            PrepareSpec spec;
+            spec.outputRoot=argv[2];spec.id=argv[3];spec.repo=argv[4];spec.git=argv[5];
+            spec.msbuild=argv[6];spec.nvidia=argv[7];spec.powershell=argv[8];spec.signingThumbprint=argv[9];
+            spec.expectedCommit=utf8(argv[10]);
+            prepareDevelopment(spec);
+            std::cout<<"DEVELOPMENT_ASSET_READY (Qualification NOT RUN, formalEvidence=false)\n";return 0;
+        }
+        if(argc==2&&std::wstring_view(argv[1])==L"--qualification-plan"){
+            std::cout<<dumpJson(qualificationPlan())<<"\n";return 0;
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--new-development-session"){
+            if(argc!=7)throw std::runtime_error("new-development-session expects 5 arguments; received "+std::to_string(argc-2));
             createDevelopmentSession(argv[2],argv[3],argv[4],argv[5],utf8(argv[6]));
             std::cout<<"DEVELOPMENT_SESSION_CREATED (formalEvidence=false)\n";return 0;
         }
         std::cerr<<"HairSystemExperiment foundation (development only)\n"
                  <<"  --self-test\n  --sha256 FILE\n  --validate-json FILE\n"
                  <<"  --new-development-session OUTPUT ID REPO GIT_EXE EXPECTED_COMMIT\n"
-                 <<"Formal Prepare/Qualification/measurement are NOT implemented yet.\n";
+                 <<"  --prepare-development OUTPUT ID REPO GIT_EXE MSBUILD_EXE NVIDIA_SMI_EXE POWERSHELL_EXE CERT_THUMBPRINT EXPECTED_COMMIT\n"
+                 <<"  --qualification-plan\n"
+                 <<"Formal measurement and Qualification execution are NOT implemented yet.\n";
         return argc==1?0:64;
     }catch(const std::exception& e){std::cerr<<"FOUNDATION_ERROR: "<<e.what()<<"\n";return 1;}
 }

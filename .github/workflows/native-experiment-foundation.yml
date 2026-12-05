@@ -28,16 +28,28 @@ jobs:
         shell: powershell
         run: |
           $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
-          $git = (Get-Command git.exe -CommandType Application -ErrorAction Stop).Source
+          $git = [string](Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+          if (-not [IO.File]::Exists($git)) { throw "Git path unavailable: $git" }
+          $repo = [string]$PWD.ProviderPath
           $out = Join-Path $env:RUNNER_TEMP ("cpp_session_" + [guid]::NewGuid().ToString("N"))
           $sha = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0) { throw "Git HEAD unavailable" }
-          & $exe --new-development-session $out ci_check "$PWD" $git $sha
+          $sessionArgs = @('--new-development-session', [string]$out, 'ci_check', $repo, $git, [string]$sha)
+          if ($sessionArgs.Count -ne 6 -or @($sessionArgs | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -ne 0) { throw "Invalid session arguments" }
+          & $exe @sessionArgs
           if ($LASTEXITCODE -ne 0) { throw "Development session failed" }
           $manifest = Get-Content -LiteralPath (Join-Path $out "ci_check\session.json") -Raw | ConvertFrom-Json
           if ($manifest.formalEvidence -ne $false -or $manifest.commit -ne $sha -or $manifest.status -ne "DEVELOPMENT_SESSION_CREATED") { throw "Invalid session evidence" }
           $ErrorActionPreference = 'Continue'
-          & $exe --new-development-session $out ci_check "$PWD" $git $sha
+          & $exe @sessionArgs
           $code = $LASTEXITCODE
           $ErrorActionPreference = 'Stop'
           if ($code -eq 0) { throw "Duplicate session was not rejected" }
+      - name: Verify qualification plan (no GPU measurement)
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $json = & $exe --qualification-plan
+          if ($LASTEXITCODE -ne 0) { throw "Qualification plan failed" }
+          $plan = $json | ConvertFrom-Json
+          if ($plan.formalEvidence -ne $false -or $plan.status -ne "PLANNED_NOT_EXECUTED" -or $plan.fixedRuns -ne 30 -or $plan.minimumRuns -ne 32 -or $plan.maximumRuns -ne 36) { throw "Qualification plan mismatch" }

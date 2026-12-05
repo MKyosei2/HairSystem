@@ -52,4 +52,12 @@ ProcessResult runProcess(const ProcessSpec& spec);
 void createDevelopmentSession(const fs::path& outputRoot, const std::wstring& id,
                               const fs::path& repo, const fs::path& git, const std::string& expectedCommit);
 void selfTest(const fs::path& ownExe);
+struct PrepareSpec {
+    fs::path outputRoot, repo, git, msbuild, nvidia, powershell;
+    std::wstring id, signingThumbprint;
+    std::string expectedCommit;
+};
+void prepareDevelopment(const PrepareSpec& spec);
+Json qualificationPlan();
+void preparationSelfTest();
 }

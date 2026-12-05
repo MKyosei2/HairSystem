@@ -42,10 +42,22 @@ project and its signing path are unchanged.
 
 ## Migration gate
 
-Do not use this tool to run a formal experiment. Prepare, frozen asset,
-Qualification, 90-run matrix, Window Guard, Report, FinalGate, Archive,
-and local-debug recovery are not yet implemented. Exit 92 must remain
+Do not use this tool to run a formal experiment. Formal Prepare, formal asset
+binding, Qualification execution, 90-run matrix, Window Guard, Report,
+FinalGate, Archive, and local-debug recovery are not yet implemented. Exit 92 must remain
 fatal, guard failure 96 must remain fatal, and performance/quality
 threshold misses remain recorded scientific outcomes, not integrity
 failures. The legacy files remain the reference and live execution path.
 Delete Python sources only after callers, tests and CI are migrated.
+
+## Native preparation increment
+
+The development-only preparation command now performs host admission, a
+Release Viewer rebuild, signing through the existing signing script using
+an explicit certificate thumbprint, native/shader self-tests, canonical
+100k asset export and validation, and an immutable development manifest.
+It intentionally requires the migration branch and writes no formal
+session or formal qualification result. It is not a substitute for the
+existing formal runner. The qualification plan records the 30 fixed
+diagnostic runs plus 2/4/6 thermal-conditioning runs; it does not run them.
+The legacy Python files remain reachable from the old formal runner and CI.

@@ -1249,7 +1249,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
     const std::filesystem::path exeDir = executablePath.parent_path();
 
     const std::filesystem::path repositoryRoot = FindRepositoryRoot(exeDir);
-    if (!repositoryRoot.empty())
+    // Command-line asset export/validation and explicit no-capture runs must not
+    // launch the legacy Python debugger recovery before experiment startup.
+    const bool utilityMode =
+        ArgumentEquals(1, L"--export-frozen-source") ||
+        ArgumentEquals(1, L"--validate-frozen-source") ||
+        ArgumentEquals(1, L"--export-exploratory-source") ||
+        ArgumentEquals(1, L"--validate-exploratory-source") ||
+        ArgumentEquals(1, L"--native-self-test") ||
+        ArgumentEquals(1, L"--shader-self-test");
+    bool noCapture = false;
+    for (int i = 1; i < __argc; ++i)
+    {
+        if (ArgumentEquals(i, L"--no-local-capture")) noCapture = true;
+        if (ArgumentEquals(i, L"--local-capture")) noCapture = false;
+    }
+    if (!repositoryRoot.empty() && !utilityMode && !noCapture)
     {
         RecoverInterruptedLocalDebugRuns(repositoryRoot);
     }
