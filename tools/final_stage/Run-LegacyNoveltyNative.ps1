@@ -1,12 +1,11 @@
+[CmdletBinding()]
+param([string]$EvidenceRoot)
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).ProviderPath
-. (Join-Path $PSScriptRoot 'Resolve-LegacyPython.ps1')
-$python = Resolve-HairSystemLegacyPython
+if (-not $EvidenceRoot) { throw 'Provide -EvidenceRoot for existing legacy evidence; for a new experiment use Run_Thesis_B0_P_Formal_7032_FIXED.ps1.' }
 $exe = Join-Path $repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
-$out = Join-Path $repo 'artifacts'
-$configPath = Join-Path $out 'native_novelty_config.json'
-if (Test-Path -LiteralPath $configPath) { throw 'Existing legacy configuration; use new evidence output.' }
-$config = @{repo=$repo; legacy_interpreter=$python.FilePath; viewer=(Join-Path $repo 'bin\Release\HairSystem\HairSystem.exe'); template=(Join-Path $repo 'docs\sample_assets\final_runtime_suite_template.json'); output=$out}
+$out = (Resolve-Path -LiteralPath $EvidenceRoot).ProviderPath
+$configPath = Join-Path $env:TEMP ('native_novelty_'+[guid]::NewGuid().ToString('N')+'.json')
+$config = @{repo=$repo;output=$out;report_only=$true}
 [IO.File]::WriteAllText($configPath,($config | ConvertTo-Json -Depth 4),(New-Object Text.UTF8Encoding($false)))
-& $exe --legacy-novelty-suite $configPath
-exit $LASTEXITCODE
+try { & $exe --legacy-novelty-suite $configPath; if($LASTEXITCODE -ne 0){throw 'Legacy evidence report failed.'} } finally { Remove-Item -LiteralPath $configPath -Force }

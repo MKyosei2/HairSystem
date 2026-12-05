@@ -29,12 +29,6 @@ rem soak30, detailed DB import, Excel export, graph generation, and immutable
 rem evidence packaging all pass.
 rem ---------------------------------------------------------------------------
 if /I "%MODE%"=="prenovelty-complete" (
-  where python >nul 2>nul
-  if errorlevel 1 (
-    echo ERROR: python.exe was not found in PATH.
-    exit /b 3
-  )
-
   set "COMPLETE_ROOT=%~f3"
   if not defined COMPLETE_ROOT set "COMPLETE_ROOT=%ROOT%\out\prenovelty_complete"
   if not exist "!COMPLETE_ROOT!" mkdir "!COMPLETE_ROOT!"
@@ -113,15 +107,6 @@ if /I not "%MODE%"=="prepare-asset" if /I not "%MODE%"=="refreeze-asset" if /I n
 if /I "%MODE%"=="prepare-asset" goto :native_setup
 if /I "%MODE%"=="refreeze-asset" goto :native_setup
 if /I "%MODE%"=="startup20" goto :native_setup
-where python >nul 2>nul
-if errorlevel 1 (
-  echo ERROR: python.exe is still required for legacy measurement modes.
-  exit /b 3
-)
-python -c "import sys; raise SystemExit(0 if sys.version_info >= (3,10) else 1)"
-if errorlevel 1 exit /b 4
-set "PYTHONHASHSEED=0"
-set "PYTHONUTF8=1"
 :native_setup
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" (
@@ -219,37 +204,16 @@ if not defined NATIVE_GIT exit /b 10
 if /I "%MODE%"=="prepare-asset" goto :native_asset_checks
 if /I "%MODE%"=="refreeze-asset" goto :native_asset_checks
 
-echo [4/8] Checking Python syntax...
-python -m py_compile "%~dp0hairgpu_final_run.py" "%~dp0hairgpu_runtime_suite.py"
-if errorlevel 1 exit /b %errorlevel%
-
-echo [5/8] Running lock, telemetry-contract, suite-selection, and aggregate self-tests...
-python "%~dp0hairgpu_final_run.py" --self-test
-if errorlevel 1 exit /b %errorlevel%
-python "%~dp0hairgpu_runtime_suite.py" --self-test
-if errorlevel 1 exit /b %errorlevel%
+echo [4/8] Running native source and runtime contract tests...
 "%NATIVE%" --self-test
 if errorlevel 1 exit /b %errorlevel%
 "%NATIVE%" --source-contract-tests "%ROOT%"
 if errorlevel 1 exit /b %errorlevel%
-python -m unittest discover -s "%ROOT%\tests\final_stage" -p "test_*.py"
+echo [5/8] Materializing the requested historical suite plan...
+powershell.exe -NoProfile -NonInteractive -File "%~dp0Invoke-NativeSuitePlan.ps1" -Repo "%ROOT%" -Config "%CONFIG%" -Mode "%MODE%" -Output "%~3"
 if errorlevel 1 exit /b %errorlevel%
-
-
-echo [6/8] Confirming active power scheme...
-powercfg /GETACTIVESCHEME
-if errorlevel 1 (
-  echo ERROR: Failed to read the active Windows power scheme.
-  exit /b 8
-)
-
-echo [7/8] Running strict dry-run preflight (%MODE%)...
-python "%~dp0hairgpu_runtime_suite.py" --config "%CONFIG%" --dry-run --viewer-exe "%VIEWER%" %RUN_KIND_ARGS% %FILTER_ARGS% %OUTPUT_ARG%
-if errorlevel 1 exit /b %errorlevel%
-
-echo [8/8] Running Release x64 suite (%MODE%)...
-python "%~dp0hairgpu_runtime_suite.py" --config "%CONFIG%" --resume --fail-policy continue --viewer-exe "%VIEWER%" %RUN_KIND_ARGS% %FILTER_ARGS% %OUTPUT_ARG%
-exit /b %errorlevel%
+echo This historical suite configuration was not measured. Use the signed native B0/P runner for new thesis evidence.
+exit /b 5
 
 :native_asset_checks
 "%NATIVE%" --self-test
@@ -308,8 +272,5 @@ if not defined PROJECTION_OUTPUT (
   exit /b 12
 )
 echo Generating separate theoretical GTX 1660 projection from actual RTX 4070 Ti SUPER evidence...
-python "%~dp0hairgpu_runtime_suite.py" --emit-gtx1660-projection --config "%CONFIG%" --output "%PROJECTION_OUTPUT%"
-if errorlevel 1 exit /b !errorlevel!
-echo Projection report: "%PROJECTION_OUTPUT%\gtx1660_theoretical_projection.json"
-echo NOTE: This report is theoretical only and is not GTX 1660 formal evidence.
-exit /b 0
+echo The historical GTX 1660 projection requires previously validated measured evidence and is not executed by this launcher.
+exit /b 5

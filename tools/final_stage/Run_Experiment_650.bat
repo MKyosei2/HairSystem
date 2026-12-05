@@ -13,9 +13,5 @@ if not exist "%NATIVE%" (
 "%NATIVE%" --generate-650 "%OUT%\experiments_650.jsonl" "%OUT%\runtime_suite_650.json" "../../bin/Debug/HairSystem/HairSystem.exe"
 if errorlevel 1 exit /b %errorlevel%
 
-python "%~dp0hairgpu_runtime_suite.py" ^
-  --config "%OUT%\runtime_suite_650.json" ^
-  --viewer-exe "%VIEWER%" ^
-  --resume ^
-  --fail-policy continue
-exit /b %errorlevel%
+echo Native 650-case plan generated. No measurement executed; arbitrary combination measurements are not qualified for the native thesis runner.
+exit /b 5

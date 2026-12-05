@@ -11,11 +11,9 @@ if ($PlanOnly) {
     if ($Exploratory) { & $exe --exploratory-plan $Phase } else { & $exe --diagnostic-plan $Phase $Arm }
     if ($LASTEXITCODE -ne 0) { throw 'Plan generation failed.' }; return
 }
-. (Join-Path $PSScriptRoot 'Resolve-LegacyPython.ps1')
-$python=Resolve-HairSystemLegacyPython
 $git=[string](Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
 if (-not $AssetManifest -and $env:HAIRGPU_FROZEN_ASSET_MANIFEST) { $AssetManifest=$env:HAIRGPU_FROZEN_ASSET_MANIFEST }
-$config=@{repo=$Repo;git=$git;legacy_interpreter=$python.FilePath;phase=$Phase;arm=$Arm;output=[IO.Path]::GetFullPath($Output);quality=[bool]$Quality;dry_run=[bool]$DryRun;continue_on_error=[bool]$ContinueOnError;resume=[bool]$Resume}
+$config=@{repo=$Repo;git=$git;phase=$Phase;arm=$Arm;output=[IO.Path]::GetFullPath($Output);quality=[bool]$Quality;dry_run=[bool]$DryRun;continue_on_error=[bool]$ContinueOnError;resume=[bool]$Resume}
 if ($AssetManifest) {$config.asset_manifest=(Resolve-Path -LiteralPath $AssetManifest).ProviderPath}
 if ($Viewer) {$config.viewer=(Resolve-Path -LiteralPath $Viewer).ProviderPath}
 if ($Template) {$config.template=(Resolve-Path -LiteralPath $Template).ProviderPath}

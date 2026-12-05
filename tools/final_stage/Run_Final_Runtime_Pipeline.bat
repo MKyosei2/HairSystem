@@ -1,8 +1,12 @@
 @echo off
 setlocal
-for %%I in ("%~dp0\..\..") do set ROOT=%%~fI
-if "%~7"=="" (
-  echo Usage: Run_Final_Runtime_Pipeline.bat ^<viewer_exe^> ^<db_path^> ^<excel_path^> ^<experiment^> ^<method^> ^<scenario^> ^<run_name^>
+for %%I in ("%~dp0\..\..") do set "ROOT=%%~fI"
+if "%~3"=="" (
+  echo Usage: Run_Final_Runtime_Pipeline.bat ^<existing_evidence_dir^> ^<existing_database^> ^<new_excel_path^>
   exit /b 1
 )
-python "%ROOT%\tools\final_stage\hairgpu_final_run.py" --viewer-exe "%~1" --db "%~2" --excel "%~3" --experiment "%~4" --method "%~5" --scenario "%~6" --run-name "%~7" --telemetry-dir "%ROOT%\runtime_telemetry"
+set "NATIVE=%ROOT%\bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+if not exist "%NATIVE%" exit /b 7
+if not exist "%~f2" exit /b 2
+"%NATIVE%" --final-workbook "%~f2" "%~f3"
+exit /b %errorlevel%
