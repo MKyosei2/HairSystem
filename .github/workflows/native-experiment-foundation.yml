@@ -14,6 +14,7 @@ jobs:
           fetch-depth: 0
       - uses: microsoft/setup-msbuild@v2
       - name: Build native foundation
+        id: native_build
         shell: powershell
         run: |
           & msbuild.exe HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
@@ -133,9 +134,11 @@ jobs:
       - name: Formal interrupted stage recovery fixture
         shell: powershell
         run: |
-          & .\tests\final_stage\Test-FormalRecovery.ps1 -Repo "$PWD"
-          if ($LASTEXITCODE -ne 0) { throw "Recovery fixture failed" }
+          $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $ps51 -NoProfile -NonInteractive -File .\tests\final_stage\Test-FormalRecovery.ps1 -Repo "$PWD"
+          if ($LASTEXITCODE -ne 0) { throw "Recovery fixture failed (exit $LASTEXITCODE)" }
       - name: Native branch context integration test with temporary local Git
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
         shell: powershell
         run: |
           $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
@@ -143,6 +146,8 @@ jobs:
           & $exe --branch-context-self-test $git
           if ($LASTEXITCODE -ne 0) { throw "Native branch context regression failed" }
       - name: Verify Viewer and native reporter build integration
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
+        id: viewer_build
         shell: powershell
         run: |
           & msbuild.exe HairSystem.sln /m /p:Configuration=Release /p:Platform=x64 /p:HairGpuFormalBuild=true /p:HairGpuStep0ProfileEnabled=false
@@ -151,6 +156,7 @@ jobs:
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
           }
       - name: Native proxy SQLite and XLSX integration
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.viewer_build.outcome == 'success' }}
         shell: powershell
         run: |
           $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
@@ -160,6 +166,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Proxy database fixture failed" }
           "HAIR_NATIVE_PROXY_FIXTURE=$out" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Native formal database import integrity fixture
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.viewer_build.outcome == 'success' }}
         shell: powershell
         run: |
           $out = Join-Path $env:RUNNER_TEMP ("formal_db_" + [guid]::NewGuid().ToString("N"))

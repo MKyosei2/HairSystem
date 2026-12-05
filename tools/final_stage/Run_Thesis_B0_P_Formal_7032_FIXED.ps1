@@ -650,7 +650,7 @@ Assert-FormalHost
 if ([string]::IsNullOrWhiteSpace($SessionId)) {
     $SessionId = "thesis_7032_{0}" -f (Get-Date -Format "yyyyMMdd_HHmmss_fff")
 }
-if ($SessionId -notmatch "^[A-Za-z0-9_.-]+$") {
+if ($SessionId -notmatch "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$" -or $SessionId.EndsWith(".") -or $SessionId -match "^(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)") {
     throw "SessionId contains unsupported characters: $SessionId"
 }
 $SessionDirectory = Join-Path (Join-Path $OutputRoot "sessions") $SessionId

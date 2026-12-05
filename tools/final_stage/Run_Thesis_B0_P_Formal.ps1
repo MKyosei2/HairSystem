@@ -1414,6 +1414,7 @@ function Invoke-Matrix {
     Enter-FormalHostGuard
     Assert-FormalDisplayResolution -Session $Session
     Assert-NewOutputDirectory -Path $Output
+    New-Item -ItemType Directory -Path $Output -ErrorAction Stop | Out-Null
 
     $native = Assert-NativeFormalTool -Session $Session
     $gitExe = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
@@ -1817,7 +1818,7 @@ switch ($Stage) {
                 Get-Date -Format "yyyyMMdd_HHmmss"
             ), $identity.Head.Substring(0, 8)
         }
-        if ($SessionId -notmatch "^[A-Za-z0-9_.-]+$") {
+        if ($SessionId -notmatch "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$" -or $SessionId.EndsWith(".") -or $SessionId -match "^(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)") {
             throw "SessionId contains unsupported characters: $SessionId"
         }
 

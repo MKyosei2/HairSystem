@@ -212,7 +212,20 @@ std::uint64_t importFinalRun(NativeSqlite& db,const Json& meta,const fs::path& d
     r["result_manifest_sha256"]=first({sv({"resultManifestSha256"}),Json::string(sha256File(files.at("manifest_json")))});
     r["gpu_name"]=first({sv({"gpuName"}),get(gpu,"name"),get(adapter,"name")});r["gpu_driver"]=first({sv({"gpuDriver"}),get(gpu,"driverVersion"),get(adapter,"driverVersion")});r["gpu_vendor_id"]=numeric(first({sv({"gpuVendorId"}),first({get(adapter,"vendorId"),get(adapter,"gpuVendorId")})}),true);r["gpu_device_id"]=numeric(first({sv({"gpuDeviceId"}),first({get(adapter,"deviceId"),get(adapter,"gpuDeviceId")})}),true);r["dedicated_vram_mb"]=numeric(first({sv({"dedicatedVramMb"}),get(gpu,"memoryTotalMiB"),get(adapter,"dedicatedVideoMemoryMiB")}),false);r["cpu_name"]=first({sv({"cpuName"}),get(envStart,"processor")});r["power_scheme"]=first({sv({"powerScheme"}),get(power,"activeScheme")});
     for(auto kv:std::map<std::string,std::string>{{"thermal_valid","thermalValid"},{"environment_valid","environmentValid"},{"required_metric_coverage_valid","requiredMetricCoverageValid"}})r[kv.first]=flag(truth(first({get(validation,kv.second),Json::boolean(true)})));
-    bool thermal=true;for(auto& j:get(validation,"issues").array)if(str(j,"code").rfind("E_THERMAL_EVIDENCE",0)==0)thermal=false;r["thermal_evidence_available"]=flag(thermal);
+    auto memory=get(validation,"processMemory");
+    if(memory.kind==Json::Kind::Object){
+        auto healthStatus=str(memory,"status");
+        bool available=healthStatus=="OBSERVED_WITHIN_LIMITS"||healthStatus=="THERMAL_OR_CLOCK_OUTCOME_MISSED";
+        bool thermal=healthStatus=="OBSERVED_WITHIN_LIMITS";
+        for(const auto& j:get(validation,"issues").array){
+            auto code=str(j,"code");
+            if(code.rfind("E_THERMAL_EVIDENCE",0)==0)available=false;
+            if(code.rfind("E_HARDWARE_GPU_TEMPERATURE",0)==0||code=="E_HARDWARE_GPU_CLOCK_DROP")thermal=false;
+        }
+        r["thermal_evidence_available"]=flag(available);r["thermal_valid"]=available?flag(thermal):Json{};
+    }else{
+        r["thermal_evidence_available"]=Json{};r["thermal_valid"]=get(validation,"thermalValid").kind==Json::Kind::Null?Json{}:flag(truth(get(validation,"thermalValid")));
+    }
     if(r["measurement_mode"].kind==Json::Kind::Null)r["measurement_mode"]=get(meta,"measurement_mode");
     if(r["hardware_profile"].kind==Json::Kind::Null)r["hardware_profile"]=get(meta,"hardware_profile");
     if(get(validation,"aggregate").kind==Json::Kind::Object){
@@ -224,7 +237,7 @@ std::uint64_t importFinalRun(NativeSqlite& db,const Json& meta,const fs::path& d
     }
     auto mode=lower(r["measurement_mode"].scalar);
     r["ground_truth_valid"]=mode=="quality"&&method=="P"?flag(metric({"falseStaticRate"}).kind!=Json::Kind::Null&&metric({"collisionMissRate"}).kind!=Json::Kind::Null):Json{};
-    r["determinism_valid"]=mode=="determinism"?flag(!count(metric({"determinismMismatchCount"}))&&!metric({"stateSequenceHash"}).scalar.empty()&&metric({"stateSequenceHash"}).scalar!="0"&&!metric({"compactionSequenceHash"}).scalar.empty()&&metric({"compactionSequenceHash"}).scalar!="0"&&!metric({"finalPositionHash"}).scalar.empty()&&metric({"finalPositionHash"}).scalar!="0"):Json{};r["long_run_valid"]=flag(truth(first({sv({"longRunValid"}),Json::boolean(true)})));
+    r["determinism_valid"]=mode=="determinism"?flag(!count(metric({"determinismMismatchCount"}))&&!metric({"stateSequenceHash"}).scalar.empty()&&metric({"stateSequenceHash"}).scalar!="0"&&!metric({"compactionSequenceHash"}).scalar.empty()&&metric({"compactionSequenceHash"}).scalar!="0"&&!metric({"finalPositionHash"}).scalar.empty()&&metric({"finalPositionHash"}).scalar!="0"):Json{};r["long_run_valid"]=mode=="robustness"?flag(truth(sv({"longRunValid"}))):Json{};
     for(auto prefix:{"requested","actual"}){const auto& section=std::string(prefix)=="requested"?requested:observed;for(auto kv:std::map<std::string,std::string>{{"render_width","RenderWidth"},{"render_height","RenderHeight"},{"guide_count","GuideCount"},{"display_strand_count","DisplayStrandCount"},{"particles_per_guide","ParticlesPerGuide"},{"solver_iterations","SolverIterations"}}){auto key=kv.second;key[0]=static_cast<char>(key[0]-'A'+'a');auto v=first({sv({std::string(prefix)+kv.second}),get(section,key)});if(v.kind==Json::Kind::Null&&std::string(prefix)=="requested"&&(key=="renderWidth"||key=="renderHeight"))v=get(section,key=="renderWidth"?"width":"height");if(v.kind==Json::Kind::Null&&std::string(prefix)=="actual"&&key=="displayStrandCount")v=sv({"totalStrandCount"});r[std::string(prefix)+"_"+kv.first]=numeric(v,true);}}
     for(auto& m:runMetrics){auto value=numeric(metric(m.aliases),m.integer);if(value.kind!=Json::Kind::Null||!r.count(m.name))r[m.name]=value;}
     r["fatal_runtime_failure_count"]=Json::number(0);r["synthetic_metric_count"]=Json::number(0);r["created_at"]=Json::string(utcNow());

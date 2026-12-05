@@ -30,3 +30,8 @@ Use `-ResumeInterruptedStage` with the same exact commit and existing SessionId 
 
 
 The formal and migration Prepare paths now sign the native tool before any local executable self-test, and recheck its signature before reuse. A formal orchestrator holds an exclusive per-session lock until it exits. Migration measurements use the same required frame fields, observed RTX adapter checks and memory/GPU-health validation as formal captures, but remain explicitly nonformal; no certification or main-branch change follows from a development pass. The native database CLI now includes its defining header and the export validates SQLite integrity and foreign keys.
+
+
+## Merge stabilization
+
+The recovery fixture runs in a separate Windows PowerShell 5.1 process, so CI checks the actual child exit code rather than an inherited `$LASTEXITCODE`. Viewer/DB/XLSX integration steps still fail the workflow on errors and are attempted after a successful native build even when an earlier independent test fails. Session identifiers reject ambiguous or reserved filesystem names. The matrix launcher creates its fresh output directory explicitly. DB export records missing/not-applicable long-run and thermal evidence as unknown instead of implying success. No GPU measurements or acceptance gates are skipped by these changes.
