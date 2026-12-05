@@ -7,6 +7,9 @@
 #include <optional>
 #include <stdexcept>
 #include <tuple>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 namespace experiment {
 namespace {
 using U=std::uint64_t;
@@ -124,5 +127,26 @@ void extendedAnalysisSelfTest(){
     auto sample=parseJson(R"({"record":{"variant":"B0","performance":{"count":108000},"quality_gate_passed":true},"process":{"sampleCoverage":1,"gpuSampleCoverage":1,"processPrivateSlopeMiBPerMin":0.1,"dxgiLocalUsageSlopeMiBPerMin":0}})");
     need(get(soak(sample),"status").scalar=="SUPPORTED","Soak self-test");sample.object["process"].object["processPrivateSlopeMiBPerMin"]=Json::number(2);need(get(soak(sample),"status").scalar=="NOT_SUPPORTED","Soak growth");
     need(crossover(parseJson(R"({"rows":[],"pairs":[]})")).object.empty(),"Empty crossover");
+    sample.object["process"]=Json::record({});need(get(soak(sample),"status").scalar=="INCONCLUSIVE","Missing soak evidence");
+    auto routes=Json::record({}),sources=Json::record({});std::vector<Json> zeros(64,Json::number(0));
+    for(unsigned i=2;i<12;++i){routes.object[std::to_string(i)]=parseJson(R"({"used_full_dynamic":false})");sources.object[std::to_string(i)]=Json::list(zeros);}
+    auto fi=Json::record({{"current",routes},{"sources",sources},{"submitted",Json::number(1)},{"detected",Json::boolean(true)}});
+    need(get(fault(fi),"confirmed_frame").scalar=="4"&&get(fault(fi),"qualification_status").scalar=="SUPPORTED","Recovery confirmation");
+    fi.object["sources"].object.at("9").array[35]=Json::number(1);need(get(fault(fi),"qualification_status").scalar=="NOT_SUPPORTED","Recovery relapse");
+    fi.object["sources"].object.erase("3");fi.object["current"].object.erase("6");fi.object["current"].object.erase("9");need(get(fault(fi),"status").scalar=="INCONCLUSIVE","Recovery requires consecutive observed frames");
+    auto root=fs::temp_directory_path()/(L"HairExtended_"+std::to_wstring(GetCurrentProcessId())+L"_"+std::to_wstring(GetTickCount64()));need(fs::create_directory(root),"Extended test directory");
+    try{
+        std::string p,missing;for(unsigned i=0;i<5;++i){
+            auto row=Json::record({{"elapsedSeconds",Json::number(i)},{"gpuPowerDrawW",Json::number(100)},{"gpuPowerSingleBoard",Json::boolean(true)}});p+=dumpJson(row)+"\n";row.object.erase("gpuPowerSingleBoard");missing+=dumpJson(row)+"\n";
+        }
+        writeNewFile(root/L"power.jsonl",p);writeNewFile(root/L"missing.jsonl",missing);
+        auto payload=[&](const wchar_t* n){return Json::record({{"path",Json::string(utf8((root/n).wstring()))}});};
+        auto observed=power(payload(L"power.jsonl"));need(get(observed,"status").scalar=="OBSERVED"&&num(get(observed,"board_energy_j_observed")).value_or(0)==400,"Power integration");
+        need(get(power(payload(L"missing.jsonl")),"board_energy_j_observed").kind==Json::Kind::Null,"Unidentified board power");
+        writeNewFile(root/L"lod.csv","frame,stride,guide_count,follower_count,submitted_instances,vertices_per_strand\n120,4,4000,96000,28000,256\n");
+        auto l=payload(L"lod.csv");l.object["first"]=Json::number(120);l.object["stop"]=Json::number(121);l.object["stride"]=Json::number(4);
+        need(std::abs(num(get(lod(l),"draw_ratio_mean")).value_or(0)-.28)<1e-12,"LOD ratio");
+        l.object["stop"]=Json::number(122);bool rejected=false;try{lod(l);}catch(...){rejected=true;}need(rejected,"LOD missing frame accepted");
+    }catch(...){std::error_code ec;fs::remove_all(root,ec);throw;}fs::remove_all(root);
 }
 }

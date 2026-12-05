@@ -181,13 +181,19 @@ jobs:
         run: |
           python -m unittest discover -s tests/final_stage -p test_novelty01_final_evidence.py -v
           if ($LASTEXITCODE -ne 0) { throw "Trajectory bridge regression failed" }
-      - name: Verify migrated extended and exploratory analyses
-        shell: powershell
+      - name: Verify migrated extended and exploratory analyses and legacy bridge
+        shell: python
         run: |
-          python -m unittest discover -s tests/final_stage -p test_novelty01_extended_analysis.py -v
-          if ($LASTEXITCODE -ne 0) { throw "Extended analysis regression failed" }
-          python -m unittest discover -s tests/final_stage -p test_novelty01_exploratory_asset.py -v
-          if ($LASTEXITCODE -ne 0) { throw "Exploratory analysis regression failed" }
+          import sys, pathlib
+          sys.path.insert(0,str(pathlib.Path("tools/final_stage").resolve()))
+          import hairgpu_final_evidence as e
+          import hairgpu_exploratory_suite as s
+          import hairgpu_runtime_suite as r
+          assert e.crossover([],[]) == {}
+          for phase in ("scale","shape","multi-scalp","fiber-patch"):
+              for name,g in s.plan(phase):
+                  assert s.validate_generation(g)==g
+          assert callable(r.main)
       - name: Verify native legacy matrix generators
         shell: python
         run: |

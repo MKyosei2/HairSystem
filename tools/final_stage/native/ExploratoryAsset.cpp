@@ -32,5 +32,11 @@ Json exportAsset(const Json& in){
     auto path=root/L"frozen_asset_manifest.json";writeNewJson(path,manifest);return Json::string(utf8(path.wstring()));
 }
 }
+void exploratorySelfTest(){
+    auto g=generation(parseJson("[1000,24,64,500,3,1]"));need(n(field(g,"displayStrandCount"))==25000&&dumpJson(validate(g))==dumpJson(g)&&n(field(settings(g),"shape"))==3,"Exploratory layout");
+    auto bad=g;bad.object["displayStrandCount"]=Json::number(1);bool rejected=false;try{validate(bad);}catch(...){rejected=true;}need(rejected,"Exploratory mismatch accepted");
+    for(auto s:{"[4001,24,128,500,0,1]","[4000,25,128,500,0,1]","[1000,24,8,500,3,1]"}){rejected=false;try{generation(parseJson(s));}catch(...){rejected=true;}need(rejected,"Exploratory bounds accepted");}
+    for(auto s:{"[1000,24,128,500,0,1]","[2000,24,128,500,0,1]","[4000,24,128,500,0,1]","[4000,24,32,500,0,1]","[4000,24,64,500,0,1]","[1000,24,64,300,4,1]","[2000,24,64,300,4,1]","[4000,24,128,500,0,2]","[2000,24,128,100,0,1]","[2000,24,128,1000,0,1]","[2000,24,128,500,1,1]","[2000,24,128,500,2,1]","[2000,24,128,500,3,1]"}){auto item=generation(parseJson(s));need(dumpJson(validate(item))==dumpJson(item),"Exploratory plan validation");}
+}
 Json exploratoryOperation(const std::string& operation,const Json& in){if(operation=="generation")return generation(in);if(operation=="validate")return validate(in);if(operation=="settings")return settings(in);if(operation=="export")return exportAsset(in);throw std::runtime_error("Unknown exploratory operation");}
 }

@@ -245,3 +245,14 @@ new commands accept JSON settings (snake_case equivalent of the old options):
 --core-eval-config FILE or --core-eval CLI INPUT TEACHER BUNDLE OUTPUT.
 The legacy batch still uses Python for the runtime suite itself. Native
 generators refuse to overwrite previous files.
+
+
+## Regression migration and duplicate facade retirement
+
+Long-run hair stability (including the 1,200-frame CPU analogue), thesis
+edit evidence source contracts, extended analysis and exploratory asset
+fixtures are now native regression tests. A small CI bridge check remains
+to ensure the historical Python callers still reach the C++ implementations.
+The redundant runtime-suite package facade is removed; imports now resolve
+directly to the single authoritative runtime-suite file. This is a
+consolidation, not a native port of that remaining runtime suite.
