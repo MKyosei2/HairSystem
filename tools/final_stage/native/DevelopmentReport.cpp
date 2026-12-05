@@ -7,6 +7,7 @@
 #include <tuple>
 #include <limits>
 #include <optional>
+#include <iostream>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -71,6 +72,78 @@ void table(const fs::path& p,const std::vector<std::string>& header,const std::v
     }rows.push_back(std::move(row));}writeNewFile(p,"\xef\xbb\xbf"+dumpCsv(rows));
 }
 std::string relpath(const fs::path& p,const fs::path& root){return utf8(p.lexically_relative(root).generic_wstring());}
+}
+// Existing formal evidence reader. This does not promote development captures.
+int formalStatisticalReport(const fs::path& input,const std::string& revision){
+    need(revision=="70.29"||revision=="70.30"||revision=="70.31"||revision=="70.32","Unknown formal revision");
+    auto session=fs::canonical(input),out=session/L"report";
+    auto manifest=read(session/L"formal_session.json");
+    auto field=[](const Json& j,const std::string& k,Json fallback=Json{}){auto i=j.object.find(k);return i==j.object.end()?fallback:i->second;};
+    auto stringField=[&](const Json& j,const std::string& k,std::string fallback=""){return field(j,k,Json::string(fallback)).scalar;};
+    auto truth=[](const Json& j){return j.kind==Json::Kind::Bool&&j.scalar=="true";};
+    need(stringField(manifest,"branch")=="main"&&stringField(manifest,"formalCommit").size()==40,"Formal main session required");
+    if(revision!="70.29")need(stringField(manifest,"formalRevision")==revision,"Formal revision mismatch");
+    need(!fs::exists(out/L"thesis_statistical_report.json")&&!fs::exists(out/L"thesis_aggregate_table.csv")&&!fs::exists(out/L"thesis_paired_b0_p.csv"),"Formal report output already exists");
+    std::vector<fs::path> summaries;for(const auto& e:fs::recursive_directory_iterator(session))if(e.is_regular_file()&&e.path().filename()==L"novelty01_matrix_summary.json")summaries.push_back(e.path());
+    std::sort(summaries.begin(),summaries.end());need(!summaries.empty(),"No matrix summaries");
+    std::vector<Json> cases,aggregates,pairs,quality,fatal,determinism,warnings;
+    std::set<std::string> warningSet;
+    std::map<std::string,Json> profileStatus;
+    std::map<std::tuple<std::string,std::string,std::string,std::string>,std::vector<double>> groups;
+    std::map<std::tuple<std::string,std::string,std::string,std::string>,std::map<std::string,Json>> paired;
+    for(const auto& path:summaries){
+        auto summary=read(path);auto profile=stringField(summary,"profile",utf8(path.parent_path().filename().wstring()));
+        auto results=field(summary,"results",Json::list({}));need(results.kind==Json::Kind::Array,"Invalid matrix results");
+        auto state=Json::record({{"path",Json::string(utf8(path.wstring()))},{"passed",Json::boolean(truth(field(summary,"passed")))},{"runCount",field(summary,"runCount",Json::number(results.array.size()))}});
+        for(auto key:{"scenarioInputParityIssues","seedVariationIssues","determinismIssues"})state.object[key]=field(summary,key,Json::list({}));
+        need(profileStatus.emplace(profile,state).second,"Duplicate formal profile");
+        for(auto issue:field(summary,"determinismOutcomeIssues").array)if(issue.kind==Json::Kind::Object){issue.object.emplace("profile",Json::string(profile));issue.object.emplace("summaryPath",Json::string(utf8(path.wstring())));determinism.push_back(std::move(issue));}
+        for(const auto& result:results.array){
+            need(result.kind==Json::Kind::Object,"Invalid result row");auto id=stringField(result,"caseId"),variant=stringField(result,"variant"),scenario=stringField(result,"scenario");
+            auto name=fs::path(wide(id));need(!id.empty()&&name==name.filename()&&name!=L"."&&name!=L"..","Invalid case directory identity");
+            auto dir=path.parent_path()/name;std::vector<fs::path> frames;
+            if(fs::is_directory(dir))for(const auto& e:fs::directory_iterator(dir))if(e.is_regular_file()){
+                auto n=e.path().filename().wstring();if(n.size()>=11&&n.substr(n.size()-11)==L"_frames.csv")frames.push_back(e.path());
+            }
+            std::map<std::string,Json> metrics;
+            if(frames.size()==1)metrics=readMetrics(frames[0]);else for(const auto& kv:aliases)metrics[kv.first]=stats({},timing(kv.first));
+            auto row=Json::record({{"profile",Json::string(profile)},{"caseId",Json::string(id)},{"variant",Json::string(variant)},{"scenario",Json::string(scenario)},{"seed",field(result,"seed",Json::number(0))},{"repetition",field(result,"repetition",Json::number(0))},{"runOrder",field(result,"runOrder",parseJson("-1"))},{"ok",Json::boolean(truth(field(result,"ok")))},{"scenarioInputSha256",field(result,"scenarioInputSha256",Json::string(""))},{"physicalScenarioInputSha256",field(result,"physicalScenarioInputSha256",Json::string(""))}});
+            for(const auto& kv:metrics){row.object[kv.first]=kv.second;if(truth(field(kv.second,"available"))&&(timing(kv.first)||kv.first=="vramMegabytes"||kv.first=="falseStaticRate"||kv.first=="maxPenetrationMm"))groups[{profile,variant,scenario,kv.first}].push_back(med(kv.second));}
+            if(!truth(field(metrics.at("frameMilliseconds"),"available")))warningSet.insert(id+": frameMilliseconds unavailable");
+            if((profile=="performance"||profile=="gtx1660")&&!truth(field(metrics.at("gpuHairMilliseconds"),"available")))warningSet.insert(id+": gpuHairMilliseconds unavailable");
+            need(paired[{profile,scenario,str(row,"seed"),str(row,"repetition")}].emplace(variant,row).second,"Duplicate formal method pair");
+            for(auto issue:field(field(result,"result"),"issues").array)if(issue.kind==Json::Kind::Object){
+                for(auto key:{"caseId","profile","variant","scenario"})issue.object.emplace(key,row.object.at(key));
+                auto severity=stringField(issue,"severity");if(severity=="quality")quality.push_back(issue);else if(severity=="error")fatal.push_back(issue);
+            }
+            cases.push_back(std::move(row));
+        }
+    }
+    for(const auto& kv:groups){auto row=stats(kv.second,timing(std::get<3>(kv.first)));row.object["profile"]=Json::string(std::get<0>(kv.first));row.object["variant"]=Json::string(std::get<1>(kv.first));row.object["scenario"]=Json::string(std::get<2>(kv.first));row.object["metric"]=Json::string(std::get<3>(kv.first));aggregates.push_back(std::move(row));}
+    for(const auto& kv:paired){
+        if(!kv.second.count("B0")||!kv.second.count("P"))continue;
+        const auto& b=kv.second.at("B0");const auto& p=kv.second.at("P");auto h=stringField(b,"scenarioInputSha256"),ph=stringField(b,"physicalScenarioInputSha256");
+        auto row=Json::record({{"profile",get(b,"profile")},{"scenario",get(b,"scenario")},{"seed",get(b,"seed")},{"repetition",get(b,"repetition")},{"scenarioInputHashMatch",Json::boolean(!h.empty()&&h==stringField(p,"scenarioInputSha256"))},{"physicalScenarioInputHashMatch",Json::boolean(!ph.empty()&&ph==stringField(p,"physicalScenarioInputSha256"))},{"scenarioInputSha256",Json::string(h)},{"physicalScenarioInputSha256",Json::string(ph)}});
+        for(const std::string m:{"frameMilliseconds","gpuHairMilliseconds"})if(truth(field(get(b,m),"available"))&&truth(field(get(p,m),"available"))){
+            auto x=med(get(b,m)),y=med(get(p,m));row.object[m+"B0Median"]=real(x);row.object[m+"PMedian"]=real(y);row.object[m+"DeltaMs"]=real(y-x);row.object[m+"ImprovementRate"]=x>0?real((x-y)/x):Json{};
+        }pairs.push_back(std::move(row));
+    }
+    for(const auto& s:warningSet)warnings.push_back(Json::string(s));
+    auto report=Json::record({{"schema",Json::string("hairgpu-thesis-statistical-report-v2")},{"sessionId",field(manifest,"sessionId")},{"formalCommit",field(manifest,"formalCommit")},{"frameBudgetMilliseconds",real(frameBudget)},{"profileStatus",Json::record(profileStatus)},{"caseCount",Json::number(cases.size())},{"pairedCaseCount",Json::number(pairs.size())},{"warnings",Json::list(warnings)},{"caseRows",Json::list(cases)},{"aggregateRows",Json::list(aggregates)},{"pairedRows",Json::list(pairs)}});
+    bool guardPass=true;
+    if(revision!="70.29"){
+        auto& r=report.object;r["schema"]=Json::string(revision=="70.30"?"hairgpu-thesis-statistical-report-v3-7030-90run":revision=="70.31"?"hairgpu-thesis-statistical-report-v4-7031-90run":"hairgpu-thesis-statistical-report-v5-7032-90run");
+        r["formalRevision"]=Json::string(revision);r["samplingPolicy"]=Json::string("paired-thesis-90-v1");r["formalSmokeIncluded"]=Json::boolean(false);r["expectedTotalRunCount"]=Json::number(90);r["expectedMethodRunCount"]=Json::number(45);r["fatalIssuePolicy"]=Json::string("nan-inf-crash-input-mismatch-corruption-v1");
+        r["outcomePolicy"]=Json::string("Performance/quality/hardware/determinism misses are reported outcomes; invalid/corrupted evidence is fail-closed. Actual window resize remains fatal; normal HWND destruction near successful process exit is not a resize.");
+        r["outcomes"]=Json::record({{"qualityOutcomeIssueCount",Json::number(quality.size())},{"fatalIntegrityIssueCount",Json::number(fatal.size())},{"determinismOutcomeIssueCount",Json::number(determinism.size())},{"qualityOutcomeIssues",Json::list(quality)},{"fatalIntegrityIssues",Json::list(fatal)},{"determinismOutcomeIssues",Json::list(determinism)}});
+        if(revision!="70.30"){auto audit=formalGuardAudit(session,revision);guardPass=stringField(audit,"status")=="PASS";r["formalWindowGuard"]=audit;}
+    }
+    fs::create_directories(out);
+    writeNewJson(out/L"thesis_statistical_report.json",report);
+    table(out/L"thesis_aggregate_table.csv",{"profile","variant","scenario","metric","count","mean","median","p95","p99","minimum","maximum","overBudgetRate"},aggregates);
+    table(out/L"thesis_paired_b0_p.csv",{"profile","scenario","seed","repetition","scenarioInputHashMatch","physicalScenarioInputHashMatch","scenarioInputSha256","physicalScenarioInputSha256","frameMillisecondsB0Median","frameMillisecondsPMedian","frameMillisecondsDeltaMs","frameMillisecondsImprovementRate","gpuHairMillisecondsB0Median","gpuHairMillisecondsPMedian","gpuHairMillisecondsDeltaMs","gpuHairMillisecondsImprovementRate"},pairs);
+    std::cout<<dumpJson(Json::record({{"status",Json::string(guardPass?"PASS":"FAIL")},{"caseCount",Json::number(cases.size())},{"pairedCaseCount",Json::number(pairs.size())},{"warningCount",Json::number(warnings.size())}}))<<"\n";
+    return guardPass?0:2;
 }
 void validateObservedSettings(const Json& cfg,const Json& settings,const Json& summary,const std::map<std::wstring,std::wstring>& env){
     auto req=get(settings,"requested"),app=get(settings,"applied"),obs=get(settings,"observedFlags");

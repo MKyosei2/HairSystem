@@ -88,6 +88,10 @@ void captureDevelopmentMatrix(const fs::path& repo,const fs::path& session,const
 void reportDevelopmentMatrix(const fs::path& repo,const fs::path& session,const fs::path& output);
 void archiveDevelopmentSession(const fs::path& session,const fs::path& output,const fs::path& tar);
 void reportingSelfTest();
+int formalStatisticalReport(const fs::path& session,const std::string& revision);
+int formalFinalGate(const fs::path& session,const std::string& revision);
+Json formalGuardAudit(const fs::path& session,const std::string& revision);
+void formalEvidenceSelfTest();
 Json auditProcessSamples(const fs::path& path,const Json& config);
 void hardwareSelfTest();
 Json verifyViewerSignature(const fs::path& viewer,const std::string& thumbprint);
