@@ -280,3 +280,5 @@ Preflight, branch-context, H1-H5 conditional research gates, practical edit repo
 ## Native readiness smoke
 
 The B0 and P readiness launchers now build and invoke the native executable without Python. Each capture uses a newly exported, Viewer-validated 100k asset (32 groups per block), 120 warmup and 600 measured frames. Existing Viewer processes must be closed, not killed automatically. The native audit requires strictly increasing source indices and complete core CSV/JSONL parity, 95% finite positive timing, and P mechanism/zero-counter evidence. Readiness remains nonformal; real GPU execution is required to confirm the new path.
+
+The seven-preset Step0 baseline validator and aggregate are now native. The batch entry point builds the native tool and no longer resolves Python. It rejects multiple competing files per preset, validates baseline flags on every frame, requires actual measurement evidence and preserves previous validation files.

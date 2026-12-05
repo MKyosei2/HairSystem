@@ -9,18 +9,6 @@ if not defined REPEATS set "REPEATS=3"
 if not defined WARMUP_FRAMES set "WARMUP_FRAMES=600"
 if not defined MEASUREMENT_FRAMES set "MEASUREMENT_FRAMES=6000"
 
-set "PYTHON_CMD="
-where py >nul 2>nul
-if not errorlevel 1 set "PYTHON_CMD=py -3"
-if not defined PYTHON_CMD (
-    where python >nul 2>nul
-    if not errorlevel 1 set "PYTHON_CMD=python"
-)
-if not defined PYTHON_CMD (
-    echo [ERROR] Python 3 was not found.
-    exit /b 10
-)
-
 set "MSBUILD_EXE="
 for /f "delims=" %%M in ('where msbuild 2^>nul') do if not defined MSBUILD_EXE set "MSBUILD_EXE=%%M"
 if not defined MSBUILD_EXE (
@@ -38,12 +26,13 @@ if not exist "%ROOT%\HairSystem.sln" (
     echo [ERROR] HairSystem.sln was not found: %ROOT%\HairSystem.sln
     exit /b 12
 )
-if not exist "%ROOT%\tools\final_stage\validate_prenovelty_step0.py" (
-    echo [ERROR] Baseline validator is missing.
-    exit /b 13
-)
-
-for /f %%T in ('%PYTHON_CMD% -c "import datetime; print(datetime.datetime.now().strftime('%%Y%%m%%d_%%H%%M%%S'))"') do set "SESSION_ID=%%T"
+"!MSBUILD_EXE!" "%ROOT%\HairSystemExperiment.vcxproj" /m /p:Configuration=Release /p:Platform=x64
+if errorlevel 1 exit /b 13
+set "NATIVE=%ROOT%\bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+"!NATIVE!" --self-test
+if errorlevel 1 exit /b 13
+for /f %%T in ('powershell.exe -NoProfile -NonInteractive -Command "Get-Date -Format yyyyMMdd_HHmmss_fff"') do set "SESSION_ID=%%T"
+if not defined SESSION_ID exit /b 13
 set "SESSION_DIR=%ROOT%\profile_results\PRENOVELTY_SESSION_!SESSION_ID!"
 set "SESSION_RUNS=!SESSION_DIR!\run_directories.txt"
 mkdir "!SESSION_DIR!" >nul 2>nul
@@ -145,10 +134,7 @@ for /L %%R in (1,1,%REPEATS%) do (
         exit /b 25
     )
 
-    %PYTHON_CMD% "%ROOT%\tools\final_stage\validate_prenovelty_step0.py" ^
-        --run-dir "!RUN_DIR!" ^
-        --minimum-frames %MEASUREMENT_FRAMES% ^
-        --label "pre-novelty-repetition-%%R"
+    "!NATIVE!" --step0-validate "!RUN_DIR!" %MEASUREMENT_FRAMES% "pre-novelty-repetition-%%R"
     if errorlevel 1 (
         echo [ERROR] Repetition %%R did not produce valid real frame data.
         echo [INFO] Inspect: !RUN_DIR!\PRENOVELTY_VALIDATION.md
@@ -159,9 +145,7 @@ for /L %%R in (1,1,%REPEATS%) do (
     echo [PASS] Repetition %%R completed and validated.
 )
 
-%PYTHON_CMD% "%ROOT%\tools\final_stage\validate_prenovelty_step0.py" ^
-    --aggregate-list "!SESSION_RUNS!" ^
-    --output-dir "!SESSION_DIR!"
+"!NATIVE!" --step0-aggregate "!SESSION_RUNS!" "!SESSION_DIR!"
 if errorlevel 1 (
     echo [ERROR] Session aggregation found one or more invalid repetitions.
     exit /b 27

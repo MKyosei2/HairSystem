@@ -98,6 +98,7 @@ void selfTest(const fs::path& ownExe) {
     legacyNoveltySelfTest();
     legacyOrchestratorSelfTest();
     readinessSelfTest();
+    step0SelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
 }
@@ -203,6 +204,11 @@ int wmain(int argc,wchar_t** argv) {
             auto n=[](const wchar_t* p){std::wstring s(p);if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid startup test number");auto v=std::stoull(s);if(v==0||v>3600000)throw std::runtime_error("Startup test number out of range");return static_cast<unsigned>(v);};
             return startupTest(argv[2],argv[3],n(argv[4]),n(argv[5]),n(argv[6]),n(argv[7]));
         }
+        if(argc==5&&std::wstring_view(argv[1])==L"--step0-validate"){
+            std::wstring n=argv[3];if(n.empty()||n.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid minimum frames");auto v=std::stoull(n);if(!v||v>10000000)throw std::runtime_error("Invalid minimum frames");
+            return step0Validate(argv[2],static_cast<unsigned>(v),utf8(argv[4]));
+        }
+        if(argc==4&&std::wstring_view(argv[1])==L"--step0-aggregate")return step0Aggregate(argv[2],argv[3]);
         if(argc==9&&std::wstring_view(argv[1])==L"--readiness"){
             auto parse=[](const wchar_t* p){std::wstring s=p;if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid readiness integer");auto n=std::stoull(s);if(n>3600)throw std::runtime_error("Readiness limit exceeded");return static_cast<unsigned>(n);};
             return nativeReadiness(argv[2],argv[3],argv[4],argv[5],utf8(argv[6]),parse(argv[7]),parse(argv[8]));
