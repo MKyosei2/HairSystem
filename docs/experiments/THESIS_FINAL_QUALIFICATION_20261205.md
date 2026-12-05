@@ -11,10 +11,10 @@ From the repository root, after building Release x64 and locating the existing
 canonical frozen-100k asset manifest, run:
 
 ~~~powershell
-python tools/final_stage/hairgpu_final_experiment.py --phase dense-qualification --output out/thesis_dense_qualification --asset-manifest PATH_TO_FROZEN_MANIFEST
-python tools/final_stage/hairgpu_final_experiment.py --phase guide-reference --output out/thesis_guide_reference --asset-manifest PATH_TO_FROZEN_MANIFEST --continue-on-error
-python tools/final_stage/hairgpu_final_experiment.py --phase mechanisms --output out/thesis_mechanisms --asset-manifest PATH_TO_FROZEN_MANIFEST --continue-on-error
-python tools/final_stage/hairgpu_final_experiment.py --phase reference --output out/thesis_follower_reference --asset-manifest PATH_TO_FROZEN_MANIFEST --continue-on-error
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase dense-qualification -Output out/thesis_dense_qualification -AssetManifest PATH_TO_FROZEN_MANIFEST
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase guide-reference -Output out/thesis_guide_reference -AssetManifest PATH_TO_FROZEN_MANIFEST -ContinueOnError
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase mechanisms -Output out/thesis_mechanisms -AssetManifest PATH_TO_FROZEN_MANIFEST -ContinueOnError
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase reference -Output out/thesis_follower_reference -AssetManifest PATH_TO_FROZEN_MANIFEST -ContinueOnError
 python tools/final_stage/hairgpu_final_evidence.py --session out --output out/thesis_final_evidence.json
 ~~~
 
@@ -52,15 +52,15 @@ for final_experiment phases; set HAIRGPU_FROZEN_ASSET_MANIFEST or pass
 --asset-manifest with the actual existing path. Do not change the historical bundle.
 
 ~~~powershell
-python tools/final_stage/hairgpu_final_experiment.py --phase follower-trajectory --output out/follower_trajectory --arm qualified --continue-on-error
-python tools/final_stage/hairgpu_final_experiment.py --phase crossover --output out/crossover --arm qualified --continue-on-error
-python tools/final_stage/hairgpu_final_experiment.py --phase power --output out/power --arm qualified --continue-on-error
-python tools/final_stage/hairgpu_final_experiment.py --phase lod --output out/lod --arm qualified --continue-on-error
-python tools/final_stage/hairgpu_final_experiment.py --phase fault --output out/fault --continue-on-error
-python tools/final_stage/hairgpu_exploratory_suite.py --phase scale --output out/scale --quality
-python tools/final_stage/hairgpu_exploratory_suite.py --phase shape --output out/shape --quality
-python tools/final_stage/hairgpu_exploratory_suite.py --phase multi-scalp --output out/multi_scalp --quality
-python tools/final_stage/hairgpu_exploratory_suite.py --phase fiber-patch --output out/fiber_patch --quality
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase follower-trajectory -Output out/follower_trajectory -Arm qualified -ContinueOnError
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase crossover -Output out/crossover -Arm qualified -ContinueOnError
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase power -Output out/power -Arm qualified -ContinueOnError
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase lod -Output out/lod -Arm qualified -ContinueOnError
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase fault -Output out/fault -ContinueOnError
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Exploratory -Phase scale -Output out/scale -Quality
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Exploratory -Phase shape -Output out/shape -Quality
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Exploratory -Phase multi-scalp -Output out/multi_scalp -Quality
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Exploratory -Phase fiber-patch -Output out/fiber_patch -Quality
 python tools/final_stage/hairgpu_final_evidence.py --session out --output out/extended_evidence.json
 ~~~
 
@@ -188,7 +188,7 @@ re-run quality gates and time paired runs on the same commit.
 Run the same built Release viewer with a fresh output directory:
 
 ```powershell
-python tools/final_stage/hairgpu_final_experiment.py --phase performance-causes --output results/performance_causes_20261205
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase performance-causes -Output results/performance_causes_20261205
 python tools/final_stage/hairgpu_final_evidence.py --session results/performance_causes_20261205 --output results/performance_causes_report.json
 ```
 

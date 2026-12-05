@@ -189,12 +189,14 @@ jobs:
           import sys, pathlib
           sys.path.insert(0,str(pathlib.Path("tools/final_stage").resolve()))
           import hairgpu_final_evidence as e
-          import hairgpu_exploratory_suite as s
+          import subprocess, json
           import hairgpu_runtime_suite as r
           assert e.crossover([],[]) == {}
-          for phase in ("scale","shape","multi-scalp","fiber-patch"):
-              for name,g in s.plan(phase):
-                  assert s.validate_generation(g)==g
+          exe = pathlib.Path("bin/Release/HairSystemExperiment/HairSystemExperiment.exe").resolve()
+          for phase,count in (("scale",5),("shape",6),("multi-scalp",3),("fiber-patch",2)):
+              plan = json.loads(subprocess.check_output([str(exe),"--exploratory-plan",phase]))
+              assert len(plan)==count
+              assert all(g["displayStrandCount"]==g["primaryGuideStrandCount"]*(g["followersPerGuide"]+1) for name,g in plan)
           assert callable(r.main)
       - name: Verify native legacy matrix generators
         shell: python
@@ -248,3 +250,25 @@ jobs:
           $git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
           & $exe --branch-context-self-test $git
           if ($LASTEXITCODE -ne 0) { throw "Native branch context regression failed" }
+      - name: Verify migrated diagnostic and exploratory plans against historical oracle
+        shell: python
+        run: |
+          import json, pathlib, subprocess, sys, types
+          repo=pathlib.Path.cwd()
+          sys.path.insert(0,str(repo/"tools/final_stage"))
+          exe=repo/"bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+          old="fe48c7171225f6bef5c5a1789e653e7c1338e429"
+          def load(name):
+              p="tools/final_stage/"+name+".py"
+              m=types.ModuleType(name); m.__file__=str(repo/p)
+              exec(compile(subprocess.check_output(["git","show",old+":"+p]),p,"exec"),m.__dict__)
+              return m
+          d=load("hairgpu_final_experiment")
+          for phase in ("qualification","dense-qualification","performance-causes","diagnostic","sensitivity","feedback","ratio","crossover","power","lod","reference","guide-reference","follower-trajectory","fault","memory","ablation","mechanisms","low-spec","confirmation"):
+              for arm in d.ARMS:
+                  actual=json.loads(subprocess.check_output([str(exe),"--diagnostic-plan",phase,arm]))
+                  expected=json.loads(json.dumps(d.plan(phase,arm)))
+                  assert actual==expected,(phase,arm)
+          s=load("hairgpu_exploratory_suite")
+          for phase in ("scale","shape","multi-scalp","fiber-patch"):
+              assert json.loads(subprocess.check_output([str(exe),"--exploratory-plan",phase]))==json.loads(json.dumps(s.plan(phase))),phase

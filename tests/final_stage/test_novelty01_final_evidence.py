@@ -18,7 +18,14 @@ def module(name):
 
 
 evidence = module("hairgpu_final_evidence")
-runner = module("hairgpu_final_experiment")
+class NativePlan:
+    @staticmethod
+    def plan(phase, selected_arm="optimized"):
+        import subprocess
+        exe = ROOT / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+        return json.loads(subprocess.check_output([str(exe), "--diagnostic-plan", phase, selected_arm], encoding="utf-8"))
+
+runner = NativePlan()
 
 
 class FinalEvidenceTests(unittest.TestCase):

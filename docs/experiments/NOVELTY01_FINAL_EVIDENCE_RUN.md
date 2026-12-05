@@ -20,7 +20,7 @@ Set the actual absolute path from the existing formal session (not a dummy):
  
 ```powershell
 $env:HAIRGPU_FROZEN_ASSET_MANIFEST = (Resolve-Path "PATH_TO_PREVIOUS_SESSION/asset/frozen_asset_manifest.json").Path
-python tools/final_stage/hairgpu_final_experiment.py --phase qualification --output evidence/qualification
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase qualification -Output evidence/qualification
 python tools/final_stage/hairgpu_final_evidence.py --session evidence/qualification --output evidence/qualification_report.json
 ```
 
@@ -32,15 +32,15 @@ large confirmation matrix. Build and shader gate success alone is not GPU proof.
 ## Separate phases
 
 ```powershell
-python tools/final_stage/hairgpu_final_experiment.py --phase diagnostic --output evidence/diagnostic
-python tools/final_stage/hairgpu_final_experiment.py --phase ratio --output evidence/ratio
-python tools/final_stage/hairgpu_final_experiment.py --phase sensitivity --output evidence/sensitivity
-python tools/final_stage/hairgpu_final_experiment.py --phase reference --output evidence/reference
-python tools/final_stage/hairgpu_final_experiment.py --phase fault --output evidence/fault
-python tools/final_stage/hairgpu_final_experiment.py --phase feedback --output evidence/feedback
-python tools/final_stage/hairgpu_final_experiment.py --phase memory --output evidence/memory
-python tools/final_stage/hairgpu_final_experiment.py --phase ablation --output evidence/ablation
-python tools/final_stage/hairgpu_final_experiment.py --phase confirmation --arm optimized --output evidence/confirmation
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase diagnostic -Output evidence/diagnostic
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase ratio -Output evidence/ratio
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase sensitivity -Output evidence/sensitivity
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase reference -Output evidence/reference
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase fault -Output evidence/fault
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase feedback -Output evidence/feedback
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase memory -Output evidence/memory
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase ablation -Output evidence/ablation
+.\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase confirmation -Arm optimized -Output evidence/confirmation
 python tools/final_stage/hairgpu_final_evidence.py --session evidence --output evidence/final_report.json
 ```
 
