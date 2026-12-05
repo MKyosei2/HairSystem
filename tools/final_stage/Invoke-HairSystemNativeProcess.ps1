@@ -18,7 +18,6 @@ function Invoke-HairSystemNativeProcess {
         [string]$WorkingDirectory = "",
         [ValidateRange(0,86400)][int]$TimeoutSeconds = 0
     )
-    $exe = (Get-Command $FilePath -CommandType Application -ErrorAction Stop).Source
     if (-not $WorkingDirectory) { $WorkingDirectory = (Get-Location).ProviderPath }
     $slug = ($Label -replace '[^A-Za-z0-9_.-]', '_')
     if ($slug.Length -gt 70) { $slug = $slug.Substring(0,70) }
@@ -29,7 +28,7 @@ function Invoke-HairSystemNativeProcess {
     $recordPath = Join-Path $dir 'process.json'
     $record = [ordered]@{
         schema = 'hairsystem-native-process-v1'
-        label = $Label; executable = $exe; arguments = @($Arguments)
+        label = $Label; executable = $FilePath; arguments = @($Arguments)
         workingDirectory = $WorkingDirectory; startedAtUtc = [DateTime]::UtcNow.ToString('o')
         status = 'RUNNING'; pid = $null; exitCode = $null; timedOut = $false
         nativeErrorCode = $null; exceptionType = $null; message = $null; scriptStackTrace = $null
@@ -41,6 +40,9 @@ function Invoke-HairSystemNativeProcess {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     Write-Host ("[RUN] {0} | evidence: {1}" -f $Label,$dir)
     try {
+        [IO.File]::WriteAllText($recordPath,($record | ConvertTo-Json -Depth 10),(New-Object Text.UTF8Encoding($false)))
+        $exe = (Get-Command $FilePath -CommandType Application -ErrorAction Stop).Source
+        $record.executable = $exe
         $psi = New-Object Diagnostics.ProcessStartInfo
         $psi.FileName = $exe
         $psi.Arguments = (@($Arguments | ForEach-Object { ConvertTo-HairSystemNativeArgument $_ }) -join ' ')

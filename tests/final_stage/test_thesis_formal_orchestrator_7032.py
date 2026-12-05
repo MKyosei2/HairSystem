@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import json
 import os
 import re
 import subprocess
@@ -186,6 +188,80 @@ Write-Output 'NATIVE_QUERY_TEST_PASS'
                     )
                     self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
                     self.assertIn("NATIVE_QUERY_TEST_PASS", cp.stdout)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows native process integration")
+    def test_native_process_runner_preserves_bytes_arguments_and_failure(self) -> None:
+        helper = ORCHESTRATOR.parent / "Invoke-HairSystemNativeProcess.ps1"
+        with tempfile.TemporaryDirectory(prefix="hair process ") as tmp:
+            root = Path(tmp)
+            child = root / "child script.py"
+            child.write_text(
+                "import json,sys,time\n"
+                "mode=sys.argv[1]\n"
+                "sys.stdout.buffer.write(json.dumps(sys.argv[2:],ensure_ascii=False).encode('utf-8'))\n"
+                "sys.stdout.buffer.flush()\n"
+                "sys.stderr.buffer.write(b'warning on stderr')\n"
+                "sys.stderr.buffer.flush()\n"
+                "if mode=='timeout': time.sleep(30)\n"
+                "sys.exit(9 if mode=='fail' else 0)\n",
+                encoding="utf-8",
+            )
+            env = dict(os.environ, HAIRGPU_TEST_NATIVE_HELPER=str(helper),
+                       HAIRGPU_TEST_NATIVE_PYTHON=sys.executable,
+                       HAIRGPU_TEST_NATIVE_CHILD=str(child),
+                       HAIRGPU_TEST_NATIVE_ROOT=str(root / "evidence"))
+            script = r"""
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+. $env:HAIRGPU_TEST_NATIVE_HELPER
+foreach ($mode in @('ok','fail','timeout','missing')) {
+    $exe = $env:HAIRGPU_TEST_NATIVE_PYTHON
+    $timeout = 10
+    if ($mode -eq 'timeout') { $timeout = 1 }
+    if ($mode -eq 'missing') { $exe = 'missing-hairgpu-native-fixture.exe' }
+    $caught = $false
+    try {
+        $r = Invoke-HairSystemNativeProcess -FilePath $exe -Label $mode -EvidenceRoot $env:HAIRGPU_TEST_NATIVE_ROOT -TimeoutSeconds $timeout -Arguments @(
+            $env:HAIRGPU_TEST_NATIVE_CHILD, $mode, 'space here', 'quote"here', 'ends\', '')
+        if ($r.exitCode -ne 0) { throw 'wrong success result' }
+    }
+    catch {
+        if ($mode -eq 'ok') { throw }
+        $caught = $true
+        if ($mode -eq 'fail' -and $_.Exception.Message -notmatch 'ExitCode=9') { throw }
+    }
+    if ($mode -ne 'ok' -and -not $caught) { throw "Invalid success: $mode" }
+}
+"""
+            encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+            cp = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                env=env, capture_output=True, text=True, errors="replace", timeout=75,
+            )
+            self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+            records = {}
+            for path in (root / "evidence").glob("*/process.json"):
+                item = json.loads(path.read_text(encoding="utf-8"))
+                records[item["label"]] = item
+            self.assertEqual(set(records), {"ok", "fail", "timeout", "missing"})
+            for mode in ("ok", "fail"):
+                item = records[mode]
+                self.assertEqual(item["status"], "PASS" if mode == "ok" else "FAIL")
+                self.assertEqual(item["exitCode"], 0 if mode == "ok" else 9)
+                self.assertEqual(json.loads(Path(item["stdout"]).read_bytes()),
+                                 ["space here", 'quote"here', "ends\\", ""])
+                self.assertEqual(Path(item["stderr"]).read_bytes(), b"warning on stderr")
+            self.assertTrue(records["timeout"]["timedOut"])
+            self.assertEqual(records["timeout"]["status"], "FAIL")
+            self.assertEqual(records["missing"]["status"], "FAIL")
+            self.assertIsNone(records["missing"]["exitCode"])
+
+    def test_idle_admission_precedes_actual_measurements(self) -> None:
+        source = (ORCHESTRATOR.parent / "Run_Thesis_B0_P_Formal_7032_FIXED.ps1").read_text(encoding="utf-8")
+        self.assertIn('Assert-IdleMeasurementHost -Label "qualification"\n    Invoke-FormalStage -Stage "Qualification"', source)
+        self.assertIn('Assert-IdleMeasurementHost -Label "formal"\nInvoke-FormalStage -Stage "Pilot"', source)
+        self.assertIn("medianLimitPercent = 5; peakLimitPercent = 20", source)
+        self.assertIn("formalEvidence = $false", source)
 
     def test_orchestrator_does_not_generate_another_dynamic_powershell_program(self) -> None:
         self.assertNotIn('[ScriptBlock]::Create', self.source)

@@ -266,6 +266,56 @@ function Assert-FormalHost {
     Write-Host "CPU cores   : $cores" -ForegroundColor Green
 }
 
+# An admission check, not a modification of the scientific thresholds.
+# Record a 30 s baseline before launching the GPU qualification or formal suite.
+function Assert-IdleMeasurementHost {
+    param([Parameter(Mandatory=$true)][string]$Label)
+    $directory = Join-Path (Join-Path $OutputRoot "host_admission") $SessionId
+    New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    $samples = @()
+    $resultPath = Join-Path $directory ("idle_{0}_{1}.json" -f $Label,(Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
+    $reason = $null
+    try {
+        for ($i = 0; $i -lt 7; $i++) {
+            if ($i -gt 0) { Start-Sleep -Seconds 5 }
+            $rows = @(Get-NvidiaQueryRows -Query "name,utilization.gpu,memory.used,temperature.gpu")
+            $matches = @($rows | Where-Object { ([string]$_ -split ',')[0].Trim() -match $ExpectedGpuRegex })
+            if ($matches.Count -ne 1) { throw "Expected exactly one matching formal GPU." }
+            $p = @([string]$matches[0] -split ',')
+            if ($p.Count -ne 4) { throw "GPU idle query schema mismatch." }
+            $util = 0; $mem = 0; $temp = 0
+            if (-not [int]::TryParse($p[1].Trim(), [ref]$util) -or
+                -not [int]::TryParse($p[2].Trim(), [ref]$mem) -or
+                -not [int]::TryParse($p[3].Trim(), [ref]$temp) -or
+                $util -lt 0 -or $util -gt 100 -or $mem -lt 0) {
+                throw "GPU idle query contained invalid values: $($matches[0])"
+            }
+            $samples += [pscustomobject]@{
+                atUtc = [DateTime]::UtcNow.ToString('o')
+                gpuUtilizationPercent = $util; memoryUsedMiB = $mem; temperatureC = $temp
+            }
+        }
+        $sorted = @($samples | ForEach-Object { $_.gpuUtilizationPercent } | Sort-Object)
+        if ($sorted[3] -gt 5 -or $sorted[6] -gt 20) {
+            throw "GPU baseline is busy. Median=$($sorted[3])% Peak=$($sorted[6])%. Close GPU-heavy applications before measuring."
+        }
+        if (@(Get-Process HairSystem -ErrorAction SilentlyContinue).Count -gt 0) {
+            throw "Another HairSystem process is running."
+        }
+    }
+    catch { $reason = $_.Exception.Message }
+    finally {
+        $status = if ($null -eq $reason -and $samples.Count -eq 7) { "PASS" } else { "FAIL" }
+        Write-JsonUtf8NoBom -Path $resultPath -Value ([ordered]@{
+            status = $status; label = $Label; formalEvidence = $false
+            sampleIntervalSeconds = 5; medianLimitPercent = 5; peakLimitPercent = 20
+            samples = @($samples); reason = $reason
+        })
+    }
+    if ($null -ne $reason) { throw "$reason Evidence=$resultPath" }
+    Write-Host "GPU idle admission PASS: $resultPath" -ForegroundColor Green
+}
+
 function Invoke-FormalStage {
     param([Parameter(Mandatory = $true)][string]$Stage)
 
@@ -582,12 +632,14 @@ Approve-HardwareProfile
 Invoke-FormalStage -Stage "Asset"
 Assert-WindowGuardCount -ExpectedCount 0
 if ($PrepareOnly) {
+    Assert-IdleMeasurementHost -Label "qualification"
     Invoke-FormalStage -Stage "Qualification"
     Assert-PreparedReadiness
     return
 }
 }
 
+Assert-IdleMeasurementHost -Label "formal"
 Invoke-FormalStage -Stage "Pilot"
 Assert-WindowGuardCount -ExpectedCount 10
 

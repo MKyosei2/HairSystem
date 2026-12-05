@@ -13,6 +13,20 @@ class PostSignExecutionReadiness7029Tests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.source = SIGN_SCRIPT.read_text(encoding="utf-8")
 
+    def test_signing_preserves_native_failure_evidence(self) -> None:
+        source = self.source
+        self.assertIn("Invoke-HairSystemNativeProcess -FilePath $signtool", source)
+        self.assertIn("-TimeoutSeconds 300", source)
+        self.assertIn("SIGN_EXECUTION_COMPLETE", source)
+        self.assertIn("SIGNATURE_VALIDATED", source)
+        self.assertIn("signing_failure_", source)
+        self.assertIn("throw $failure", source)
+        runner = (ROOT / "tools/final_stage/Run_Thesis_B0_P_Formal.ps1").read_text(encoding="utf-8")
+        self.assertIn("build_checkpoint.json", runner)
+        self.assertIn("build_signing_failure.json", runner)
+        self.assertIn("signing_processes", runner)
+        self.assertIn("observedSignatureStatus", runner)
+
     def test_7029_retries_only_transient_access_denied(self) -> None:
         source = self.source
         self.assertIn("function Wait-HairSystemPostSignExecutionReadiness", source)
