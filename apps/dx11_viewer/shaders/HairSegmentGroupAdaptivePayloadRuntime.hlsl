@@ -787,6 +787,77 @@ void N01InitializeCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     N01Flags[groupIndex] = uint4(1u, 0u, 0u, 0u);
 }
 
+void N01InvalidateBlock(inout BlockDescriptor block)
+{
+    uint dirty = 0u;
+    if ((gRuntimeFlags & 0xffu) != 0u) dirty |= N01_DIRTY_AGE;
+
+    if ((block.validFlags & (2u | 4u)) != 0u)
+    {
+        dirty |= N01_DIRTY_AGE;
+    }
+
+    if ((gRuntimeFlags & (1u << 0u)) != 0u)
+    {
+        const bool sweptRootValid =
+            all(gSweptRootBoundsMax >= gSweptRootBoundsMin);
+        if (!N01FeatureEnabled(N01_FEATURE_SWEPT_SPATIAL) ||
+            !sweptRootValid ||
+            N01AabbIntersects(
+                block.boundsMin,
+                block.boundsMax,
+                gSweptRootBoundsMin,
+                gSweptRootBoundsMax))
+        {
+            dirty |= N01_DIRTY_ROOT;
+        }
+    }
+    if ((gRuntimeFlags & (1u << 1u)) != 0u) dirty |= N01_DIRTY_FORCE;
+    if ((gRuntimeFlags & (1u << 3u)) != 0u) dirty |= N01_DIRTY_TOPOLOGY;
+    if ((gRuntimeFlags & (1u << 4u)) != 0u) dirty |= N01_DIRTY_EDIT;
+    if ((gRuntimeFlags & (1u << 5u)) != 0u) dirty |= N01_DIRTY_DEPENDENCY;
+    if ((gRuntimeFlags & (1u << 6u)) != 0u)
+    {
+        dirty |= N01_DIRTY_TOPOLOGY | N01_DIRTY_AGE;
+    }
+
+    if (block.descriptorVersion != gTopologyVersion)
+    {
+        dirty |= N01_DIRTY_TOPOLOGY;
+    }
+
+    if (gEditVersion != 0u &&
+        (block.dirtyFlags & N01_DIRTY_EDIT) != 0u)
+    {
+        dirty |= N01_DIRTY_EDIT;
+    }
+
+    const bool sweptColliderValid =
+        all(gSweptColliderBoundsMax >= gSweptColliderBoundsMin);
+    if ((gRuntimeFlags & (1u << 2u)) != 0u)
+    {
+        if (!sweptColliderValid ||
+            N01AabbIntersects(
+                block.boundsMin,
+                block.boundsMax,
+                gSweptColliderBoundsMin,
+                gSweptColliderBoundsMax))
+        {
+            dirty |= N01_DIRTY_COLLIDER;
+        }
+    }
+
+    if (block.lastUpdatedFrame > gFrameIndex ||
+        gFrameIndex - block.lastUpdatedFrame > gDescriptorMaximumAge)
+    {
+        dirty |= N01_DIRTY_AGE;
+    }
+
+    block.dirtyFlags |= dirty;
+    if (dirty != 0u)
+        N01CounterAdd(N01_COUNTER_DIRTY_BLOCKS, 1u);
+}
+
 [numthreads(64, 1, 1)]
 void N01BuildBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
@@ -797,11 +868,12 @@ void N01BuildBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     BlockDescriptor block = N01Blocks[blockIndex];
+    N01InvalidateBlock(block);
     if (N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) &&
         block.validFlags == 1u && block.dirtyFlags == 0u)
     {
         N01CounterAdd(N01_COUNTER_BLOCK_SKIPPED, 1u);
-        return;
+        return; // clean descriptor unchanged; no UAV store needed
     }
 
     float3 boundsMin = float3(1.0e9f, 1.0e9f, 1.0e9f);
@@ -868,87 +940,15 @@ void N01BuildBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     N01Blocks[blockIndex] = block;
 }
 
+// Standalone entry point retained for shader/diagnostic compatibility.
 [numthreads(64, 1, 1)]
 void N01InvalidateBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     const uint blockIndex = dispatchThreadId.x;
-    if (blockIndex >= gBlockCount)
-    {
-        return;
-    }
-
+    if (blockIndex >= gBlockCount) return;
     BlockDescriptor block = N01Blocks[blockIndex];
-    uint dirty = 0u;
-    if ((gRuntimeFlags & 0xffu) != 0u) dirty |= N01_DIRTY_AGE;
-
-    if ((block.validFlags & (2u | 4u)) != 0u)
-    {
-        dirty |= N01_DIRTY_AGE;
-    }
-
-    if ((gRuntimeFlags & (1u << 0u)) != 0u)
-    {
-        const bool sweptRootValid =
-            all(gSweptRootBoundsMax >= gSweptRootBoundsMin);
-        if (!N01FeatureEnabled(N01_FEATURE_SWEPT_SPATIAL) ||
-            !sweptRootValid ||
-            N01AabbIntersects(
-                block.boundsMin,
-                block.boundsMax,
-                gSweptRootBoundsMin,
-                gSweptRootBoundsMax))
-        {
-            dirty |= N01_DIRTY_ROOT;
-        }
-    }
-    if ((gRuntimeFlags & (1u << 1u)) != 0u) dirty |= N01_DIRTY_FORCE;
-    if ((gRuntimeFlags & (1u << 3u)) != 0u) dirty |= N01_DIRTY_TOPOLOGY;
-    if ((gRuntimeFlags & (1u << 4u)) != 0u) dirty |= N01_DIRTY_EDIT;
-    if ((gRuntimeFlags & (1u << 5u)) != 0u) dirty |= N01_DIRTY_DEPENDENCY;
-    if ((gRuntimeFlags & (1u << 6u)) != 0u)
-    {
-        dirty |= N01_DIRTY_TOPOLOGY | N01_DIRTY_AGE;
-    }
-
-    if (block.descriptorVersion != gTopologyVersion)
-    {
-        dirty |= N01_DIRTY_TOPOLOGY;
-    }
-
-    if (gEditVersion != 0u &&
-        (block.dirtyFlags & N01_DIRTY_EDIT) != 0u)
-    {
-        dirty |= N01_DIRTY_EDIT;
-    }
-
-    const bool sweptColliderValid =
-        all(gSweptColliderBoundsMax >= gSweptColliderBoundsMin);
-    if ((gRuntimeFlags & (1u << 2u)) != 0u)
-    {
-        if (!sweptColliderValid ||
-            N01AabbIntersects(
-                block.boundsMin,
-                block.boundsMax,
-                gSweptColliderBoundsMin,
-                gSweptColliderBoundsMax))
-        {
-            dirty |= N01_DIRTY_COLLIDER;
-        }
-    }
-
-    if (block.lastUpdatedFrame > gFrameIndex ||
-        gFrameIndex - block.lastUpdatedFrame > gDescriptorMaximumAge)
-    {
-        dirty |= N01_DIRTY_AGE;
-    }
-
-    block.dirtyFlags |= dirty;
+    N01InvalidateBlock(block);
     N01Blocks[blockIndex] = block;
-
-    if (dirty != 0u)
-    {
-        N01CounterAdd(N01_COUNTER_DIRTY_BLOCKS, 1u);
-    }
 }
 
 [numthreads(64, 1, 1)]
@@ -4532,6 +4532,20 @@ void N01ClearGuideDirtyRangesCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     N01GuideRangesOut[guideIndex] = range;
 }
 
+bool N01GuideGroupChanged(SegmentGroupCore core)
+{
+    const bool changed =
+        !N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) ||
+        core.state == N01_STATE_DYNAMIC ||
+        core.state == N01_STATE_REPAIR ||
+        core.state == N01_STATE_FORCED_DYNAMIC ||
+        core.state == N01_STATE_INVALID ||
+        core.state == N01_STATE_STATIC_TRANSFORM ||
+        (core.flags & N01_CORE_BASELINE_FALLBACK) != 0u ||
+        core.dirtyFlags != 0u;
+    return changed;
+}
+
 [numthreads(64, 1, 1)]
 void N01BuildGuideDirtyRangesCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
@@ -4542,15 +4556,7 @@ void N01BuildGuideDirtyRangesCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const SegmentGroupCore core = N01RangeCores[groupIndex];
-    const bool changed =
-        !N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) ||
-        core.state == N01_STATE_DYNAMIC ||
-        core.state == N01_STATE_REPAIR ||
-        core.state == N01_STATE_FORCED_DYNAMIC ||
-        core.state == N01_STATE_INVALID ||
-        core.state == N01_STATE_STATIC_TRANSFORM ||
-        (core.flags & N01_CORE_BASELINE_FALLBACK) != 0u ||
-        core.dirtyFlags != 0u;
+    const bool changed = N01GuideGroupChanged(core);
 
     if (!changed || core.strandId >= gGuideCount)
     {
@@ -4570,6 +4576,67 @@ void N01BuildGuideDirtyRangesCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01GuideRangesOut[core.strandId].flags,
         core.dirtyFlags | 1u,
         ignored);
+}
+
+// One workgroup owns one contiguous Guide. Reduce locally rather than
+// clearing globally and issuing three global atomics for every dirty segment.
+groupshared uint N01GuideMin[64];
+groupshared uint N01GuideMax[64];
+groupshared uint N01GuideFlags[64];
+
+[numthreads(64, 1, 1)]
+void N01ReduceGuideDirtyRangesCS(uint3 groupId : SV_GroupID, uint lane : SV_GroupIndex)
+{
+    const uint guide = groupId.x;
+    if (guide >= gGuideCount) return; // uniform for the whole workgroup
+    const uint segments = gParticlesPerStrand - 1u;
+    uint begin = N01_INVALID, end = 0u, flags = 0u;
+    for (uint local = lane; local < segments; local += 64u)
+    {
+        const uint index = guide * segments + local;
+        if (index >= gGroupCount)
+        {
+            begin = 0u; end = segments - 1u; flags |= N01_DIRTY_TOPOLOGY | 1u;
+            continue;
+        }
+        const SegmentGroupCore core = N01RangeCores[index];
+        if (core.strandId != guide || core.localGroupIndex != local)
+        {
+            begin = 0u; end = segments - 1u; flags |= N01_DIRTY_TOPOLOGY | 1u;
+        }
+        else if (N01GuideGroupChanged(core))
+        {
+            begin = min(begin, local);
+            end = max(end, local);
+            flags |= core.dirtyFlags | 1u;
+        }
+    }
+    N01GuideMin[lane] = begin;
+    N01GuideMax[lane] = end;
+    N01GuideFlags[lane] = flags;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll]
+    for (uint stride = 32u; stride > 0u; stride >>= 1u)
+    {
+        if (lane < stride)
+        {
+            N01GuideMin[lane] = min(N01GuideMin[lane], N01GuideMin[lane + stride]);
+            N01GuideMax[lane] = max(N01GuideMax[lane], N01GuideMax[lane + stride]);
+            N01GuideFlags[lane] |= N01GuideFlags[lane + stride];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (lane == 0u)
+    {
+        GuideDirtyRange range;
+        range.segmentBegin = N01GuideMin[0];
+        range.segmentEnd = N01GuideMax[0];
+        range.flags = N01GuideFlags[0];
+        range.dependencyVersion = gDependencyVersion;
+        N01GuideRangesOut[guide] = range;
+        if (gPassKind == 1u && range.segmentBegin != N01_INVALID)
+            N01RangeCounter(N01_COUNTER_GUIDE_DIRTY_RANGE, 1u);
+    }
 }
 
 [numthreads(64, 1, 1)]
@@ -4618,9 +4685,10 @@ void N01PropagateFollowerRenderRangesCS(
     // A stale or malformed range is not evidence of a clean guide.
     // Do not read a parent range until the parent index is validated.
     bool rangeRequiresFallback = false;
+    GuideDirtyRange candidate = (GuideDirtyRange)0;
     if (dependencyValid && !allUpdateReference)
     {
-        const GuideDirtyRange candidate = N01GuideRangesIn[uint(follow.parentGuide)];
+        candidate = N01GuideRangesIn[uint(follow.parentGuide)];
         rangeRequiresFallback = candidate.dependencyVersion != gDependencyVersion ||
             (candidate.segmentBegin != N01_INVALID &&
              (candidate.segmentBegin > candidate.segmentEnd ||
@@ -4642,8 +4710,7 @@ void N01PropagateFollowerRenderRangesCS(
     }
     else
     {
-        const GuideDirtyRange guideRange =
-            N01GuideRangesIn[uint(follow.parentGuide)];
+        const GuideDirtyRange guideRange = candidate;
         if (guideRange.segmentBegin != N01_INVALID &&
             guideRange.dependencyVersion == gDependencyVersion)
         {

@@ -84,7 +84,7 @@ namespace hairgpu::viewer
         void ValidateNovelty01FormalInvariants();
         void ExecuteNovelty01PreClassificationValidation();
         void ExecuteNovelty01PostCompactionLifecycle();
-        void ExecuteNovelty01BuildGuideDirtyRanges();
+        void ExecuteNovelty01BuildGuideDirtyRanges(bool countDirtyGuides = false);
         void ExecuteNovelty01DirtyRangePropagation();
         void ExecuteNovelty01BuildIndirectArguments();
         void ExecuteNovelty01B4MigrationBaseline();

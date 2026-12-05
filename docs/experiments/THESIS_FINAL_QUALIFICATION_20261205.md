@@ -215,3 +215,16 @@ the classifier's transform state (the transition pass already stamps root
 version), so follower dirty propagation cannot lose that reason. Fault
 injection remains separate. Revalidate capacity/owner fault cases and both
 P/B4 before using timings; synchronization cost is still counted in the frame.
+
+## Consolidated block and guide range work
+
+Block invalidation and rebuild now execute within the same block-owner thread;
+there is no separate global dispatch between them. Contiguous uniform Guide
+layouts use one 64-lane workgroup per Guide, locally reducing begin/end/flags
+and publishing once. This replaces clear + atomic scatter, plus the separate
+post-solve count pass, without changing the dirty predicate or guard band.
+Nonuniform layouts retain the old scatter path. The standalone legacy
+entrypoints are retained for compatibility. Follower propagation reuses its
+already validated parent interval. Re-run all formal quality and performance
+arms: the reduction changes scheduling, not equations, and may not win for
+every GPU or workload.

@@ -438,6 +438,7 @@
         };
 
         bool ready = false;
+        bool contiguousGuideGroups = false;
         bool initialized = false;
         bool latestCountersValid = false;
         bool forceAllFollowers = true;
@@ -659,6 +660,7 @@
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> writePayloadOwnersCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> retirePayloadOwnersCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> clearGuideDirtyRangesCS;
+        Microsoft::WRL::ComPtr<ID3D11ComputeShader> reduceGuideDirtyRangesCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> buildGuideDirtyRangesCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> propagateFollowerRenderRangesCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> finalizeGuideDirtyRangeCountersCS;
@@ -1145,6 +1147,8 @@
             m_asset.guideStrandCount,
             static_cast<uint32_t>(m_asset.strands.size()));
         const uint32_t particlesPerStrand = m_asset.particlesPerStrand;
+        runtime->contiguousGuideGroups = particlesPerStrand >= 2u &&
+            guideCount == m_asset.guideStrandCount && guideCount <= 65535u;
         const uint32_t groupsPerBlock = runtime->groupsPerBlock;
         const uint32_t invalidIndex = hairgpu::novelty01::kInvalidIndex;
 
@@ -1236,6 +1240,10 @@
 
             const uint32_t firstGroup =
                 static_cast<uint32_t>(runtime->cpuCores.size());
+            runtime->contiguousGuideGroups = runtime->contiguousGuideGroups &&
+                strand.pointCount == particlesPerStrand &&
+                static_cast<uint64_t>(firstGroup) ==
+                    static_cast<uint64_t>(guideIndex) * (particlesPerStrand - 1u);
             const uint32_t strandGroupCount = strand.pointCount - 1u;
             const uint32_t firstBlock =
                 static_cast<uint32_t>(runtime->cpuBlocks.size());
@@ -1787,6 +1795,7 @@
         shaderReady &= load("N01WritePayloadOwnersCS", 7u, runtime->writePayloadOwnersCS);
         shaderReady &= load("N01RetirePayloadOwnersCS", 7u, runtime->retirePayloadOwnersCS);
         shaderReady &= load("N01ClearGuideDirtyRangesCS", 8u, runtime->clearGuideDirtyRangesCS);
+        shaderReady &= load("N01ReduceGuideDirtyRangesCS", 8u, runtime->reduceGuideDirtyRangesCS);
         shaderReady &= load("N01BuildGuideDirtyRangesCS", 8u, runtime->buildGuideDirtyRangesCS);
         shaderReady &= load("N01PropagateFollowerRenderRangesCS", 8u, runtime->propagateFollowerRenderRangesCS);
         shaderReady &= load("N01FinalizeGuideDirtyRangeCountersCS", 8u, runtime->finalizeGuideDirtyRangeCountersCS);
@@ -3210,11 +3219,8 @@
         BeginGpuPassTiming(GpuPassId::BlockClassification);
         updateConstants(0u, 0u, 0u);
         bindMode0();
-        dispatch(runtime.invalidateBlocksCS.Get(), runtime.blockCount, 64u);
-        N01UnbindCompute(m_context.Get());
-
-        updateConstants(0u, 0u, 0u);
-        bindMode0();
+        // Each block owns its descriptor; invalidation and rebuild are
+        // performed in the same dispatch without a global round trip.
         dispatch(runtime.buildBlocksCS.Get(), runtime.blockCount, 64u);
         N01UnbindCompute(m_context.Get());
         EndGpuPassTiming(GpuPassId::BlockClassification);

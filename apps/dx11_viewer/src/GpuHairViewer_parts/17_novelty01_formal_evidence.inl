@@ -110,7 +110,7 @@
         N01UnbindCompute(m_context.Get());
     }
 
-    void GpuHairViewer::ExecuteNovelty01BuildGuideDirtyRanges()
+    void GpuHairViewer::ExecuteNovelty01BuildGuideDirtyRanges(bool countDirtyGuides)
     {
         const N01RuntimePointer runtimePointer = N01FindRuntime(this);
         if (!runtimePointer || !runtimePointer->ready)
@@ -120,11 +120,29 @@
         Novelty01RuntimeState& runtime = *runtimePointer;
 
         N01Constants constants = runtime.constants;
+        constants.passKind = countDirtyGuides ? 1u : 0u;
         m_context->UpdateSubresource(
             runtime.constantBuffer.Get(), 0u, nullptr, &constants, 0u, 0u);
         ID3D11Buffer* cb = runtime.constantBuffer.Get();
         m_context->CSSetConstantBuffers(0u, 1u, &cb);
 
+        if (runtime.contiguousGuideGroups)
+        {
+            ID3D11ShaderResourceView* srvs[1] = { runtime.cores.srv.Get() };
+            ID3D11UnorderedAccessView* uavs[5] =
+            {
+                runtime.guideDirtyRanges.uav.Get(), nullptr, nullptr, nullptr,
+                runtime.counters.uav.Get()
+            };
+            m_context->CSSetShaderResources(0u, 1u, srvs);
+            m_context->CSSetUnorderedAccessViews(0u, 5u, uavs, nullptr);
+            m_context->CSSetShader(runtime.reduceGuideDirtyRangesCS.Get(), nullptr, 0u);
+            m_context->Dispatch(m_asset.guideStrandCount, 1u, 1u);
+            N01UnbindCompute(m_context.Get());
+            return;
+        }
+
+        // Retain the scatter implementation for nonuniform layouts.
         {
             ID3D11UnorderedAccessView* uavs[5] =
             {
@@ -179,7 +197,7 @@
             return;
         Novelty01RuntimeState& runtime = *runtimePointer;
         // Rebuild after solving, then generate follower/render work once.
-        ExecuteNovelty01BuildGuideDirtyRanges();
+        ExecuteNovelty01BuildGuideDirtyRanges(true);
 
         {
             ID3D11Buffer* localCb = runtime.constantBuffer.Get();
@@ -219,7 +237,8 @@
                 nullptr
             };
             ID3D11UnorderedAccessView* uavs[5] =
-            {
+            if (!runtime.contiguousGuideGroups)
+        {
                 nullptr,
                 nullptr,
                 nullptr,

@@ -34,9 +34,20 @@ class SSCorrectness(unittest.TestCase):
         self.assertIn("ExecuteNovelty01BuildGuideDirtyRanges();", HOST)
         self.assertEqual(HOST.count("ExecuteNovelty01DirtyRangePropagation();"), 1)
         lifecycle = (ROOT / "apps/dx11_viewer/src/GpuHairViewer_parts/17_novelty01_formal_evidence.inl").read_text(encoding="utf-8")
-        guide_only = lifecycle.split("void GpuHairViewer::ExecuteNovelty01BuildGuideDirtyRanges()",1)[1].split("void GpuHairViewer::ExecuteNovelty01DirtyRangePropagation()",1)[0]
+        guide_only = lifecycle.split("void GpuHairViewer::ExecuteNovelty01BuildGuideDirtyRanges(",1)[1].split("void GpuHairViewer::ExecuteNovelty01DirtyRangePropagation()",1)[0]
         self.assertNotIn("propagateFollowerRenderRangesCS", guide_only)
         self.assertIn("buildGuideDirtyRangesCS", guide_only)
+
+    def test_fused_block_and_guide_reduction(self):
+        block = section("N01BuildBlocksCS","N01InvalidateBlocksCS")
+        self.assertIn("N01InvalidateBlock(block)",block)
+        self.assertNotIn("dispatch(runtime.invalidateBlocksCS.Get()",HOST)
+        reduction = section("N01ReduceGuideDirtyRangesCS","N01PropagateFollowerRenderRangesCS")
+        self.assertIn("GroupMemoryBarrierWithGroupSync()",reduction)
+        self.assertIn("N01GuideGroupChanged(core)",reduction)
+        self.assertIn("N01GuideRangesOut[guide] = range",reduction)
+        self.assertIn("gPassKind == 1u",reduction)
+        self.assertIn("strand.pointCount == particlesPerStrand",HOST)
 
     def test_cache_rebuild_and_expiration(self):
         classify = section("N01DescribeClassifyCS", "N01FinalizeBlocksCS")
@@ -53,7 +64,7 @@ class SSCorrectness(unittest.TestCase):
         self.assertIn("!N01Finite3(predicted)", body)
 
     def test_baseline_fallback_marks_follower_dirty(self):
-        body = section("N01BuildGuideDirtyRangesCS", "N01PropagateFollowerRenderRangesCS")
+        body = SHADER.split("bool N01GuideGroupChanged(",1)[1].split("void N01BuildGuideDirtyRangesCS(",1)[0]
         self.assertIn("(core.flags & N01_CORE_BASELINE_FALLBACK) != 0u", body)
 
     def test_compacted_indices_checked_before_core_reads(self):
