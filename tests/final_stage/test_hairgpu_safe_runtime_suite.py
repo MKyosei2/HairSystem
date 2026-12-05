@@ -12,15 +12,6 @@ TOOLS_DIR = Path(__file__).resolve().parents[2] / "tools" / "final_stage"
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-# The repository contains the real Excel exporter. This fallback only makes the
-# isolated eight-file patch testable before it is copied into the repository.
-try:
-    import hairgpu_final_excel  # noqa: F401
-except ModuleNotFoundError:
-    stub = types.ModuleType("hairgpu_final_excel")
-    stub.export_workbook = lambda db_path, output_path: Path(output_path)
-    sys.modules["hairgpu_final_excel"] = stub
-
 import hairgpu_final_run as final_run
 import hairgpu_runtime_suite as suite
 

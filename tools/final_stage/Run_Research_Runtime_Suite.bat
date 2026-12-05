@@ -15,8 +15,7 @@ if not "%~3"=="" set "OUTPUT_ARG=--output "%~f3""
 python -m py_compile ^
   "%~dp0hairgpu_final_run.py" ^
   "%~dp0hairgpu_runtime_suite.py" ^
-  "%~dp0hairgpu_final_db.py" ^
-  "%~dp0hairgpu_final_excel.py"
+  "%~dp0hairgpu_final_db.py"
 if errorlevel 1 exit /b %errorlevel%
 
 python "%~dp0hairgpu_runtime_suite.py" --config "%CONFIG%" --dry-run %VIEWER_ARG% %OUTPUT_ARG%

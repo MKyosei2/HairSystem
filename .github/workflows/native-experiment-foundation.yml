@@ -318,3 +318,36 @@ jobs:
               assert len(wb.findall("s:sheets/s:sheet",ns))==14
               ab=ET.fromstring(z.read("xl/worksheets/sheet14.xml"))
               assert ab.find(".//s:c[@r='E2']/s:v",ns).text=="-8"
+      - name: Verify legacy runner binds native formal outcome policy
+        shell: python
+        run: |
+          import pathlib, subprocess, types, unittest, sys
+          repo=pathlib.Path.cwd()
+          rel="tests/final_stage/test_7030_runtime_validation_binding.py"
+          m=types.ModuleType("historical_outcome_binding")
+          m.__file__=str(repo/rel)
+          sys.modules[m.__name__]=m
+          exec(compile(subprocess.check_output(["git","show","28fe6158aff8ac0f224e945fdc5dc01285800cfb:"+rel]),rel,"exec"),m.__dict__)
+          assert unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromModule(m)).wasSuccessful()
+      - name: Verify native final workbook layout and numeric comparison
+        shell: python
+        run: |
+          import pathlib, tempfile, sqlite3, subprocess, zipfile, xml.etree.ElementTree as ET
+          exe=pathlib.Path("bin/Release/HairSystemExperiment/HairSystemExperiment.exe").resolve()
+          with tempfile.TemporaryDirectory() as temp:
+              d=pathlib.Path(temp)
+              fields=["avg_frame_ms","p95_frame_ms","p99_frame_ms","worst_frame_ms","avg_hair_gpu_ms","avg_fps","sixty_fps_ratio","false_static_rate","predictive_wake_recall","repair_verified_success_rate","collision_miss_rate","state_oscillation_rate","max_boundary_error_mm","avg_edit_locality","avg_boundary_naturalness","avg_edit_to_run_latency_ms","avg_penetration_per_sec"]
+              with sqlite3.connect(d/"formal.sqlite") as db:
+                  db.execute("create table runtime_runs(run_id integer primary key, run_name text,method_code text, scenario_code text, requested_method_code text,applied_method_code text,observed_method_code text,validation_status text,is_valid integer,created_at text,"+",".join(f+" real" for f in fields)+")")
+                  db.execute("insert into runtime_runs(run_name,method_code,scenario_code,requested_method_code,applied_method_code,observed_method_code,validation_status,is_valid,p95_frame_ms) values('a','B0','S01','B0','B0','B0','complete_valid',1,20)")
+                  db.execute("insert into runtime_runs(run_name,method_code,scenario_code,requested_method_code,applied_method_code,observed_method_code,validation_status,is_valid,p95_frame_ms) values('p','P','S01','P','P','P','complete_valid',1,12)")
+              subprocess.run([str(exe),"--final-workbook",str(d/"formal.sqlite"),str(d/"formal.xlsx")],check=True)
+              ns={"s":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+              with zipfile.ZipFile(d/"formal.xlsx") as z:
+                  assert z.testzip() is None
+                  for name in z.namelist():
+                      if name.endswith(".xml") or name.endswith(".rels"): ET.fromstring(z.read(name))
+                  wb=ET.fromstring(z.read("xl/workbook.xml"))
+                  assert len(wb.findall("s:sheets/s:sheet",ns))==26
+                  q=ET.fromstring(z.read("xl/worksheets/sheet6.xml"))
+                  assert q.find(".//s:c[@r='I2']/s:v",ns).text=="-8"

@@ -34,12 +34,6 @@ if /I "%MODE%"=="prenovelty-complete" (
     echo ERROR: python.exe was not found in PATH.
     exit /b 3
   )
-  python -c "import openpyxl" >nul 2>nul
-  if errorlevel 1 (
-    echo ERROR: openpyxl is required for thesis Excel export.
-    echo Install it before the formal run: python -m pip install openpyxl==3.1.5
-    exit /b 13
-  )
 
   set "COMPLETE_ROOT=%~f3"
   if not defined COMPLETE_ROOT set "COMPLETE_ROOT=%ROOT%\out\prenovelty_complete"
@@ -220,7 +214,7 @@ echo [3/8] Running HLSL load/compile self-test...
 if errorlevel 1 exit /b %errorlevel%
 
 echo [4/8] Checking Python syntax...
-python -m py_compile "%~dp0hairgpu_final_run.py" "%~dp0hairgpu_runtime_suite.py" "%~dp0hairgpu_final_db.py" "%~dp0hairgpu_final_excel.py" "%~dp0hairgpu_prenovelty_complete.py" "%~dp0hairgpu_prenovelty_complete_v2.py"
+python -m py_compile "%~dp0hairgpu_final_run.py" "%~dp0hairgpu_runtime_suite.py" "%~dp0hairgpu_final_db.py" "%~dp0hairgpu_prenovelty_complete.py" "%~dp0hairgpu_prenovelty_complete_v2.py"
 if errorlevel 1 exit /b %errorlevel%
 
 echo [5/8] Running lock, telemetry-contract, suite-selection, and aggregate self-tests...

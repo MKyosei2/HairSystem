@@ -322,7 +322,6 @@ def pick(summary: Mapping[str, Any], settings: Mapping[str, Any], key: str) -> A
 
 def build_detailed_outputs(root: Path, config_path: Path, seed: int) -> dict[str, Any]:
     from hairgpu_final_db import FinalStageDatabase, RuntimeRunMetadata
-    from hairgpu_final_excel import export_workbook
 
     config = read(config_path)
     analysis = root / "analysis"
@@ -430,7 +429,14 @@ def build_detailed_outputs(root: Path, config_path: Path, seed: int) -> dict[str
                 )
 
     excel = analysis / "formal_results.xlsx"
-    export_workbook(database_path, excel)
+    native = Path(__file__).resolve().parents[2] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not native.is_file():
+        raise RuntimeError("Build the native HairSystemExperiment Release x64 exporter first")
+    if excel.exists():
+        raise RuntimeError("Existing Excel evidence must be preserved")
+    subprocess.run([str(native), "--final-workbook", str(database_path), str(excel)], check=True)
+    if not excel.is_file():
+        raise RuntimeError("Native workbook export produced no output")
     graphs = make_graphs(database_path, analysis / "graphs")
     report = analysis / "formal_report.md"
     write(

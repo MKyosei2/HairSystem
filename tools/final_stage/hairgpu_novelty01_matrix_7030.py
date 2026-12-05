@@ -23,7 +23,10 @@ on the facade does not affect the production execution path.
 """
 
 import copy
+import json
 import math
+import subprocess
+import tempfile
 import sys
 from pathlib import Path
 from typing import Any, Mapping
@@ -54,44 +57,26 @@ NON_FATAL_HARDWARE_OUTCOME_CODES = frozenset(
 )
 
 
-def _has_finite_observation(item: Mapping[str, Any]) -> bool:
-    observed = item.get("observed")
-    try:
-        return observed is not None and math.isfinite(float(observed))
-    except (TypeError, ValueError, OverflowError):
-        return False
-
-
 def _demote_nonfatal_outcomes(validation: Mapping[str, Any]) -> dict[str, Any]:
-    result = copy.deepcopy(dict(validation))
-    issues_raw = result.get("issues", [])
-    issues = [dict(item) for item in issues_raw if isinstance(item, Mapping)]
-    demoted: list[dict[str, Any]] = []
-
-    for item in issues:
-        code = str(item.get("code", ""))
-        severity = str(item.get("severity", ""))
-        if (
-            severity == "error"
-            and code in NON_FATAL_HARDWARE_OUTCOME_CODES
-            and _has_finite_observation(item)
-        ):
-            item["severity"] = "quality"
-            item["formalOutcomeOnly"] = True
-            item["originalSeverity"] = "error"
-            demoted.append(dict(item))
-
-    result["issues"] = issues
-    result["formalRevision"] = FORMAL_REVISION
-    result["fatalIssuePolicy"] = FATAL_POLICY
-    result["nonFatalOutcomeIssues"] = demoted
-    result["valid"] = not any(
-        str(item.get("severity", "")) == "error" for item in issues
-    )
-    result["qualityGatePassed"] = bool(result["valid"]) and not any(
-        str(item.get("severity", "")) == "quality" for item in issues
-    )
-    return result
+    """Native classification; the old runner still owns case execution and binding."""
+    native = SCRIPT_DIR.parents[1] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not native.is_file():
+        raise RuntimeError("Build HairSystemExperiment Release x64 before legacy formal execution")
+    # Strict JSON has no NaN or Inf. Preserve these as non-numeric text so they
+    # cannot be misclassified as a measured thermal outcome.
+    def safe(value):
+        if isinstance(value, float) and not math.isfinite(value):
+            return str(value)
+        if isinstance(value, Mapping):
+            return {k: safe(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [safe(v) for v in value]
+        return value
+    with tempfile.TemporaryDirectory(prefix="hairgpu-outcome-") as temp:
+        source = Path(temp) / "validation.json"
+        source.write_text(json.dumps(safe(validation), ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        result = subprocess.check_output([str(native), "--formal-outcome-policy", str(source), FORMAL_REVISION], encoding="utf-8")
+    return json.loads(result)
 
 
 # ``final_run`` can be the compatibility facade. The production ``execute_case``

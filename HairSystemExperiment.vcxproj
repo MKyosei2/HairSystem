@@ -76,6 +76,8 @@
     <ClCompile Include="tools\final_stage\native\NativeWorkbook.cpp" />
     <ClCompile Include="tools\final_stage\native\ProxyPipeline.cpp" />
     <ClCompile Include="tools\final_stage\native\ProxyResearch.cpp" />
+    <ClCompile Include="tools\final_stage\native\FinalWorkbook.cpp" />
+    <ClCompile Include="tools\final_stage\native\FormalOutcomePolicy.cpp" />
     <ClCompile Include="tools\final_stage\native\ShaderSafetyContracts.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
