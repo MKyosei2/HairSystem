@@ -135,9 +135,14 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $tokens = $null
 $errors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile(
-    $env:HAIRGPU_TEST_RUNNER, [ref]$tokens, [ref]$errors)
-if (@($errors).Count -ne 0) { throw 'Parser failed' }
+# Match the actual 70.30 loader: explicit UTF-8, independent of the
+# Windows ANSI code page (the legacy runner contains Japanese text).
+$source = [IO.File]::ReadAllText($env:HAIRGPU_TEST_RUNNER, [Text.Encoding]::UTF8)
+$ast = [System.Management.Automation.Language.Parser]::ParseInput(
+    $source, [ref]$tokens, [ref]$errors)
+if (@($errors).Count -ne 0) {
+    throw ("Parser failed: " + (($errors | ForEach-Object { $_.Message }) -join ' | '))
+}
 $func = $ast.Find({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
