@@ -154,11 +154,17 @@ Json nativePreflight(const fs::path& input,bool requireFxc,bool requireClean,con
                 auto profiles=parseJson(readFile(repo/L"benchmarks/novelty01/hardware_profiles.json"));
                 const auto& low=profiles.object.at("profiles").object.at("low_gtx1660_reference");
                 const auto& actual=profiles.object.at("profiles").object.at("measurement_rtx4070ti_super");
-                f.check(low.object.at("role").scalar=="theoretical_low_end_target_until_measured"&&
-                    low.object.at("target").object.at("gpuNameRegex").scalar.find("GTX 1660")!=std::string::npos&&
-                    low.object.at("executionContract").object.at("maximumDxgiLocalUsageMiB").scalar=="6144"&&
-                    actual.object.at("role").scalar=="actual_measurement_source",
-                    "E_CHECKLIST_GTX1660","Low-end theoretical target must remain separate from measured RTX evidence","benchmarks/novelty01/hardware_profiles.json");
+                const auto& limit=low.object.at("executionContract").object.at("maximumDxgiLocalUsageMiB");
+                const auto& model=profiles.object.at("projectionModels").object.at("rtx4070ti_super_to_gtx1660_conservative_v1");
+                const auto p="benchmarks/novelty01/hardware_profiles.json";
+                f.check(low.object.at("role").scalar=="theoretical_low_end_target_until_measured","E_CHECKLIST_GTX1660","Incorrect theoretical target role",p);
+                f.check(low.object.at("target").object.at("gpuNameRegex").scalar.find("GTX 1660")!=std::string::npos,"E_CHECKLIST_GTX1660","Incorrect target GPU",p);
+                // JSON numbers 6144 and 6144.0 represent the same budget.
+                double budget=0;std::size_t consumed=0;
+                if(limit.kind==Json::Kind::Number)budget=std::stod(limit.scalar,&consumed);
+                f.check(limit.kind==Json::Kind::Number&&consumed==limit.scalar.size()&&budget==6144.0,"E_CHECKLIST_GTX1660","Incorrect 6 GiB target budget",p);
+                f.check(actual.object.at("role").scalar=="actual_measurement_source","E_CHECKLIST_GTX1660","Incorrect actual source role",p);
+                f.check(model.object.at("sourceProfile").scalar=="measurement_rtx4070ti_super"&&model.object.at("targetProfile").scalar=="low_gtx1660_reference"&&model.object.at("status").scalar=="theoretical_projection_only"&&model.object.at("formalEvidence").kind==Json::Kind::Bool&&model.object.at("formalEvidence").scalar=="false"&&model.object.at("mustValidateOnTargetHardware").scalar=="true","E_CHECKLIST_GTX1660","Projection must remain nonformal until measured",p);
             }catch(const std::exception& ex){f.add("E_CHECKLIST_GTX1660",ex.what(),"benchmarks/novelty01/hardware_profiles.json");}
         }else f.markers(all,kv.second,"E_CHECKLIST_"+upper(kv.first));
     }
