@@ -778,6 +778,36 @@ function Assert-NewOutputDirectory {
     New-Item -ItemType Directory -Path $Path -Force | Out-Null
 }
 
+function Get-NvidiaQueryRows {
+    param([Parameter(Mandatory = $true)][string]$Query)
+    $exe = (Get-Command nvidia-smi.exe -ErrorAction Stop).Source
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            # Drain the native process completely before reading its exit code.
+            # Select-Object -First on the native pipeline can stop it early.
+            $raw = @(& $exe "--query-gpu=$Query" "--format=csv,noheader,nounits" 2>&1)
+            $code = $LASTEXITCODE
+            $rows = @($raw | Where-Object {
+                $_ -isnot [System.Management.Automation.ErrorRecord] -and
+                -not [string]::IsNullOrWhiteSpace([string]$_)
+            })
+            $stderr = @($raw | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
+            Write-Host ("nvidia-smi query={0} attempt={1} exit={2} rows={3}" -f $Query, $attempt, $code, $rows.Count)
+            foreach ($item in $stderr) { Write-Host ("nvidia-smi stderr: " + $item.ToString()) }
+            if ($code -eq 0 -and $rows.Count -gt 0) {
+                foreach ($row in $rows) { Write-Host ("nvidia-smi stdout: " + [string]$row) }
+                return $rows
+            }
+            foreach ($item in $raw) { Write-Host ([string]$item) }
+            if ($attempt -lt 3) { Start-Sleep -Seconds 2 }
+        }
+        throw "nvidia-smi query failed after 3 attempts. Query=$Query ExitCode=$code Output=$($raw -join ' | ')"
+    }
+    finally { $ErrorActionPreference = $previousPreference }
+}
+
 function Capture-Hardware {
     param([Parameter(Mandatory = $true)][string]$EnvironmentDirectory)
 
@@ -850,12 +880,7 @@ function Capture-Hardware {
     $nvidiaSmiGpuMemory = @()
     $nvidiaSmi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
     if ($null -ne $nvidiaSmi) {
-        $nvidiaLines = @(
-            & $nvidiaSmi.Source `
-                "--query-gpu=name,memory.total" `
-                "--format=csv,noheader,nounits" `
-                2>$null
-        )
+        $nvidiaLines = @(Get-NvidiaQueryRows -Query "name,memory.total")
         foreach ($line in $nvidiaLines) {
             $parts = @([string]$line -split ",")
             if ($parts.Count -lt 2) {
@@ -1506,14 +1531,7 @@ function Get-NvidiaFormalGpuState {
         throw "nvidia-smi.exe is required for formal GPU thermal conditioning."
     }
 
-    $raw = @(
-        & $nvidia.Source `
-            "--query-gpu=index,temperature.gpu,clocks.current.graphics,utilization.gpu,pstate,power.draw,power.limit" `
-            "--format=csv,noheader,nounits"
-    )
-    if ($LASTEXITCODE -ne 0 -or $raw.Count -lt 1) {
-        throw "Could not query NVIDIA GPU state for formal thermal conditioning."
-    }
+    $raw = @(Get-NvidiaQueryRows -Query "index,temperature.gpu,clocks.current.graphics,utilization.gpu,pstate,power.draw,power.limit")
 
     $fields = @(([string]$raw[0]).Split(',') | ForEach-Object { $_.Trim() })
     if ($fields.Count -lt 7) {
@@ -1670,7 +1688,7 @@ function Invoke-PreFormalQualificationSuite {
     Write-Host "============================================================"
     Write-Host "1) P/B0 Performance S01 repeated 3x: reproduce the former 0xC0000005 path"
     Write-Host "2) Representative Performance S01/S07/S13/S16/S17/S18"
-    Write-Host "3) Determinism S01 repeated 2x"
+    Write-Host "3) Determinism S01 repeated 3x"
     Write-Host "4) Ground-truth stress S13 with formal profile"
     Write-Host "5) Loaded B0/P thermal conditioning until a stable endpoint plateau"
     Write-Host "6) Exact full Soak S01/S13 B0/P before thesis evidence"
@@ -1702,9 +1720,9 @@ function Invoke-PreFormalQualificationSuite {
         -Profile "determinism" `
         -Scenarios "S01" `
         -SeedList "1" `
-        -RepeatCount 2 `
-        -Output (Join-Path $root "determinism_s01_repeat2") `
-        -ExpectedRunCount 4 `
+        -RepeatCount 3 `
+        -Output (Join-Path $root "determinism_s01_repeat3") `
+        -ExpectedRunCount 6 `
         -DiagnosticCheckpoints
 
     Invoke-Matrix `
@@ -1742,7 +1760,7 @@ function Invoke-PreFormalQualificationSuite {
         checks = @(
             "performance_s01_repeat3",
             "performance_representative",
-            "determinism_s01_repeat2",
+            "determinism_s01_repeat3",
             "ground_truth_repair_stress",
             "thermal_conditioning",
             "soak_full_prequalification"

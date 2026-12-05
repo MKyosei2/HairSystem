@@ -203,6 +203,36 @@ function Get-ActivePowerSchemeGuid {
     return $match.Value.ToLowerInvariant()
 }
 
+function Get-NvidiaQueryRows {
+    param([Parameter(Mandatory = $true)][string]$Query)
+    $exe = (Get-Command nvidia-smi.exe -ErrorAction Stop).Source
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            # Drain the native process completely before reading its exit code.
+            # Select-Object -First on the native pipeline can stop it early.
+            $raw = @(& $exe "--query-gpu=$Query" "--format=csv,noheader,nounits" 2>&1)
+            $code = $LASTEXITCODE
+            $rows = @($raw | Where-Object {
+                $_ -isnot [System.Management.Automation.ErrorRecord] -and
+                -not [string]::IsNullOrWhiteSpace([string]$_)
+            })
+            $stderr = @($raw | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
+            Write-Host ("nvidia-smi query={0} attempt={1} exit={2} rows={3}" -f $Query, $attempt, $code, $rows.Count)
+            foreach ($item in $stderr) { Write-Host ("nvidia-smi stderr: " + $item.ToString()) }
+            if ($code -eq 0 -and $rows.Count -gt 0) {
+                foreach ($row in $rows) { Write-Host ("nvidia-smi stdout: " + [string]$row) }
+                return $rows
+            }
+            foreach ($item in $raw) { Write-Host ([string]$item) }
+            if ($attempt -lt 3) { Start-Sleep -Seconds 2 }
+        }
+        throw "nvidia-smi query failed after 3 attempts. Query=$Query ExitCode=$code Output=$($raw -join ' | ')"
+    }
+    finally { $ErrorActionPreference = $previousPreference }
+}
+
 function Assert-FormalHostPreflight {
     Write-Section -Title "70.32 FORMAL HOST PREFLIGHT"
 
@@ -251,14 +281,7 @@ function Assert-FormalHostPreflight {
         throw "nvidia-smi.exe was not found."
     }
 
-    $gpuLines = @(
-        & $nvidiaSmi.Source `
-            "--query-gpu=name,memory.total" `
-            "--format=csv,noheader,nounits"
-    )
-    if ($LASTEXITCODE -ne 0 -or $gpuLines.Count -lt 1) {
-        throw "nvidia-smi GPU query failed."
-    }
+    $gpuLines = @(Get-NvidiaQueryRows -Query "name,memory.total")
 
     $gpuParts = @([string]$gpuLines[0] -split ",")
     if ($gpuParts.Count -lt 2) {

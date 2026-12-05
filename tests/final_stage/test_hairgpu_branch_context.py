@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools" / "final_stage"
@@ -17,6 +18,14 @@ import hairgpu_branch_context as branch_context
 
 class BranchContextTests(unittest.TestCase):
     def setUp(self) -> None:
+        # A temporary local Git repository is not an Actions checkout.
+        # Isolate only the fixture; production detached-HEAD policy stays intact.
+        import os
+        saved = {key: value for key, value in os.environ.items()
+                 if key not in ("GITHUB_HEAD_REF", "GITHUB_REF_NAME", "GITHUB_REF")}
+        environment = patch.dict(os.environ, saved, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         subprocess.run(["git", "init"], cwd=self.root, check=True, capture_output=True)

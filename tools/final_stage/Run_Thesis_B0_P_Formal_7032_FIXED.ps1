@@ -7,7 +7,9 @@ param(
     [string]$SigningSubjectLike = "HairSystem Internal Test Signing",
     [ValidateSet("CurrentUser", "LocalMachine")]
     [string]$SigningStoreScope = "CurrentUser",
-    [switch]$ValidateOnly
+    [switch]$ValidateOnly,
+    [switch]$PrepareOnly,
+    [switch]$ResumePrepared
 )
 
 Set-StrictMode -Version Latest
@@ -178,6 +180,36 @@ function Assert-RepositoryState {
     }
 }
 
+function Get-NvidiaQueryRows {
+    param([Parameter(Mandatory = $true)][string]$Query)
+    $exe = (Get-Command nvidia-smi.exe -ErrorAction Stop).Source
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            # Drain the native process completely before reading its exit code.
+            # Select-Object -First on the native pipeline can stop it early.
+            $raw = @(& $exe "--query-gpu=$Query" "--format=csv,noheader,nounits" 2>&1)
+            $code = $LASTEXITCODE
+            $rows = @($raw | Where-Object {
+                $_ -isnot [System.Management.Automation.ErrorRecord] -and
+                -not [string]::IsNullOrWhiteSpace([string]$_)
+            })
+            $stderr = @($raw | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
+            Write-Host ("nvidia-smi query={0} attempt={1} exit={2} rows={3}" -f $Query, $attempt, $code, $rows.Count)
+            foreach ($item in $stderr) { Write-Host ("nvidia-smi stderr: " + $item.ToString()) }
+            if ($code -eq 0 -and $rows.Count -gt 0) {
+                foreach ($row in $rows) { Write-Host ("nvidia-smi stdout: " + [string]$row) }
+                return $rows
+            }
+            foreach ($item in $raw) { Write-Host ([string]$item) }
+            if ($attempt -lt 3) { Start-Sleep -Seconds 2 }
+        }
+        throw "nvidia-smi query failed after 3 attempts. Query=$Query ExitCode=$code Output=$($raw -join ' | ')"
+    }
+    finally { $ErrorActionPreference = $previousPreference }
+}
+
 function Assert-FormalHost {
     Write-Section -Title "FORMAL 70.32 HOST PREFLIGHT"
 
@@ -197,11 +229,8 @@ function Assert-FormalHost {
         throw "Primary display must be 1920x1080. Observed=$($bounds.Width)x$($bounds.Height)"
     }
 
-    $nvidiaSmi = Get-Command nvidia-smi.exe -ErrorAction Stop
-    $line = (& $nvidiaSmi.Source "--query-gpu=name,memory.total" "--format=csv,noheader,nounits" | Select-Object -First 1)
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace([string]$line)) {
-        throw "nvidia-smi GPU query failed."
-    }
+    $gpuLines = @(Get-NvidiaQueryRows -Query "name,memory.total")
+    $line = [string]$gpuLines[0]
     $parts = @([string]$line -split ",")
     if ($parts.Count -lt 2) {
         throw "Could not parse nvidia-smi output: $line"
@@ -231,11 +260,8 @@ function Assert-FormalHost {
         throw "At least 20 GiB free space is required on C:."
     }
 
-    Get-Process HairSystem -ErrorAction SilentlyContinue |
-        Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 2
-    if ($null -ne (Get-Process HairSystem -ErrorAction SilentlyContinue)) {
-        throw "A stale HairSystem process is still running."
+    if (@(Get-Process HairSystem -ErrorAction SilentlyContinue).Count -gt 0) {
+        throw "Close HairSystem before starting a formal or preparation session."
     }
 
     Write-Host "Power scheme: $powerGuid" -ForegroundColor Green
@@ -268,7 +294,7 @@ function Invoke-FormalStage {
     }
 
     $session = Read-JsonFile -Path (Join-Path $SessionDirectory "formal_session.json")
-    if (@($session.completedStages) -notcontains $Stage) {
+    if ($Stage -ne "Qualification" -and @($session.completedStages) -notcontains $Stage) {
         throw "Stage did not enter completedStages: $Stage"
     }
     Write-Host "STAGE VERIFIED: $Stage" -ForegroundColor Green
@@ -287,6 +313,11 @@ function Approve-HardwareProfile {
     }
     if ([string]$profile.gpu -notmatch $ExpectedGpuRegex) {
         throw "Hardware-profile GPU mismatch. Observed=$($profile.gpu)"
+    }
+    if ([string]$profile.gpuVramSource -ne "nvidia-smi" -or
+        [int]$profile.gpuVramMiB -lt $ExpectedVramMinMiB -or
+        [int]$profile.gpuVramMiB -gt $ExpectedVramMaxMiB) {
+        throw "Formal hardware profile must have valid NVIDIA VRAM evidence."
     }
     if ([string]$profile.displayResolution -ne "1920x1080") {
         throw "Hardware-profile displayResolution must be 1920x1080."
@@ -308,11 +339,11 @@ function Approve-HardwareProfile {
 }
 
 function Assert-WindowGuardCount {
-    param([Parameter(Mandatory = $true)][int]$ExpectedCount)
+    param([Parameter(Mandatory = $true)][int]$ExpectedCount, [string]$Root = $SessionDirectory)
 
     $files = @(
         Get-ChildItem `
-            -LiteralPath $SessionDirectory `
+            -LiteralPath $Root `
             -Recurse `
             -File `
             -Filter $GuardEvidenceName `
@@ -423,7 +454,69 @@ function Assert-FinalEvidence {
     Write-Host "Archive SHA256 : $actual"
 }
 
+function Assert-PreparedReadiness {
+    $sessionPath = Join-Path $SessionDirectory "formal_session.json"
+    $session = Read-JsonFile -Path $sessionPath
+    if ([string]$session.formalCommit -ne $ExpectedCommit -or
+        [string]$session.formalRevision -ne $FormalRevision -or
+        [string]$session.sessionId -ne $SessionId -or
+        [string]$session.status -ne "ASSET_FROZEN" -or
+        (@($session.completedStages) -join ",") -ne "Prepare,Asset") {
+        throw "Prepared session is not a fresh, matching Prepare/Asset session."
+    }
+    Assert-WindowGuardCount -ExpectedCount 0
+    $qualificationRoot = Join-Path (Join-Path $OutputRoot "qualification") $SessionId
+    $qualificationPath = Join-Path $qualificationRoot "qualification_result.json"
+    $qualification = Read-JsonFile -Path $qualificationPath
+    if ([string]$qualification.status -ne "PASS" -or $qualification.formalEvidence -ne $false -or
+        [string]$qualification.formalCommit -ne $ExpectedCommit -or
+        [string]$qualification.sessionId -ne $SessionId) {
+        throw "Qualification evidence is incomplete or mismatched."
+    }
+    # 30 fixed diagnostic runs plus 2, 4 or 6 thermal conditioning runs.
+    $guardCount = @(Get-ChildItem -LiteralPath $qualificationRoot -Recurse -File -Filter $GuardEvidenceName).Count
+    if ($guardCount -notin @(32,34,36)) { throw "Qualification guard count mismatch: $guardCount" }
+    Assert-WindowGuardCount -ExpectedCount $guardCount -Root $qualificationRoot
+    $viewer = Join-Path $Repo "bin\Release\HairSystem\HairSystem.exe"
+    $manifest = Join-Path $SessionDirectory "asset\frozen_asset_manifest.json"
+    $profile = Join-Path $SessionDirectory "environment\hardware_profile.json"
+    $identity = [ordered]@{
+        schema = "hairsystem-preparation-ready-v1"
+        status = "READY_FOR_FORMAL"
+        formalEvidence = $false
+        sessionId = $SessionId
+        commit = $ExpectedCommit
+        qualificationGuardCount = $guardCount
+        qualificationSha256 = (Get-FileHash -LiteralPath $qualificationPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        sessionSha256 = (Get-FileHash -LiteralPath $sessionPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        viewerSha256 = (Get-FileHash -LiteralPath $viewer -Algorithm SHA256).Hash.ToLowerInvariant()
+        assetManifestSha256 = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant()
+        hardwareProfileSha256 = (Get-FileHash -LiteralPath $profile -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    foreach ($key in @("viewerSha256","assetManifestSha256","hardwareProfileSha256")) {
+        if ([string]$identity[$key] -ne [string]$session.$key) { throw "Prepared input hash mismatch: $key" }
+    }
+    $readyPath = Join-Path $qualificationRoot "preparation_ready.json"
+    if ($ResumePrepared) {
+        $ready = Read-JsonFile -Path $readyPath
+        foreach ($key in $identity.Keys) {
+            if ([string]$ready.$key -ne [string]$identity[$key]) { throw "Preparation identity changed: $key" }
+        }
+    }
+    else {
+        if (Test-Path -LiteralPath $readyPath) { throw "Preparation readiness record already exists." }
+        Write-JsonUtf8NoBom -Value $identity -Path $readyPath
+    }
+    Write-Host "READY_FOR_FORMAL: $readyPath" -ForegroundColor Green
+}
+
 Assert-PowerShell51
+if (($PrepareOnly -and $ResumePrepared) -or ($ValidateOnly -and ($PrepareOnly -or $ResumePrepared))) {
+    throw "ValidateOnly, PrepareOnly and ResumePrepared are mutually exclusive."
+}
+if ($ResumePrepared -and [string]::IsNullOrWhiteSpace($SessionId)) {
+    throw "ResumePrepared requires the exact prepared SessionId."
+}
 
 if (-not (Test-Path -LiteralPath $StageRunner -PathType Leaf)) {
     throw "Formal 70.32 stage runner is missing: $StageRunner"
@@ -475,6 +568,10 @@ if ($SessionId -notmatch "^[A-Za-z0-9_.-]+$") {
     throw "SessionId contains unsupported characters: $SessionId"
 }
 $SessionDirectory = Join-Path (Join-Path $OutputRoot "sessions") $SessionId
+if ($ResumePrepared) {
+    Assert-PreparedReadiness
+}
+else {
 if (Test-Path -LiteralPath $SessionDirectory) {
     throw "Formal session already exists; evidence overwrite is forbidden: $SessionDirectory"
 }
@@ -499,6 +596,12 @@ if ($prepared.formalSmokeIncluded -ne $false) {
 Approve-HardwareProfile
 Invoke-FormalStage -Stage "Asset"
 Assert-WindowGuardCount -ExpectedCount 0
+if ($PrepareOnly) {
+    Invoke-FormalStage -Stage "Qualification"
+    Assert-PreparedReadiness
+    return
+}
+}
 
 Invoke-FormalStage -Stage "Pilot"
 Assert-WindowGuardCount -ExpectedCount 10

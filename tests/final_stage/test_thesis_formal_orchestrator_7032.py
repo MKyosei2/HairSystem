@@ -93,6 +93,21 @@ class ThesisFormalOrchestrator7032Tests(unittest.TestCase):
         self.assertIn('-ValidateTransformOnly', validate_block)
         self.assertIn('70.32 orchestrator parser/runtime validation: PASS', validate_block)
 
+    def test_actual_runner_drains_native_gpu_queries_and_has_preparation_boundary(self) -> None:
+        source = (ORCHESTRATOR.parent / "Run_Thesis_B0_P_Formal_7032_FIXED.ps1").read_text(encoding="utf-8")
+        self.assertIn('$raw = @(& $exe "--query-gpu=$Query" "--format=csv,noheader,nounits" 2>&1)', source)
+        self.assertIn('$code = $LASTEXITCODE', source)
+        self.assertNotRegex(source, r'nvidiaSmi\.Source[^\n]*Select-Object -First')
+        self.assertIn('[switch]$PrepareOnly', source)
+        self.assertIn('[switch]$ResumePrepared', source)
+        self.assertIn('Invoke-FormalStage -Stage "Qualification"', source)
+        boundary = source.index('if ($PrepareOnly) {')
+        pilot = source.index('Invoke-FormalStage -Stage "Pilot"', boundary)
+        self.assertIn('return', source[boundary:pilot])
+        self.assertIn('READY_FOR_FORMAL', source)
+        self.assertIn('Prepare,Asset', source)
+        self.assertIn('qualificationSha256', source)
+
     def test_orchestrator_does_not_generate_another_dynamic_powershell_program(self) -> None:
         self.assertNotIn('[ScriptBlock]::Create', self.source)
         self.assertNotIn('$DriverScript', self.source)

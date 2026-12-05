@@ -168,7 +168,8 @@ $qualificationCase = @'
         Assert-CompletedStages -Session $session -Required @("Asset")
         Assert-SessionInvariant -Session $session | Out-Null
         Invoke-PreFormalQualificationSuite -Session $session
-        Add-CompletedStage -Session $session -Name "Qualification"
+        # Qualification is outside formal evidence and must not enter completedStages.
+        # qualification_result.json is the diagnostic completion record.
     }
 
     "Pilot" {
