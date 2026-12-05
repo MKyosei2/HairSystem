@@ -3311,74 +3311,10 @@
             N01UnbindCompute(m_context.Get());
         }
 
-        // Admission runs before any partial physics writes. Its synchronization cost
-        // remains inside the measured frame. No delayed counter is used here.
-        if (runtime.strictCapacityAdmission && runtime.faultKind == 0u)
-        {
-            LARGE_INTEGER guardStart = {}, guardEnd = {};
-            QueryPerformanceCounter(&guardStart);
-            if (!runtime.capacityGuardStaging)
-            {
-                D3D11_BUFFER_DESC desc = {};
-                runtime.counters.buffer->GetDesc(&desc);
-                desc.Usage = D3D11_USAGE_STAGING;
-                desc.BindFlags = 0u;
-                desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-                desc.MiscFlags = 0u;
-                desc.StructureByteStride = 0u;
-                if (FAILED(m_device->CreateBuffer(&desc, nullptr, &runtime.capacityGuardStaging)))
-                {
-                    SetFatalExperimentFailure(1521u, L"Capacity admission staging allocation failed.");
-                    return;
-                }
-            }
-            N01UnbindCompute(m_context.Get());
-            m_context->CopyResource(runtime.capacityGuardStaging.Get(), runtime.counters.buffer.Get());
-            D3D11_MAPPED_SUBRESOURCE mapped = {};
-            if (FAILED(m_context->Map(runtime.capacityGuardStaging.Get(), 0u, D3D11_MAP_READ, 0u, &mapped)))
-            {
-                SetFatalExperimentFailure(1522u, L"Capacity admission Map failed.");
-                return;
-            }
-            std::array<uint32_t, hairgpu::novelty01::kCounterCount> admission = {};
-            if (!mapped.pData)
-            {
-                m_context->Unmap(runtime.capacityGuardStaging.Get(), 0u);
-                SetFatalExperimentFailure(1523u, L"Capacity admission data missing.");
-                return;
-            }
-            std::memcpy(admission.data(), mapped.pData, sizeof(admission));
-            m_context->Unmap(runtime.capacityGuardStaging.Get(), 0u);
-            runtime.preSolveCountsValid = true;
-            runtime.preSolveDynamicCount = admission[hairgpu::novelty01::Counter_Dynamic];
-            runtime.preSolveRepairCount = admission[hairgpu::novelty01::Counter_Repair];
-            QueryPerformanceCounter(&guardEnd);
-            runtime.capacityGuardMs = static_cast<float>(guardEnd.QuadPart - guardStart.QuadPart) * 1000.0f /
-                static_cast<float>(m_qpcFrequency.QuadPart);
-            if (runtime.preSolveDynamicCount > runtime.payloadCapacity ||
-                runtime.preSolveDynamicCount > runtime.groupCount ||
-                runtime.preSolveRepairCount > runtime.groupCount - runtime.preSolveDynamicCount ||
-                admission[hairgpu::novelty01::Counter_Invalid] != 0u)
-            {
-                EndGpuPassTiming(GpuPassId::Compaction);
-                runtime.fullDynamicDecisionReasons |= 1u << 13u;
-                // The partial path has not altered live positions; switch safely.
-                const bool savedAudit = m_n01SuppressAppliedInputAudit;
-                m_n01SuppressAppliedInputAudit = true;
-                StepFullDynamic(dt);
-                m_n01SuppressAppliedInputAudit = savedAudit;
-                runtime.lastFrameUsedFullDynamic = true;
-                runtime.formalGroundTruthValidThisFrame = false;
-                runtime.forceAllFollowers = true;
-                runtime.recoveryProbeRemaining = 0u;
-                if (runtime.rebaseHistory) RefreshNovelty01BaselineHistory();
-                else { runtime.initialized = false; runtime.payloadReadIndex = 0u; }
-                ++m_noveltyTelemetry.fallbackCount;
-                ++m_noveltyTelemetry.physicsFallbackCount;
-                return;
-            }
-        }
-
+        // No CPU round trip here: compaction/remap/lifecycle update only
+        // metadata and payloads. Their dispatch/list bounds are GPU guarded.
+        // Strict admission reads the final counters once before root binding
+        // or any partial physics writes.
         runtime.payloadGeneration =
             (runtime.payloadReadIndex + 1u) %
             hairgpu::novelty01::kPayloadGenerationCount;
@@ -3438,13 +3374,28 @@
         N01UnbindCompute(m_context.Get());
         ExecuteNovelty01PostCompactionLifecycle();
 
-        // The count-only admission cannot detect fixed-slot rejection or
-        // owner publication failures. In the strict qualification arm,
-        // inspect the actual remap counters before any live physics writes.
+        // A single strict admission covers both counts and actual remap
+        // failures. Never advance live physics before this decision.
         if (runtime.strictCapacityAdmission && runtime.faultKind == 0u)
         {
             LARGE_INTEGER guardStart = {}, guardEnd = {};
             QueryPerformanceCounter(&guardStart);
+            if (!runtime.capacityGuardStaging)
+            {
+                D3D11_BUFFER_DESC desc = {};
+                runtime.counters.buffer->GetDesc(&desc);
+                desc.Usage = D3D11_USAGE_STAGING;
+                desc.BindFlags = 0u;
+                desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                desc.MiscFlags = 0u;
+                desc.StructureByteStride = 0u;
+                if (FAILED(m_device->CreateBuffer(&desc, nullptr, &runtime.capacityGuardStaging)))
+                {
+                    EndGpuPassTiming(GpuPassId::Compaction);
+                    SetFatalExperimentFailure(1521u, L"Capacity admission staging allocation failed.");
+                    return;
+                }
+            }
             N01UnbindCompute(m_context.Get());
             m_context->CopyResource(runtime.capacityGuardStaging.Get(), runtime.counters.buffer.Get());
             D3D11_MAPPED_SUBRESOURCE mapped = {};
@@ -3465,9 +3416,16 @@
             std::memcpy(postRemap.data(), mapped.pData, sizeof(postRemap));
             m_context->Unmap(runtime.capacityGuardStaging.Get(), 0u);
             QueryPerformanceCounter(&guardEnd);
-            runtime.capacityGuardMs += static_cast<float>(guardEnd.QuadPart - guardStart.QuadPart) * 1000.0f /
+            runtime.capacityGuardMs = static_cast<float>(guardEnd.QuadPart - guardStart.QuadPart) * 1000.0f /
                 static_cast<float>(m_qpcFrequency.QuadPart);
-            if (postRemap[hairgpu::novelty01::Counter_Fallback] != 0u ||
+            runtime.preSolveCountsValid = true;
+            runtime.preSolveDynamicCount = postRemap[hairgpu::novelty01::Counter_Dynamic];
+            runtime.preSolveRepairCount = postRemap[hairgpu::novelty01::Counter_Repair];
+            if (runtime.preSolveDynamicCount > runtime.payloadCapacity ||
+                runtime.preSolveDynamicCount > runtime.groupCount ||
+                runtime.preSolveRepairCount > runtime.groupCount - runtime.preSolveDynamicCount ||
+                postRemap[hairgpu::novelty01::Counter_Invalid] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_Fallback] != 0u ||
                 postRemap[hairgpu::novelty01::Counter_PayloadOverflow] != 0u ||
                 postRemap[hairgpu::novelty01::Counter_FullDynamicRequested] != 0u ||
                 postRemap[hairgpu::novelty01::Counter_DuplicatePayloadOwner] != 0u ||

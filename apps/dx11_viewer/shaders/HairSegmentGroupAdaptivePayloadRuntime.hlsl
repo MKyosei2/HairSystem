@@ -1774,7 +1774,7 @@ void N01RemapPayloadCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const uint compactedIndex = dispatchThreadId.x;
     const uint dynamicCount =
         N01Counters[N01_COUNTER_DYNAMIC];
-    if (compactedIndex >= dynamicCount)
+    if (compactedIndex >= min(dynamicCount, gGroupCount))
     {
         return;
     }
@@ -2041,10 +2041,9 @@ void N01ApplyStaticCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     N01PreviousPositions[core.endPointIndex] =
         float4(previousEnd, 1.0f);
 
-    core.state =
-        extension.rootTransformVersion != gRootTransformVersion
-        ? N01_STATE_STATIC_TRANSFORM
-        : N01_STATE_STATIC_REUSE;
+    // Transition application already stamped extension.rootTransformVersion.
+    // Preserve the classifier's static-transform state so downstream dirty
+    // propagation sees transformed guides instead of falsely clean reuse.
     core.dirtyFlags = 0u;
     extension.lastValidatedFrame = gFrameIndex;
     extension.rootTransformVersion = gRootTransformVersion;
@@ -4985,13 +4984,13 @@ void N01BuildIndirectArgumentsCS(
     uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     const uint dynamicCount =
-        N01ArgumentCounters[N01_COUNTER_DYNAMIC];
+        min(N01ArgumentCounters[N01_COUNTER_DYNAMIC], gGroupCount);
     const uint staticCount =
-        N01ArgumentCounters[N01_COUNTER_STATIC_REUSE];
+        min(N01ArgumentCounters[N01_COUNTER_STATIC_REUSE], gGroupCount);
     const uint repairCount =
-        N01ArgumentCounters[N01_COUNTER_REPAIR];
+        min(N01ArgumentCounters[N01_COUNTER_REPAIR], gGroupCount);
     const uint followerCount =
-        N01ArgumentCounters[N01_COUNTER_DIRTY_FOLLOWERS];
+        min(N01ArgumentCounters[N01_COUNTER_DIRTY_FOLLOWERS], gFollowerCount);
 
     N01DispatchArguments.Store3(
         0u,
@@ -5010,7 +5009,7 @@ void N01BuildIndirectArgumentsCS(
         uint3(
             N01DispatchGroupCount(
                 gSolverPhase == 1u
-                    ? N01ArgumentCounters[N01_COUNTER_DIRTY_RENDER_POINTS]
+                    ? min(N01ArgumentCounters[N01_COUNTER_DIRTY_RENDER_POINTS], gFollowerCount * gParticlesPerStrand)
                     : followerCount * gParticlesPerStrand,
                 256u),
             1u,
@@ -5024,25 +5023,27 @@ void N01BuildIndirectArgumentsCS(
 void N01MigrateCoreBuffersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     const uint index = dispatchThreadId.x;
+    // The migration pass writes telemetry through u3; read its count
+    // fields through the same UAV, never alias this resource at t0.
     const uint dynamicCount =
-        N01ArgumentCounters[N01_COUNTER_DYNAMIC];
+        min(N01ArgumentCountersOut[N01_COUNTER_DYNAMIC], gGroupCount);
     const uint staticCount =
-        N01ArgumentCounters[N01_COUNTER_STATIC_REUSE];
+        min(N01ArgumentCountersOut[N01_COUNTER_STATIC_REUSE], gGroupCount);
 
     if (index < dynamicCount)
     {
         const uint groupIndex =
             N01MigrationDynamicList[index];
-        N01MigratingDynamicCores[index] =
-            N01MigrationCores[groupIndex];
+        if (groupIndex < gGroupCount)
+            N01MigratingDynamicCores[index] = N01MigrationCores[groupIndex];
     }
 
     if (index < staticCount)
     {
         const uint groupIndex =
             N01MigrationStaticList[index];
-        N01MigratingStaticCores[index] =
-            N01MigrationCores[groupIndex];
+        if (groupIndex < gGroupCount)
+            N01MigratingStaticCores[index] = N01MigrationCores[groupIndex];
     }
 
     if (index == 0u)

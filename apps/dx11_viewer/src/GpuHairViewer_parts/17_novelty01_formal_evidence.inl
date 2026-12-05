@@ -286,7 +286,7 @@
         m_context->CSSetConstantBuffers(0u, 1u, &cb);
         ID3D11ShaderResourceView* srvs[4] =
         {
-            runtime.counters.srv.Get(),
+            nullptr, // counters are accessed only via u3 in this pass
             runtime.dynamicList.srv.Get(),
             runtime.staticList.srv.Get(),
             runtime.cores.srv.Get()

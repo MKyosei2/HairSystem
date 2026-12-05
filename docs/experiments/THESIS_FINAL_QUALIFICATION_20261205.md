@@ -204,3 +204,14 @@ Do not sum p95s, treat missing timings as zero, subtract CPU wait from GPU
 elapsed time, interpret estimated bytes as measured bandwidth, or infer
 causal effects from workload correlations. Require quality and input parity
 before comparing speed; no new measured performance claims are made here.
+
+The earlier two strict admission readbacks are now consolidated into one
+post-metadata/pre-physics check. Raw count bounds and remap/owner failure
+checks remain; indirect argument generation clamps list counts, remap bounds
+its compacted rank, and B4 migration bounds source indices. The migration
+comparison now reads counters through its existing UAV rather than binding
+the same resource simultaneously as SRV and UAV. Static application preserves
+the classifier's transform state (the transition pass already stamps root
+version), so follower dirty propagation cannot lose that reason. Fault
+injection remains separate. Revalidate capacity/owner fault cases and both
+P/B4 before using timings; synchronization cost is still counted in the frame.

@@ -89,8 +89,23 @@ class SSCorrectness(unittest.TestCase):
                       "Counter_PayloadVersionMismatch", "Counter_InvalidPayloadIndex",
                       "Counter_DispatchMismatch", "StepFullDynamic(dt)", "return;"):
             self.assertIn(check, guard)
-        self.assertIn("runtime.capacityGuardMs +=", guard)
+        self.assertIn("runtime.capacityGuardMs =", guard)
+        self.assertIn("runtime.preSolveDynamicCount > runtime.payloadCapacity", guard)
+        self.assertIn("Counter_Invalid", guard)
+        self.assertEqual(HOST.count("Map(runtime.capacityGuardStaging.Get()"), 1)
+        self.assertIn("min(dynamicCount, gGroupCount)", section("N01RemapPayloadCS", "N01ApplyStaticCS"))
         self.assertIn("runtime.strictCapacityAdmission && runtime.faultKind == 0u", guard)
+
+    def test_migration_counters_have_single_binding(self):
+        body = SHADER.split("void N01MigrateCoreBuffersCS(",1)[1].split("#endif // mode 10",1)[0]
+        self.assertNotIn("N01ArgumentCounters[",body)
+        self.assertIn("N01ArgumentCountersOut[N01_COUNTER_DYNAMIC]",body)
+        self.assertIn("groupIndex < gGroupCount",body)
+
+    def test_static_transform_survives_application(self):
+        body = section("N01ApplyStaticCS","N01RepairCS")
+        self.assertNotIn("extension.rootTransformVersion != gRootTransformVersion",body)
+        self.assertIn("core.dirtyFlags = 0u",body)
 
     def test_generation_reset_and_fixed_slot_ablation(self):
         self.assertGreaterEqual(HOST.count("runtime.zeroPayloadOwners.data(), 0u, 0u"), 2)
