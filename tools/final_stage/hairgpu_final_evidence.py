@@ -283,7 +283,7 @@ def verify_manifest(case_dir,case_id,result):
             value = identity.get(key)
             if not isinstance(value,str) or len(value)!=(40 if key=="commit" else 64) or any(c not in "0123456789abcdef" for c in value.lower()):
                 raise ValueError("invalid source identity: "+key)
-        for name in (case_id+"_novelty01.jsonl",case_id+"_n01_buffers.csv",case_id+"_render_cache_stats.json","guide_trajectory.bin","follower_trajectory.bin","applied_input_audit.csv","final_runtime_controls.json","render_lod.csv"):
+        for name in (case_id+"_novelty01.jsonl",case_id+"_n01_buffers.csv",case_id+"_render_cache_stats.json","guide_trajectory.bin","follower_trajectory.bin","certificate_classification.bin","applied_input_audit.csv","final_runtime_controls.json","render_lod.csv"):
             if (case_dir/name).is_file() and name not in seen:
                 raise ValueError("unbound primary evidence: "+name)
     return identity
@@ -343,6 +343,7 @@ def analyze(root):
                 record["runtime_controls"] = case.get("n01_runtime_controls")
                 record["quality_gate_passed"] = (result.get("result") or {}).get("qualityGatePassed")
                 record["trajectory_path"] = str(case_dir/"guide_trajectory.bin") if (case_dir/"guide_trajectory.bin").is_file() else None
+                record["certificate_path"] = str(case_dir/"certificate_classification.bin") if (case_dir/"certificate_classification.bin").is_file() else None
                 record["follower_trajectory_path"] = str(case_dir/"follower_trajectory.bin") if (case_dir/"follower_trajectory.bin").is_file() else None
                 record["workload"] = {k:case.get(k) for k in ("guide_strand_count","follower_strand_count","display_strand_count","particles_per_guide","exploratory_generation")}
                 frames = read_frames(case_dir / (case_id + "_frames.csv"), int(case["measurement_frames"]))
@@ -402,6 +403,16 @@ def analyze(root):
                         from hairgpu_guide_trajectory import compare
                         traj = compare(p["trajectory_path"],other["trajectory_path"],p["performance"]["first"],p["performance"]["stop"])
                         trajectory={"proposal":p["case"],"reference":other["case"],"arm":p["arm"],"seed":key[1],"scenario":key[0],"status":"INCONCLUSIVE" if traj["invalid_points"] else "OBSERVED",**traj}
+                        if p.get("certificate_path"):
+                            try:
+                                from hairgpu_guide_trajectory import audit_static_classification
+                                trajectory["certificate_audit"] = audit_static_classification(
+                                    p["trajectory_path"], other["trajectory_path"], p["certificate_path"],
+                                    p["performance"]["first"], p["performance"]["stop"])
+                            except (ValueError, OSError, KeyError, TypeError) as exc:
+                                trajectory["certificate_audit"] = {"status":"INCONCLUSIVE","reason":str(exc)}
+                        else:
+                            trajectory["certificate_audit"] = {"status":"INCONCLUSIVE","reason":"classification evidence absent"}
                         if p.get("follower_trajectory_path") and other.get("follower_trajectory_path"):
                             try:
                                 n=other["novelty"]

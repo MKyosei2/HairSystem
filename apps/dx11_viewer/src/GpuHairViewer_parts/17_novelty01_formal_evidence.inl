@@ -534,6 +534,61 @@
             SetFatalExperimentFailure(1529u, L"Guide trajectory output failed.");
             return;
         }
+        // The group flags are the final classification/compaction input,
+        // not the post-watchdog state. Capture only for a real partial frame.
+        // Full-dynamic samples have no valid per-group reuse classification.
+        const auto auditPath = dir / L"certificate_classification.bin";
+        if (!runtime->trajectoryStarted && std::filesystem::exists(auditPath))
+        {
+            SetFatalExperimentFailure(1527u, L"Certificate audit requires a fresh directory.");
+            return;
+        }
+        const uint32_t groups = runtime->groupCount;
+        const uint32_t partial = runtime->lastFrameUsedFullDynamic ? 0u : 1u;
+        const uint32_t auditHeader[4] = {0x43455231u, m_globalFrameIndex, groups, partial};
+        std::ofstream audit(auditPath, std::ios::binary | std::ios::app);
+        audit.write(reinterpret_cast<const char*>(auditHeader), sizeof(auditHeader));
+        if (partial != 0u)
+        {
+            D3D11_BUFFER_DESC sourceDesc = {};
+            runtime->flags.buffer->GetDesc(&sourceDesc);
+            if (groups == 0u || static_cast<uint64_t>(groups)*16u != sourceDesc.ByteWidth)
+            {
+                SetFatalExperimentFailure(1525u, L"Invalid certificate classification layout.");
+                return;
+            }
+            if (!runtime->certificateAuditStaging)
+            {
+                D3D11_BUFFER_DESC desc = {};
+                desc.ByteWidth = sourceDesc.ByteWidth;
+                desc.Usage = D3D11_USAGE_STAGING;
+                desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                if (FAILED(m_device->CreateBuffer(&desc, nullptr, &runtime->certificateAuditStaging)))
+                {
+                    SetFatalExperimentFailure(1526u, L"Certificate audit staging creation failed.");
+                    return;
+                }
+            }
+            N01UnbindCompute(m_context.Get());
+            m_context->CopyResource(runtime->certificateAuditStaging.Get(), runtime->flags.buffer.Get());
+            D3D11_MAPPED_SUBRESOURCE mapped = {};
+            if (FAILED(m_context->Map(runtime->certificateAuditStaging.Get(), 0u, D3D11_MAP_READ, 0u, &mapped)))
+            {
+                SetFatalExperimentFailure(1528u, L"Certificate classification readback failed.");
+                return;
+            }
+            if (mapped.pData)
+                audit.write(static_cast<const char*>(mapped.pData), sourceDesc.ByteWidth);
+            else
+                audit.setstate(std::ios::failbit);
+            m_context->Unmap(runtime->certificateAuditStaging.Get(), 0u);
+        }
+        audit.flush();
+        if (!audit)
+        {
+            SetFatalExperimentFailure(1529u, L"Certificate classification output failed.");
+            return;
+        }
         runtime->trajectoryStarted = true;
         if (!runtime->captureFollowerTrajectory) return;
 

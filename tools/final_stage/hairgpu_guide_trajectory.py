@@ -99,3 +99,79 @@ def compare(left, reference, first, stop, dt=1/60):
             "position_max_mm":max((r["position_max_mm"] for r in rows if r["position_max_mm"] is not None),default=None),
             "velocity_max_mm_per_s":max((r["velocity_max_mm_per_s"] for r in rows if r["velocity_max_mm_per_s"] is not None),default=None),
             "scope":"Independent trajectories sampled every 120 frames; not analytic ground truth."}
+
+
+CERT_HEADER = struct.Struct("<4I")
+
+def classification_snapshots(path):
+    with Path(path).open("rb") as stream:
+        last = -1
+        while True:
+            data = stream.read(CERT_HEADER.size)
+            if not data:
+                return
+            if len(data) != CERT_HEADER.size:
+                raise ValueError("truncated certificate header")
+            magic, frame, groups, partial = CERT_HEADER.unpack(data)
+            if magic != 0x43455231 or frame <= last or not 0 < groups <= 16_000_000 or partial not in (0,1):
+                raise ValueError("invalid classification identity")
+            last = frame
+            flags = array.array("I")
+            if partial:
+                raw = stream.read(groups * 16)
+                if len(raw) != groups * 16:
+                    raise ValueError("truncated group flags")
+                flags.frombytes(raw)
+                if sys.byteorder != "little":
+                    flags.byteswap()
+                if flags.itemsize != 4:
+                    raise ValueError("unsupported uint representation")
+            yield frame, groups, partial, flags
+
+def audit_static_classification(left, reference, classification, first, stop, threshold_mm=0.5):
+    """Independent sampled trajectory disagreement, not a one-step oracle.
+    Each flag belongs to the actual pre-solve classification. A mismatch
+    may reflect accumulated differences, not a causal missed update.
+    """
+    if not 0 <= first < stop or not math.isfinite(threshold_mm) or threshold_mm <= 0:
+        raise ValueError("invalid certificate audit criteria")
+    frames, partial_frames, static, invalid, excessive = [], 0, 0, 0, 0
+    maximum = None
+    for a,b,c in zip_longest(snapshots(left), snapshots(reference), classification_snapshots(classification)):
+        if a is None or b is None or c is None or a[0] != b[0] or a[0][0] != c[0]:
+            raise ValueError("classification/trajectory frame mismatch")
+        frame,count,particles,guides = a[0]
+        if c[1] != guides*(particles-1):
+            raise ValueError("classification group count mismatch")
+        if not first <= frame < stop:
+            continue
+        frames.append(frame)
+        if not c[2]:
+            continue
+        partial_frames += 1
+        p,q = a[1][0],b[1][0]
+        for i in range(c[1]):
+            dyn,reuse,repair,bad = c[3][4*i:4*i+4]
+            if any(v not in (0,1) for v in (dyn,reuse,repair,bad)) or dyn+reuse+repair != 1 or bad > repair:
+                raise ValueError("invalid classification flags")
+            if not reuse:
+                continue
+            static += 1
+            guide,segment = divmod(i,particles-1)
+            start = guide*particles+segment
+            indices = (4*start,4*(start+1))
+            if not all(math.isfinite(v[k+j]) for v in (p,q) for k in indices for j in range(3)):
+                invalid += 1
+                continue
+            error = max(math.dist(p[k:k+3],q[k:k+3])*1000 for k in indices)
+            maximum = error if maximum is None else max(maximum,error)
+            excessive += error > threshold_mm
+    if not frames or frames != [f for f in range(first,stop) if f%INTERVAL==0]:
+        raise ValueError("classification coverage mismatch")
+    valid = static-invalid
+    return {"status":"INCONCLUSIVE" if invalid or not valid else ("NOT_SUPPORTED" if excessive else "SUPPORTED"),
+            "sample_frames":len(frames),"partial_sample_frames":partial_frames,
+            "static_group_samples":static,"invalid_static_samples":invalid,
+            "static_error_exceedances":excessive,"static_error_exceedance_ratio":excessive/valid if valid else None,
+            "max_static_endpoint_error_mm":maximum,"threshold_mm":threshold_mm,
+            "scope":"sampled pre-solve static classifications joined to independent full-update trajectory; not causal false-negative rate or all-frame proof"}

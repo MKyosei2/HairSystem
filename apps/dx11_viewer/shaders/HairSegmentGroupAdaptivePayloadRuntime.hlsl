@@ -1959,6 +1959,11 @@ void N01ApplyStaticCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01StaticListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     SegmentGroupCore core = N01Cores[groupIndex];
     CoreExtension extension = N01Extensions[groupIndex];
     const StaticCache cache = N01Caches[groupIndex];
@@ -2347,6 +2352,11 @@ void N01ShadowValidateCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01StaticListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     if ((groupIndex & 63u) != (gFrameIndex & 63u))
     {
         return;
@@ -2513,7 +2523,11 @@ float N01SampleSdfNearest(int x, int y, int z)
     x = clamp(x, 0, int(gSdfResolution.x) - 1);
     y = clamp(y, 0, int(gSdfResolution.y) - 1);
     z = clamp(z, 0, int(gSdfResolution.z) - 1);
-    return N01SdfValues[N01SdfIndex((uint)x, (uint)y, (uint)z)];
+    const uint index = N01SdfIndex((uint)x, (uint)y, (uint)z);
+    uint count, stride;
+    N01SdfValues.GetDimensions(count, stride);
+    if (index >= min(count, gSdfValueCount)) return 1.0e9f;
+    return N01SdfValues[index];
 }
 
 float N01SampleSdfTrilinear(float3 p)
@@ -2990,6 +3004,11 @@ void N01IntegrateDynamicCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     SegmentGroupCore core = N01Cores[groupIndex];
     if (core.state != N01_STATE_DYNAMIC &&
         core.state != N01_STATE_FORCED_DYNAMIC &&
@@ -3085,6 +3104,11 @@ void N01DistanceConstraintCS(
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     SegmentGroupCore core = N01Cores[groupIndex];
     if (core.state != N01_STATE_DYNAMIC &&
         core.state != N01_STATE_FORCED_DYNAMIC &&
@@ -3155,6 +3179,11 @@ void N01BendConstraintCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     const SegmentGroupCore core = N01Cores[groupIndex];
     if (core.state != N01_STATE_DYNAMIC &&
         core.state != N01_STATE_FORCED_DYNAMIC &&
@@ -3165,6 +3194,7 @@ void N01BendConstraintCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const CoreExtension extension = N01Extensions[groupIndex];
     const uint payloadIndex = extension.payloadIndex;
     if (core.childGroupIndex == N01_INVALID ||
+        core.childGroupIndex >= gGroupCount ||
         (core.localGroupIndex % 3u) != (gSolverPhase % 3u))
     {
         return;
@@ -3240,6 +3270,11 @@ void N01CollisionCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     const SegmentGroupCore core = N01Cores[groupIndex];
     if (core.state != N01_STATE_DYNAMIC &&
         core.state != N01_STATE_FORCED_DYNAMIC &&
@@ -3342,6 +3377,11 @@ void N01SelfCollisionCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     const SegmentGroupCore core = N01Cores[groupIndex];
     if (core.state != N01_STATE_DYNAMIC &&
         core.state != N01_STATE_FORCED_DYNAMIC &&
@@ -3384,6 +3424,11 @@ void N01SelfCollisionCS(uint3 dispatchThreadId : SV_DispatchThreadID)
                 [loop]
                 while (other != N01_INVALID && guard < 128u)
                 {
+                    if (other >= gGuideCount * gParticlesPerStrand)
+                    {
+                        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+                        break;
+                    }
                     const uint otherStrand =
                         other / gParticlesPerStrand;
                     const uint otherLocal =
@@ -3442,6 +3487,11 @@ void N01VelocityRecoveryCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     const SegmentGroupCore core = N01Cores[groupIndex];
     if (core.state != N01_STATE_DYNAMIC &&
         core.state != N01_STATE_FORCED_DYNAMIC &&
@@ -3671,6 +3721,7 @@ bool N01UpdateFollowerPoint(uint pointDispatchIndex)
         const uint totalPointCount = followerDirtyCount * gParticlesPerStrand;
         if (pointDispatchIndex >= totalPointCount) return false;
         const uint dirtyFollowerIndex = pointDispatchIndex / gParticlesPerStrand;
+        if (dirtyFollowerIndex >= gFollowerCount) return false;
         localPointIndex = pointDispatchIndex % gParticlesPerStrand;
         strandIndex = N01FollowerList[dirtyFollowerIndex];
     }
@@ -3708,6 +3759,17 @@ bool N01UpdateFollowerPoint(uint pointDispatchIndex)
         strandStart + localPointIndex;
     const uint guidePointIndex =
         guideStart + localPointIndex;
+    uint currentCount, currentStride, previousCount, previousStride, restCount, restStride;
+    N01Positions.GetDimensions(currentCount, currentStride);
+    N01PreviousPositions.GetDimensions(previousCount, previousStride);
+    N01RestPositions.GetDimensions(restCount, restStride);
+    const uint limit = min(currentCount, min(previousCount, restCount));
+    if (pointIndex >= limit || guidePointIndex >= limit ||
+        strandStart >= limit || guideStart >= limit)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return false;
+    }
 
     const float3 followerRoot =
         N01Positions[strandStart].xyz;

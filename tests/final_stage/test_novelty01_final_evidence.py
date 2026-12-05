@@ -3,9 +3,11 @@ import importlib.util
 import json
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/final_stage"))
 
 
 def module(name):
@@ -83,6 +85,23 @@ class FinalEvidenceTests(unittest.TestCase):
             b.write_bytes(header+zero)
             with self.assertRaises(ValueError):
                 guide.compare(a,b,120,121)
+
+    def test_independent_static_classification_audit(self):
+        import struct
+        guide = module("hairgpu_guide_trajectory")
+        with tempfile.TemporaryDirectory() as tmp:
+            a,b,c = [Path(tmp)/name for name in ("p.bin","q.bin","flags.bin")]
+            header = guide.HEADER.pack(guide.MAGIC,120,2,2,1)
+            p = struct.pack("<8f",0,0,0,1,.001,0,0,1)
+            q = struct.pack("<8f",0,0,0,1,0,0,0,1)
+            a.write_bytes(header+p+p)
+            b.write_bytes(header+q+q)
+            c.write_bytes(guide.CERT_HEADER.pack(0x43455231,120,1,1)+struct.pack("<4I",0,1,0,0))
+            result = guide.audit_static_classification(a,b,c,120,121)
+            self.assertEqual(result["status"], "NOT_SUPPORTED")
+            self.assertEqual(result["static_error_exceedances"], 1)
+            c.write_bytes(guide.CERT_HEADER.pack(0x43455231,120,1,0))
+            self.assertEqual(guide.audit_static_classification(a,b,c,120,121)["status"], "INCONCLUSIVE")
 
     def test_mixed_source_seeds_are_not_pooled(self):
         common = dict(arm="a", profile="performance", scenario="S01", control="B0")

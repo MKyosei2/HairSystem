@@ -143,3 +143,16 @@ source identities across seeds and known applied-input mismatches; invalid
 trajectory samples are inconclusive. Sampled RMSE first/last values and the
 descriptive slope per 1000 frames help inspect long-term drift (not a proof of
 continuous error bounds or a substitute for a soak run).
+
+## Independent sampled certificate audit
+
+Quality trajectory runs now capture the actual pre-solve group flag buffer
+alongside Guide snapshots; full-dynamic frames are explicitly marked and do
+not contribute static samples. The manifest binds the classification artifact.
+The analysis joins identical frames and compares both endpoints of each
+classified-static group against the independent A12 trajectory. It reports
+coverage, invalid samples, maximum discrepancy and threshold exceedances.
+This is sampled accumulated trajectory disagreement, not causal false-negative
+rate, and cannot establish all-frame zero missed updates. Additional list,
+child, SDF, linked-list and follower point bounds checks were added to the
+SG-APT shader. Other shaders and GPU synchronization still require validation.

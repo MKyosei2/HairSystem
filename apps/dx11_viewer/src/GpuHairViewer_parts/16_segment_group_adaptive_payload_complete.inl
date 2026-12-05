@@ -480,6 +480,7 @@
         Microsoft::WRL::ComPtr<ID3D11Buffer> followerTrajectoryStaging;
         bool trajectoryStarted = false;
         Microsoft::WRL::ComPtr<ID3D11Buffer> trajectoryStaging;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> certificateAuditStaging;
         bool strictCapacityAdmission = false;
         bool preSolveCountsValid = false;
         uint32_t preSolveDynamicCount = 0u;

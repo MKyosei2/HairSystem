@@ -44,6 +44,13 @@ class SSCorrectness(unittest.TestCase):
         body = section("N01BuildGuideDirtyRangesCS", "N01PropagateFollowerRenderRangesCS")
         self.assertIn("(core.flags & N01_CORE_BASELINE_FALLBACK) != 0u", body)
 
+    def test_compacted_indices_checked_before_core_reads(self):
+        import re
+        for m in re.finditer(r"const uint groupIndex = N01(?:Dynamic|Static|Repair)ListIn\[compactedIndex\];", SHADER):
+            self.assertIn("if (groupIndex >= gGroupCount)", SHADER[m.end():m.end()+100])
+        self.assertIn("core.childGroupIndex >= gGroupCount", SHADER)
+        self.assertIn("index >= min(count, gSdfValueCount)", SHADER)
+
     def test_static_boundary_drift_invalidates_certificate(self):
         body = section("N01UpdateCacheCS", "N01ShadowValidateCS")
         guard = body.split("const float boundaryDriftMm", 1)[1].split("if (core.state == N01_STATE_INVALID)", 1)[0]
