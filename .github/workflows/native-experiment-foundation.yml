@@ -26,6 +26,18 @@ jobs:
           $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
           & $exe --self-test
           if ($LASTEXITCODE -ne 0) { throw "Foundation self-test failed: $LASTEXITCODE" }
+      - name: C++ execution admission regression (no policy changes)
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $out = Join-Path $env:RUNNER_TEMP ('execution_admission_' + [guid]::NewGuid().ToString('N') + '.json')
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $exe --execution-admission-self-test $out
+          if ($LASTEXITCODE -ne 0) { throw 'Execution admission regression failed' }
+          $result = Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($result.status -ne 'PASS' -or $result.passed -ne 30 -or $result.failed -ne 0 -or $result.total -ne 30 -or $result.formalEvidence -ne $false -or $result.machinePolicyApprovalCertified -ne $false) { throw 'Invalid admission regression result' }
+          if (@($result.tests | Where-Object { $_.mode -eq 'LOCAL_INTEGRATION' }).Count -ne 12 -or @($result.tests | Where-Object { $_.mode -eq 'SIMULATED_UNIT' }).Count -ne 18) { throw 'Admission fixture coverage mismatch' }
       - name: Native preparation and migration entry contracts without interpreter
         shell: powershell
         run: |

@@ -11,6 +11,16 @@ if(-not [IO.File]::Exists($exe)){throw 'Native experiment executable missing.'}
 [void](Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--self-test') -Label 'Native self-test' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 300)
 [void](Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--source-contract-tests',$Repo) -Label 'Native source contract' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 300)
 [void](Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--native-formal-plan-self-test',$Repo) -Label 'Native formal matrix plan' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 300)
+$admissionReport = Join-Path $EvidenceRoot ('execution_admission_'+[guid]::NewGuid().ToString('N')+'.json')
+[void](Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--execution-admission-self-test',$admissionReport) -Label 'Native execution admission regression' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 120)
+$admission = Get-Content -LiteralPath $admissionReport -Raw -Encoding UTF8 | ConvertFrom-Json
+if($admission.status -ne 'PASS' -or $admission.total -ne 30 -or $admission.passed -ne 30 -or $admission.failed -ne 0 -or $admission.formalEvidence -ne $false -or $admission.machinePolicyApprovalCertified -ne $false){throw 'Native execution admission regression result mismatch.'}
+# CI can use an unsigned local build. Formal preparation separately pins the
+# expected signer before entering this script; signed images get native trust verification.
+$signature = Get-AuthenticodeSignature -LiteralPath $exe
+if($signature.Status -eq 'Valid' -and $null -ne $signature.SignerCertificate){
+    [void](Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--execution-admission-check-signature',$exe,$signature.SignerCertificate.Thumbprint) -Label 'Native cache-only signature verification' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 120)
+}
 foreach($revision in @('7030','7031','7032')){
     $path=Join-Path $Repo ("docs\experiments\NOVELTY01_FORMAL_CONTRACT_{0}.json" -f $revision)
     $contract=Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
