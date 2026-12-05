@@ -89,17 +89,10 @@ function Replace-RegexOnce {
 }
 
 function Invoke-7030PythonContractChecks {
-    $py = Get-Command py.exe -ErrorAction SilentlyContinue
-    $filePath = $null
-    $prefix = @()
-    if ($null -ne $py) {
-        $filePath = $py.Source
-        $prefix = @("-3")
-    }
-    else {
-        $python = Get-Command python.exe -ErrorAction Stop
-        $filePath = $python.Source
-    }
+    . (Join-Path $Repo "tools\final_stage\Resolve-LegacyPython.ps1")
+    $resolvedPython = Resolve-HairSystemLegacyPython
+    $filePath = $resolvedPython.FilePath
+    $prefix = @($resolvedPython.Prefix)
 
     foreach ($target in @($Matrix7030, $Test7030)) {
         & $filePath @($prefix + @("-m", "py_compile", $target))

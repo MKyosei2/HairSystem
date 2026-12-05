@@ -45,7 +45,7 @@ Json formalGuardAudit(const fs::path& session,const std::string& revision){
             for(auto x:v.array){if(x.kind!=Json::Kind::Object)throw std::runtime_error("Invalid violation row");x.object["path"]=path(p);violations.push_back(x);}
             // Old guard records may omit exit codes, but any recorded nonzero
             // exit must not be accepted, even if the status was edited to PASS.
-            for(auto key:{"nativeExitCode","effectiveExitCode"})if(j.object.count(key)&&!number(j,key,0))failures.push_back(Json::record({{"path",path(p)},{"status",Json::string("FAIL")},{"failureReason",Json::string(std::string("Nonzero ")+key)}}));
+            for(auto key:{"viewerExitCode","nativeExitCode","effectiveExitCode"})if(j.object.count(key)&&!number(j,key,0))failures.push_back(Json::record({{"path",path(p)},{"status",Json::string("FAIL")},{"failureReason",Json::string(std::string("Nonzero ")+key)}}));
         }catch(const std::exception& e){parseFailures.push_back(Json::record({{"path",path(p)},{"error",Json::string(e.what())}}));}
     }
     auto ok=valid==90&&passed==90&&revisionCount==90&&parseFailures.empty()&&violations.empty()&&failures.empty();
@@ -137,9 +137,49 @@ void formalEvidenceSelfTest(){
         auto j=parseJson(R"({"status":"PASS","formalRevision":"70.32","guardRevision":"fixed-client-window-guard-v2","nativeExitCode":0,"effectiveExitCode":0,"violations":[]})");
         for(unsigned i=0;i<90;++i){auto d=root/std::to_wstring(i);fs::create_directory(d);writeNewJson(d/L"formal_window_guard_7032.json",j);}
         need(eq(formalGuardAudit(root,"70.32"),"status","PASS"));auto p=root/L"0/formal_window_guard_7032.json";fs::remove(p);need(eq(formalGuardAudit(root,"70.32"),"status","FAIL"));
-        j.object["nativeExitCode"]=Json::number(92);writeNewJson(p,j);need(eq(formalGuardAudit(root,"70.32"),"status","FAIL"));
-        fs::remove(p);j.object["nativeExitCode"]=Json::number(0);j.object["violations"]=Json::list({parseJson(R"({"reason":"client-area-changed"})")});writeNewJson(p,j);need(eq(formalGuardAudit(root,"70.32"),"status","FAIL"));
+        j.object["viewerExitCode"]=Json::number(92);writeNewJson(p,j);need(eq(formalGuardAudit(root,"70.32"),"status","FAIL"));
+        fs::remove(p);j.object["viewerExitCode"]=Json::number(0);j.object["violations"]=Json::list({parseJson(R"({"reason":"client-area-changed"})")});writeNewJson(p,j);need(eq(formalGuardAudit(root,"70.32"),"status","FAIL"));
         fs::remove(p);writeNewFile(p,"{");need(eq(formalGuardAudit(root,"70.32"),"status","FAIL"));
+        // A self-contained synthetic fixture: exercises original report/gate layout
+        // and pair counting. It is not measured evidence; it is removed below.
+        auto session=root/L"fixture";fs::create_directories(session/L"integrity");fs::create_directories(session/L"asset");fs::create_directories(session/L"environment");
+        auto viewer=session/L"fixture-viewer.bin";writeNewFile(viewer,"synthetic test, not an executable");
+        auto viewerHash=sha256File(viewer),commit=std::string(40,'a'),thumb=std::string(40,'b');
+        auto sign=parseJson(R"({"status":"PASS","signatureStatus":"Valid","nativeSelfTest":"PASS","shaderSelfTest":"PASS","applicationControlExecutionProbe":"PASS","hashRecordedAfterSigning":true})");
+        sign.object["viewerSha256"]=Json::string(viewerHash);sign.object["signerThumbprint"]=Json::string(thumb);
+        writeNewJson(session/L"integrity/formal_signing.json",sign);
+        writeNewJson(session/L"integrity/branch_integrity_result.json",parseJson(R"({"status":"PASS","branchesUnchanged":true})"));
+        writeNewJson(session/L"environment/hardware_profile.json",parseJson(R"({"status":"READY"})"));
+        writeNewJson(session/L"asset/frozen_asset_manifest.json",parseJson(R"({"freezeStatus":"FROZEN","generation":{"displayStrandCount":100000,"primaryGuideStrandCount":4000,"followersPerGuide":24,"particlesPerGuide":128,"solverIterations":6,"groupsPerBlock":32}})"));
+        auto manifest=parseJson(R"({"sessionId":"SYNTHETIC_CI_ONLY","branch":"main","formalRevision":"70.32","sameBinary":true,"sameCommit":true,"seedAlgorithm":"sha256-scenario-physical-input-v2","seeds":[1],"repetitions":1,"samplingPolicy":"paired-thesis-90-v1","comparisonLabels":{"B0":"PRE-NOVELTY BASELINE","P":"POST-NOVELTY SG-APT"},"viewerSigningRequired":true,"viewerSignatureStatus":"Valid","viewerExecutionPolicyProbe":"PASS","completedStages":["Prepare","Asset","Pilot","Quality","Performance","Determinism","Soak","Report","VerifyBranches"]})");
+        for(auto kv:std::map<std::string,std::string>{{"formalCommit",commit},{"viewerPath",utf8(viewer.wstring())},{"viewerSha256",viewerHash},{"viewerSignatureThumbprint",thumb},{"signingEvidenceSha256",sha256File(session/L"integrity/formal_signing.json")},{"assetManifestSha256",sha256File(session/L"asset/frozen_asset_manifest.json")},{"hardwareProfileSha256",sha256File(session/L"environment/hardware_profile.json")}})manifest.object[kv.first]=Json::string(kv.second);
+        writeNewJson(session/L"formal_session.json",manifest);
+        auto goodGuard=parseJson(R"({"status":"PASS","formalRevision":"70.32","guardRevision":"fixed-client-window-guard-v2","viewerExitCode":0,"violations":[]})");
+        unsigned run=0;
+        for(auto kv:std::map<std::string,unsigned>{{"pilot",10},{"formal",36},{"performance",36},{"determinism",4},{"soak",4}}){
+            auto dir=session/wide(kv.first);fs::create_directory(dir);std::vector<Json> rows;
+            for(unsigned i=0;i<kv.second/2;++i)for(std::string variant:{"B0","P"}){
+                auto id=kv.first+"_"+std::to_string(i)+"_"+variant;auto caseDir=dir/wide(id);fs::create_directory(caseDir);
+                auto hash=sha256Bytes(kv.first+std::to_string(i));
+                auto row=Json::record({{"caseId",Json::string(id)},{"variant",Json::string(variant)},{"scenario",Json::string("S"+std::to_string(i+1))},{"seed",Json::number(1)},{"repetition",Json::number(1)},{"runOrder",Json::number(++run)},{"ok",Json::boolean(true)},{"scenarioInputSha256",Json::string(hash)},{"physicalScenarioInputSha256",Json::string(hash)}});
+                if(variant=="B0")row.object["independentBaselineEvidence"]=parseJson(R"({"baselineContractComplete":true})");
+                else row.object["result"]=parseJson(R"({"issues":[{"severity":"quality","code":"E_SYNTHETIC_NONFATAL"}]})");
+                rows.push_back(row);
+                writeNewFile(caseDir/(wide(id)+L"_frames.csv"),variant=="B0"?"frameMilliseconds,gpuHairMilliseconds\n20,10\n22,12\n":"frameMilliseconds,gpuHairMilliseconds\n10,5\n12,7\n");
+                writeNewJson(caseDir/L"formal_window_guard_7032.json",goodGuard);
+            }
+            writeNewJson(dir/L"novelty01_matrix_summary.json",Json::record({{"profile",Json::string(kv.first)},{"passed",Json::boolean(true)},{"runCount",Json::number(rows.size())},{"results",Json::list(rows)}}));
+        }
+        need(formalStatisticalReport(session,"70.32")==0);
+        auto report=read(session/L"report/thesis_statistical_report.json");
+        need(number(report,"caseCount",90)&&number(report,"pairedCaseCount",45)&&number(field(report,"outcomes"),"qualityOutcomeIssueCount",45));
+        auto pair=field(report,"pairedRows").array.at(0);
+        need(str(pair,"frameMillisecondsB0Median")=="21"&&str(pair,"frameMillisecondsPMedian")=="11");
+        need(formalFinalGate(session,"70.32")==0);
+        need(eq(read(session/L"integrity/final_gate.json"),"status","PASS"));
+        fs::remove(session/L"integrity/final_gate.json");
+        fs::remove(viewer);writeNewFile(viewer,"tampered");
+        need(formalFinalGate(session,"70.32")!=0&&eq(read(session/L"integrity/final_gate.json"),"status","FAIL"));
     }catch(...){std::error_code ec;fs::remove_all(root,ec);throw;}fs::remove_all(root);
 }
 }

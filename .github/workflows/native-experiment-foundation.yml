@@ -218,3 +218,15 @@ jobs:
                           stable={k:v for k,v in row.items() if k!="settings_hash"}
                           length=16
                       assert row["settings_hash"]==hashlib.sha256(json.dumps(stable,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()[:length]
+      - name: Validate remaining legacy source bindings
+        shell: powershell
+        run: |
+          . .\tools\final_stage\Resolve-LegacyPython.ps1
+          $resolved = Resolve-HairSystemLegacyPython
+          if (@($resolved.Prefix).Count -ne 0) { throw "Interpreter retained launcher-only arguments" }
+          foreach ($name in @('test_thesis_formal_experiment_contract.py','test_thesis_formal_experiment_contract_7030.py','test_thesis_formal_experiment_contract_7031.py','test_thesis_formal_experiment_contract_7032.py')) {
+            & $resolved.FilePath -m unittest discover -s tests/final_stage -p $name -v
+            if ($LASTEXITCODE -ne 0) { throw "Legacy source binding regression failed: $name" }
+          }
+          & .\tools\final_stage\Run_Thesis_B0_P_Formal_7032.ps1 -Stage Asset -Repo "$PWD" -OutputRoot (Join-Path $env:RUNNER_TEMP 'NativeFormalTransform') -ValidateTransformOnly
+          if ($LASTEXITCODE -ne 0) { throw "70.32 transformation regression" }

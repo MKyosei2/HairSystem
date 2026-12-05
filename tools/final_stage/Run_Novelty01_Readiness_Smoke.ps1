@@ -85,12 +85,8 @@ function Get-MSBuildPath {
 }
 
 function Get-PythonCommand {
-    $py = Get-Command py.exe -ErrorAction SilentlyContinue
-    if ($null -ne $py) {
-        return [PSCustomObject]@{ FilePath = $py.Source; Prefix = @("-3") }
-    }
-    $python = Get-Command python.exe -ErrorAction Stop
-    return [PSCustomObject]@{ FilePath = $python.Source; Prefix = @() }
+    . (Join-Path $Repo "tools\final_stage\Resolve-LegacyPython.ps1")
+    return (Resolve-HairSystemLegacyPython)
 }
 
 $Repo = [IO.Path]::GetFullPath($Repo)
