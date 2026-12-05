@@ -57,11 +57,11 @@ if /I "%MODE%"=="prenovelty-complete" (
   call "%~f0" "%CONFIG%" prenovelty-soak30 "!COMPLETE_ROOT!\soak30"
   if errorlevel 1 exit /b !errorlevel!
 
-  python "%~dp0hairgpu_prenovelty_complete_v2.py" ^
-    --root "!COMPLETE_ROOT!" ^
-    --config "%CONFIG%" ^
-    --repo-root "%ROOT%" ^
-    --coverage-seed 1103
+  set "COMPLETE_NATIVE=%ROOT%\bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+  set "COMPLETE_GIT="
+  for /f "delims=" %%G in ('where git.exe') do if not defined COMPLETE_GIT set "COMPLETE_GIT=%%G"
+  if not defined COMPLETE_GIT exit /b 10
+  "!COMPLETE_NATIVE!" --prenovelty-aggregate "!COMPLETE_ROOT!" "%CONFIG%" "%ROOT%" "!COMPLETE_GIT!" "%SystemRoot%\System32\tar.exe" 1103 v2
   if errorlevel 1 exit /b !errorlevel!
 
   echo Pre-novelty complete evidence:
@@ -214,17 +214,13 @@ echo [3/8] Running HLSL load/compile self-test...
 if errorlevel 1 exit /b %errorlevel%
 
 echo [4/8] Checking Python syntax...
-python -m py_compile "%~dp0hairgpu_final_run.py" "%~dp0hairgpu_runtime_suite.py" "%~dp0hairgpu_final_db.py" "%~dp0hairgpu_prenovelty_complete.py" "%~dp0hairgpu_prenovelty_complete_v2.py"
+python -m py_compile "%~dp0hairgpu_final_run.py" "%~dp0hairgpu_runtime_suite.py"
 if errorlevel 1 exit /b %errorlevel%
 
 echo [5/8] Running lock, telemetry-contract, suite-selection, and aggregate self-tests...
 python "%~dp0hairgpu_final_run.py" --self-test
 if errorlevel 1 exit /b %errorlevel%
 python "%~dp0hairgpu_runtime_suite.py" --self-test
-if errorlevel 1 exit /b %errorlevel%
-python "%~dp0hairgpu_prenovelty_complete.py" --self-test
-if errorlevel 1 exit /b %errorlevel%
-python "%~dp0hairgpu_prenovelty_complete_v2.py" --self-test
 if errorlevel 1 exit /b %errorlevel%
 "%NATIVE%" --self-test
 if errorlevel 1 exit /b %errorlevel%

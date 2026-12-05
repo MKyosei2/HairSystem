@@ -79,6 +79,7 @@
     <ClCompile Include="tools\final_stage\native\FinalWorkbook.cpp" />
     <ClCompile Include="tools\final_stage\native\FinalDatabase.cpp" />
     <ClCompile Include="tools\final_stage\native\CompletionGate.cpp" />
+    <ClCompile Include="tools\final_stage\native\PreNoveltyArchive.cpp" />
     <ClCompile Include="tools\final_stage\native\FormalOutcomePolicy.cpp" />
     <ClCompile Include="tools\final_stage\native\ShaderSafetyContracts.cpp" />
   </ItemGroup>

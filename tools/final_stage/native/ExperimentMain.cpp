@@ -106,6 +106,7 @@ void selfTest(const fs::path& ownExe) {
     proxyResearchSelfTest();
     formalOutcomeSelfTest();
     completionGateSelfTest();
+    preNoveltySelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
 }
@@ -213,6 +214,10 @@ int wmain(int argc,wchar_t** argv) {
         }
         if(argc==3&&(std::wstring_view(argv[1])==L"--phase1-run"||std::wstring_view(argv[1])==L"--research-proxy-run"))
             return proxyPipeline(parseJson(readFile(argv[2])),std::wstring_view(argv[1])==L"--research-proxy-run");
+        if(argc==9&&std::wstring_view(argv[1])==L"--prenovelty-aggregate"){
+            auto mode=utf8(argv[8]);if(mode!="v1"&&mode!="v2")throw std::runtime_error("Invalid PreNovelty archive version");
+            return preNoveltyAggregate(argv[2],argv[3],argv[4],argv[5],argv[6],static_cast<unsigned>(std::stoul(argv[7])),mode=="v2");
+        }
         if(argc==5&&std::wstring_view(argv[1])==L"--completion-gate")return completionGate(argv[2],argv[3],utf8(argv[4]));
         if(argc==4&&std::wstring_view(argv[1])==L"--final-database-self-test"){finalDatabaseSelfTest(argv[2],argv[3]);return 0;}
         if(argc==4&&std::wstring_view(argv[1])==L"--final-workbook"){finalWorkbookExport(argv[2],argv[3]);return 0;}
@@ -283,7 +288,7 @@ int wmain(int argc,wchar_t** argv) {
             return std::wstring_view(argv[1])==L"--formal-report"?formalStatisticalReport(argv[2],revision):formalFinalGate(argv[2],revision);
         }
         if(argc==3&&std::wstring_view(argv[1])==L"--source-contract-tests"){
-            sourceContractTests(argv[2]);extendedSourceContracts(argv[2]);migratedPhysicsTests(argv[2]);shaderSafetyContracts(argv[2]);std::cout<<"SOURCE_CONTRACT_TESTS: PASS\n";return 0;
+            sourceContractTests(argv[2]);preNoveltySourceContracts(argv[2]);extendedSourceContracts(argv[2]);migratedPhysicsTests(argv[2]);shaderSafetyContracts(argv[2]);std::cout<<"SOURCE_CONTRACT_TESTS: PASS\n";return 0;
         }
         if(argc==3&&std::wstring_view(argv[1])==L"--naming-audit"){
             auto report=namingAudit(argv[2]);std::cout<<dumpJson(report)<<"\n";
