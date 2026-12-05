@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -107,6 +111,76 @@ class ThesisFormalOrchestrator7032Tests(unittest.TestCase):
         self.assertIn('READY_FOR_FORMAL', source)
         self.assertIn('Prepare,Asset', source)
         self.assertIn('qualificationSha256', source)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell 5.1 native-process test")
+    def test_native_gpu_query_drains_stdout_and_rejects_nonzero_or_empty(self) -> None:
+        # Exercise the actual PowerShell functions with a harmless native command,
+        # not a GPU or an inferred source-level success.
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fake-nvidia.cmd"
+            fixture.write_text(
+                '@echo off\n'
+                'if "%HAIRGPU_TEST_GPU_MODE%"=="fail" (\n'
+                '  echo synthetic failure 1>&2\n'
+                '  exit /b 9\n'
+                ')\n'
+                'if "%HAIRGPU_TEST_GPU_MODE%"=="empty" exit /b 0\n'
+                'echo NVIDIA GeForce RTX 4070 Ti SUPER, 16376\n'
+                'echo second row, 1024\n'
+                'exit /b 0\n',
+                encoding="ascii",
+            )
+            script = r"""
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    $env:HAIRGPU_TEST_RUNNER, [ref]$tokens, [ref]$errors)
+if (@($errors).Count -ne 0) { throw 'Parser failed' }
+$func = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Get-NvidiaQueryRows'
+}, $true)
+if ($null -eq $func) { throw 'Native query function missing' }
+. ([scriptblock]::Create($func.Extent.Text))
+function Get-Command {
+    param([string]$Name)
+    if ($Name -ne 'nvidia-smi.exe') { throw 'Unexpected command lookup' }
+    [pscustomobject]@{ Source = $env:HAIRGPU_TEST_GPU_CMD }
+}
+function Start-Sleep { param([int]$Seconds) }
+$env:HAIRGPU_TEST_GPU_MODE = 'ok'
+$rows = @(Get-NvidiaQueryRows -Query 'name,memory.total')
+if ($rows.Count -ne 2 -or $rows[0] -ne 'NVIDIA GeForce RTX 4070 Ti SUPER, 16376') {
+    throw 'Native output was not completely drained'
+}
+foreach ($mode in @('fail','empty')) {
+    $env:HAIRGPU_TEST_GPU_MODE = $mode
+    $caught = $false
+    try { $null = @(Get-NvidiaQueryRows -Query 'name,memory.total') }
+    catch {
+        if ($_.Exception.Message -notmatch 'query failed after 3 attempts') { throw }
+        if ($mode -eq 'fail' -and $_.Exception.Message -notmatch 'ExitCode=9') { throw }
+        $caught = $true
+    }
+    if (-not $caught) { throw "Invalid native result accepted: $mode" }
+}
+Write-Output 'NATIVE_QUERY_TEST_PASS'
+"""
+            for name in ("Run_Thesis_B0_P_Formal_7032_FIXED.ps1",
+                         "Run_Thesis_B0_P_Formal.ps1",
+                         "Run_Thesis_B0_P_Formal_7032_All.ps1"):
+                with self.subTest(runner=name):
+                    env = dict(os.environ, HAIRGPU_TEST_GPU_CMD=str(fixture),
+                               HAIRGPU_TEST_RUNNER=str(ORCHESTRATOR.parent / name))
+                    cp = subprocess.run(
+                        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                        env=env, capture_output=True, text=True, errors="replace", timeout=30,
+                    )
+                    self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+                    self.assertIn("NATIVE_QUERY_TEST_PASS", cp.stdout)
 
     def test_orchestrator_does_not_generate_another_dynamic_powershell_program(self) -> None:
         self.assertNotIn('[ScriptBlock]::Create', self.source)

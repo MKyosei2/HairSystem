@@ -352,7 +352,9 @@ class ThesisFormalExperimentContractV3Tests(unittest.TestCase):
         runner = (
             ROOT / "tools/final_stage/Run_Thesis_B0_P_Formal.ps1"
         ).read_text(encoding="utf-8")
-        self.assertIn('--query-gpu=name,memory.total', runner)
+        self.assertIn('Get-NvidiaQueryRows -Query "name,memory.total"', runner)
+        self.assertIn('"--query-gpu=$Query"', runner)
+        self.assertIn('$code = $LASTEXITCODE', runner)
         self.assertIn('--format=csv,noheader,nounits', runner)
         self.assertIn('gpuVramSource = $gpuVramSource', runner)
         self.assertIn('$gpuVramSource = "nvidia-smi"', runner)
