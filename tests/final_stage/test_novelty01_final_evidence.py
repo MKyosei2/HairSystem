@@ -84,6 +84,15 @@ class FinalEvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 guide.compare(a,b,120,121)
 
+    def test_mixed_source_seeds_are_not_pooled(self):
+        common = dict(arm="a", profile="performance", scenario="S01", control="B0")
+        a = dict(common, seed=1, source_identity={"commit":"old"})
+        b = dict(common, seed=2, source_identity={"commit":"new"})
+        self.assertEqual(evidence.separate_mixed_identity_pairs([a,b])[0], [])
+        self.assertEqual(len(evidence.separate_mixed_identity_pairs([a,b])[1]), 1)
+        b["source_identity"] = a["source_identity"]
+        self.assertEqual(evidence.separate_mixed_identity_pairs([a,b]), ([a,b], []))
+
     def test_inventory_and_zero_evidence(self):
         gate = module("hairgpu_hypothesis_gate")
         self.assertTrue(all(gate.evaluate([], [])[h]["status"] == "INCONCLUSIVE"

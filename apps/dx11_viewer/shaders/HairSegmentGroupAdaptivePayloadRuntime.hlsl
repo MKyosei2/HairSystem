@@ -1425,9 +1425,12 @@ void N01ApplyTransitionsFinalFlagsCS(
 
     if (newState <= N01_STATE_STATIC_TRANSFORM)
     {
-        extension.payloadIndex = N01_INVALID;
-        extension.lastPayloadRetireFrame = gFrameIndex;
-        core.flags &= ~N01_CORE_PAYLOAD_VALID;
+        if (N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD))
+        {
+            extension.payloadIndex = N01_INVALID;
+            extension.lastPayloadRetireFrame = gFrameIndex;
+            core.flags &= ~N01_CORE_PAYLOAD_VALID;
+        }
         if (cache.valid != 0u)
         {
             core.flags |= N01_CORE_CACHE_VALID;
@@ -2219,6 +2222,27 @@ void N01UpdateCacheCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         cache.valid != 0u &&
         core.dirtyFlags == 0u)
     {
+        // Neighboring dynamic constraints can move a static endpoint after
+        // ApplyStatic. Compare the final position with its reused cache.
+        float3 root, tangent, bitangent, normal;
+        N01GetRootFrame(core.strandId, false, root, tangent, bitangent, normal);
+        const float3 expected = root + N01FromFrameLocal(
+            cache.rootLocalEnd, tangent, bitangent, normal);
+        const float3 actual = N01Positions[core.endPointIndex].xyz;
+        const float boundaryDriftMm = length(actual - expected) * 1000.0f;
+        if (N01Finite3(expected) && N01Finite3(actual) &&
+            boundaryDriftMm <= gStaticPositionThresholdMm)
+            return;
+
+        // Do not bless a moved endpoint by refreshing its old certificate.
+        cache.valid = 0u;
+        core.flags &= ~N01_CORE_CACHE_VALID;
+        core.dirtyFlags |= N01_DIRTY_WATCHDOG;
+        extension.stableCandidateFrames = 0u;
+        N01Caches[groupIndex] = cache;
+        N01Cores[groupIndex] = core;
+        N01Extensions[groupIndex] = extension;
+        N01CounterAdd(N01_COUNTER_CACHE_INVALIDATIONS, 1u);
         return;
     }
 

@@ -134,3 +134,12 @@ source tests run in the existing Windows Build and Test workflow.
 - These are source-level changes, not evidence of race freedom or measured
   correctness. Rebuild and rerun qualification, fault recovery, ablations,
   and timing. Historical results must not be relabeled as this commit.
+
+Final static endpoints are checked against the reused certificate after
+neighboring constraint/repair passes. A drift beyond the static position
+threshold invalidates the certificate for the next frame. Non-optional static
+slots are retained during transitions. Evidence aggregation excludes mixed
+source identities across seeds and known applied-input mismatches; invalid
+trajectory samples are inconclusive. Sampled RMSE first/last values and the
+descriptive slope per 1000 frames help inspect long-term drift (not a proof of
+continuous error bounds or a substitute for a soak run).

@@ -82,7 +82,19 @@ def compare(left, reference, first, stop, dt=1/60):
                      "worst_local_point":worst%particles if worst is not None else None})
     if not expected or [r["frame"] for r in rows] != expected:
         raise ValueError("Guide snapshot coverage mismatch")
+    valid_series = [(r["frame"], r["position_rmse_mm"]) for r in rows
+                    if r["invalid_points"] == 0 and r["position_rmse_mm"] is not None]
+    trend = None
+    if len(valid_series) >= 2 and len(valid_series) == len(rows):
+        # Descriptive least-squares slope, not a statistical independence claim.
+        xmean = sum(x for x, _ in valid_series) / len(valid_series)
+        ymean = sum(y for _, y in valid_series) / len(valid_series)
+        denominator = sum((x-xmean)**2 for x, _ in valid_series)
+        trend = sum((x-xmean)*(y-ymean) for x, y in valid_series) / denominator
     return {"samples":rows,"sample_frames":len(rows),
+            "position_rmse_trend_mm_per_1000_frames": trend*1000 if trend is not None else None,
+            "position_rmse_first_mm": rows[0]["position_rmse_mm"] if rows[0]["invalid_points"] == 0 else None,
+            "position_rmse_last_mm": rows[-1]["position_rmse_mm"] if rows[-1]["invalid_points"] == 0 else None,
             "invalid_points":sum(r["invalid_points"] for r in rows),
             "position_max_mm":max((r["position_max_mm"] for r in rows if r["position_max_mm"] is not None),default=None),
             "velocity_max_mm_per_s":max((r["velocity_max_mm_per_s"] for r in rows if r["velocity_max_mm_per_s"] is not None),default=None),

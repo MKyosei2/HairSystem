@@ -44,6 +44,17 @@ class SSCorrectness(unittest.TestCase):
         body = section("N01BuildGuideDirtyRangesCS", "N01PropagateFollowerRenderRangesCS")
         self.assertIn("(core.flags & N01_CORE_BASELINE_FALLBACK) != 0u", body)
 
+    def test_static_boundary_drift_invalidates_certificate(self):
+        body = section("N01UpdateCacheCS", "N01ShadowValidateCS")
+        guard = body.split("const float boundaryDriftMm", 1)[1].split("if (core.state == N01_STATE_INVALID)", 1)[0]
+        self.assertIn("boundaryDriftMm <= gStaticPositionThresholdMm", guard)
+        self.assertIn("cache.valid = 0u", guard)
+        self.assertIn("core.dirtyFlags |= N01_DIRTY_WATCHDOG", guard)
+
+    def test_nonoptional_static_slots_are_retained(self):
+        body = section("N01ApplyTransitionsFinalFlagsCS", "N01ScanLocalCS")
+        self.assertIn("if (N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD))", body)
+
     def test_repair_dispatches_are_colored(self):
         body = section("N01RepairCS", "N01UpdateCacheCS")
         self.assertIn("(core.localGroupIndex & 1u) != (gSolverPhase & 1u)", body)

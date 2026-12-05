@@ -288,6 +288,27 @@ def verify_manifest(case_dir,case_id,result):
                 raise ValueError("unbound primary evidence: "+name)
     return identity
 
+def separate_mixed_identity_pairs(pairs):
+    """Reject an entire statistical comparison group if sources differ.
+
+    Pairwise matching alone does not prevent mixing old and new binaries
+    across seeds. Keep the original raw runs; only reject pooled inference.
+    """
+    groups = {}
+    for pair in pairs:
+        key = (pair["arm"], pair["profile"], pair["scenario"], pair["control"])
+        groups.setdefault(key, []).append(pair)
+    accepted, rejected = [], []
+    for key, group in groups.items():
+        identities = {canonical_hash(p["source_identity"]) for p in group
+                      if p.get("source_identity")}
+        if len(identities) != 1 or any(not p.get("source_identity") for p in group):
+            rejected.append("/".join(str(x) for x in key) + ": mixed or absent source identity across seeds")
+        else:
+            accepted.extend(group)
+    return accepted, rejected
+
+
 def analyze(root):
     rows, errors, pairs, trajectories = [], [], [], []
     for summary_path in sorted(root.rglob("novelty01_matrix_summary.json")):
@@ -371,13 +392,16 @@ def analyze(root):
                     continue
                 applied_mismatches = (sum(pa.get(i) != oa.get(i) for i in set(pa) | set(oa))
                                       if pa is not None and oa is not None else None)
+                if applied_mismatches is not None and applied_mismatches != 0:
+                    errors.append(f"{p['case']} vs {other['case']}: applied input audit mismatch")
+                    continue
                 if variant == "A12" and p.get("trajectory_path") and other.get("trajectory_path"):
                     try:
                         if applied_mismatches != 0 or not (other.get("novelty") or {}).get("reference_all_update_verified"):
                             raise ValueError("reference route or actual input parity not qualified")
                         from hairgpu_guide_trajectory import compare
                         traj = compare(p["trajectory_path"],other["trajectory_path"],p["performance"]["first"],p["performance"]["stop"])
-                        trajectory={"proposal":p["case"],"reference":other["case"],"arm":p["arm"],"seed":key[1],"scenario":key[0],"status":"OBSERVED",**traj}
+                        trajectory={"proposal":p["case"],"reference":other["case"],"arm":p["arm"],"seed":key[1],"scenario":key[0],"status":"INCONCLUSIVE" if traj["invalid_points"] else "OBSERVED",**traj}
                         if p.get("follower_trajectory_path") and other.get("follower_trajectory_path"):
                             try:
                                 n=other["novelty"]
@@ -394,7 +418,7 @@ def analyze(root):
                                     sample_index=sample.pop("worst_guide")
                                     sample["worst_follower_index"]=sample_index*followers//sample["guides"] if sample_index is not None else None
                                     sample["sampled_strands"]=sample.pop("guides")
-                                trajectory["follower_trajectory"]={"status":"OBSERVED",**ftraj,"population":followers,
+                                trajectory["follower_trajectory"]={"status":"INCONCLUSIVE" if ftraj["invalid_points"] else "OBSERVED",**ftraj,"population":followers,
                                     "scope":"128 stratified follower strands (or all when fewer); positions and velocities; independent reference, observed write coverage only"}
                             except (ValueError,OSError,KeyError,TypeError) as exc:
                                 trajectory["follower_trajectory"]={"status":"INCONCLUSIVE","reason":str(exc)}
@@ -414,6 +438,8 @@ def analyze(root):
                                   {"value": other["performance"]["gpu_passes"][key]["p95"]}, "value")
                                   for key in GPU_PASSES},
                               "input_scope": "timeline hash plus optional selected CPU solver-entry signatures; not a full GPU input capture"})
+    pairs, identity_errors = separate_mixed_identity_pairs(pairs)
+    errors.extend(identity_errors)
     groups = {}
     for pair in pairs:
         key = (pair["arm"], pair["profile"], pair["scenario"], pair["control"])
