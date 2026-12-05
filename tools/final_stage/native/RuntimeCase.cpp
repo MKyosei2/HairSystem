@@ -140,6 +140,8 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
         need(!r.timedOut&&r.exitCode==0&&r.guardPassed,"Viewer or window guard failed");
         verify();need(sha256File(timelinePath)==scalar(c["scenario_input_sha256"]),"Timeline changed");
         auto after=base/L"git_after";fs::create_directory(after);verifyGit(repo,after,git,sha);
+        auto resources=auditProcessSamples(base/L"process"/L"development_process_samples.jsonl",config);
+        writeNewJson(base/L"development_hardware_audit.json",resources);
         auto audit=auditDevelopmentTelemetry(frames,jsonl,config);writeNewJson(base/L"development_telemetry_audit.json",audit);
         need(field(audit,"integrityPassed").scalar=="true","Frame telemetry audit failed");
         auto settings=load(file(L"_settings.json")),summary=load(file(L"_summary.json"));
@@ -152,6 +154,7 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
             auto value=scalar(field(summary,"visualValidationPassed"));
             need(value=="true"||value=="1"||value=="True"||value=="pass"||value=="passed","Viewer visual validation failed");
         }
+        result.object["hardwareStatus"]=field(resources,"status");
         result.object["p95ThresholdPassed"]=field(audit,"p95ThresholdPassed");
         result.object["p95FrameMilliseconds"]=field(audit,"p95FrameMilliseconds");
         result.object["artifactIndex"]=evidenceIndex(base);

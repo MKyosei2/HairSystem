@@ -155,3 +155,15 @@ FinalGate: signature verification, full GPU/quality/soak and formal artifact
 schema parity, plus real Windows GPU execution, are not established.
 Do not delete the legacy Python implementation or use these outputs as
 formal thesis evidence until those checks are complete.
+
+## Native GPU resource probes
+
+The native process sampler uses Win32 PDH dedicated/shared GPU Process Memory
+counters and the installed NVIDIA NVML DLL (System32 only) for target-device
+temperature, clock, utilization, P-state and power. Unavailable counters are
+null, not zero. Samples are retained only while the Viewer is alive. The
+hardware audit summarizes actual-probe measurement windows, loaded GPU
+temperature/clock outcomes, memory peaks and resource slopes. It remains
+a development diagnostic, not formal host admission or soak certification.
+PDH/NVML availability, sampling overhead, and real GPU behavior require
+verification on the target host.

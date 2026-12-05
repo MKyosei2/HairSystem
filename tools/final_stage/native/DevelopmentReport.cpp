@@ -148,11 +148,13 @@ void reportDevelopmentMatrix(const fs::path& repoInput,const fs::path& sessionIn
         auto telemetry=auditDevelopmentTelemetry(file(L"_frames.csv"),file(L"_telemetry.jsonl"),cfg);
         need(str(telemetry,"integrityPassed")=="true","Telemetry revalidation failed");
         auto visual=auditVisualBmp(file(L"_visual.bmp"),cfg);need(str(visual,"integrityPassed")=="true","Visual revalidation failed");
+        auto hardware=auditProcessSamples(dir/L"process"/L"development_process_samples.jsonl",cfg);
         auto metrics=readMetrics(file(L"_frames.csv"));
         auto row=Json::record({{"profile",Json::string(profile)},{"stage",Json::string(stage)},{"caseId",Json::string(id)},{"variant",Json::string(variant)},
             {"scenario",Json::string(scenario)},{"seed",get(run,"seed")},{"repetition",get(run,"repetition")},{"runOrder",get(run,"runOrder")},
             {"scenarioInputSha256",get(cfg,"scenario_input_sha256")},{"physicalScenarioInputSha256",Json::string(physical)},
             {"p95ThresholdPassed",get(telemetry,"p95ThresholdPassed")},{"artifactIndexSha256",Json::string(sha256Bytes(dumpJson(get(result,"artifactIndex"))))}});
+        row.object["hardwareAudit"]=hardware;
         for(auto& kv:metrics){row.object[kv.first]=kv.second;if(str(kv.second,"available")=="true"&&kv.first!="nanStateCount"&&kv.first!="infiniteStateCount"&&kv.first!="fatalFailure")groups[{profile,variant,scenario,kv.first}].push_back(med(kv.second));}
         for(auto metric:{"frameMilliseconds","gpuHairMilliseconds"})need(str(get(row,metric),"available")=="true","Missing timing metrics");
         auto key=PairKey{profile,scenario,str(run,"seed"),str(run,"repetition")};
@@ -249,6 +251,7 @@ void archiveDevelopmentSession(const fs::path& input,const fs::path& output,cons
     writeNewJson(out/L"archive_result.json",Json::record({{"formalEvidence",Json::boolean(false)},{"status",Json::string("DEVELOPMENT_ARCHIVE_VERIFIED")},{"zipSha256",Json::string(sha256File(zip))}}));
 }
 void reportingSelfTest(){
+    hardwareSelfTest();
     auto s=stats({8,9,10,11,12,13,14,15,17,20},true);
     need(std::abs(med(s)-12.5)<1e-12&&std::abs(*number(str(s,"p95"))-18.65)<1e-12,"Report statistics");
     auto no=stats({},false);need(str(no,"available")=="false","Missing report metric");

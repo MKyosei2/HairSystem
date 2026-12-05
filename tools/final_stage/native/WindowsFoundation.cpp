@@ -4,6 +4,12 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <psapi.h>
+#include <pdh.h>
+#include <pdhmsg.h>
+#include <tlhelp32.h>
+#include <cmath>
+#include <limits>
+#include <memory>
 #include <objbase.h>
 #include <algorithm>
 #include <array>
@@ -180,6 +186,89 @@ std::wstring quoteWindowsArgument(std::wstring_view v) {
     out.append(slashes*2,L'\\');out+=L'"';return out;
 }
 namespace {
+// GPU process counters are local Win32 PDH queries. Missing counters are
+// represented by null, never fabricated zero usage.
+struct GpuMemoryProbe {
+    PDH_HQUERY query=nullptr;
+    PDH_HCOUNTER dedicated=nullptr,shared=nullptr;
+    GpuMemoryProbe(){
+        if(PdhOpenQueryW(nullptr,0,&query)!=ERROR_SUCCESS){query=nullptr;return;}
+        if(PdhAddEnglishCounterW(query,L"\\GPU Process Memory(*)\\Dedicated Usage",0,&dedicated)!=ERROR_SUCCESS)dedicated=nullptr;
+        if(PdhAddEnglishCounterW(query,L"\\GPU Process Memory(*)\\Shared Usage",0,&shared)!=ERROR_SUCCESS)shared=nullptr;
+    }
+    ~GpuMemoryProbe(){if(query)PdhCloseQuery(query);}
+    GpuMemoryProbe(const GpuMemoryProbe&)=delete;GpuMemoryProbe& operator=(const GpuMemoryProbe&)=delete;
+    static Json bytes(PDH_HCOUNTER counter,DWORD pid){
+        if(!counter)return {};
+        DWORD size=0,count=0;
+        if(PdhGetFormattedCounterArrayW(counter,PDH_FMT_DOUBLE,&size,&count,nullptr)!=PDH_MORE_DATA||!size||size>32*1024*1024)return {};
+        std::vector<std::uint64_t> buffer((static_cast<std::size_t>(size)+7)/8);
+        auto items=reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
+        if(PdhGetFormattedCounterArrayW(counter,PDH_FMT_DOUBLE,&size,&count,items)!=ERROR_SUCCESS)return {};
+        const auto prefix=L"pid_"+std::to_wstring(pid)+L"_";
+        long double total=0;bool found=false;
+        for(DWORD i=0;i<count;++i){
+            if(!items[i].szName||std::wstring_view(items[i].szName).substr(0,prefix.size())!=prefix)continue;
+            const auto& v=items[i].FmtValue;
+            if((v.CStatus!=PDH_CSTATUS_VALID_DATA&&v.CStatus!=PDH_CSTATUS_NEW_DATA)||!std::isfinite(v.doubleValue)||v.doubleValue<0)return {};
+            total+=v.doubleValue;found=true;
+        }
+        if(!found||total>=static_cast<long double>(std::numeric_limits<std::uint64_t>::max()))return {};
+        return Json::number(static_cast<std::uint64_t>(total));
+    }
+    void sample(Json& row,DWORD pid){
+        row.object["dedicatedGpuBytes"]={};row.object["sharedGpuBytes"]={};
+        if(query&&PdhCollectQueryData(query)==ERROR_SUCCESS){
+            row.object["dedicatedGpuBytes"]=bytes(dedicated,pid);row.object["sharedGpuBytes"]=bytes(shared,pid);
+        }
+        row.object["gpuMemoryProbe"]=Json::string(row.object["dedicatedGpuBytes"].kind==Json::Kind::Number?"windows_pdh_gpu_process_memory":"unavailable");
+    }
+};
+// Use the installed NVIDIA driver's NVML DLL only. No PATH lookup or download.
+// The small ABI subset is resolved dynamically; absence is explicit evidence.
+struct NvmlProbe {
+    using Device=void*;
+    using Init=int(*)();
+    using Count=int(*)(unsigned*);
+    using DeviceAt=int(*)(unsigned,Device*);
+    using Name=int(*)(Device,char*,unsigned);
+    using TypedValue=int(*)(Device,unsigned,unsigned*);
+    using Value=int(*)(Device,unsigned*);
+    struct Utilization{unsigned gpu,memory;};
+    using Util=int(*)(Device,Utilization*);
+    HMODULE dll=nullptr;Device device=nullptr;Init shutdown=nullptr;
+    TypedValue temperature=nullptr,clock=nullptr;Value pstate=nullptr,power=nullptr,limit=nullptr;Util utilization=nullptr;
+    template<class T>T load(const char* name){return reinterpret_cast<T>(GetProcAddress(dll,name));}
+    NvmlProbe(){
+        dll=LoadLibraryExW(L"nvml.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if(!dll)return;
+        auto init=load<Init>("nvmlInit_v2");auto stop=load<Init>("nvmlShutdown");
+        if(!init||!stop||init()!=0)return;shutdown=stop;
+        auto count=load<Count>("nvmlDeviceGetCount_v2");auto at=load<DeviceAt>("nvmlDeviceGetHandleByIndex_v2");auto name=load<Name>("nvmlDeviceGetName");
+        unsigned n=0;if(!count||!at||!name||count(&n)!=0)return;
+        for(unsigned i=0;i<n;++i){
+            Device d=nullptr;char label[128]{};
+            if(at(i,&d)!=0||name(d,label,sizeof(label))!=0)continue;
+            std::string_view s(label);
+            if(s=="NVIDIA GeForce RTX 4070 Ti SUPER"||s=="GeForce RTX 4070 Ti SUPER"){
+                if(device){device=nullptr;return;}device=d;
+            }
+        }
+        temperature=load<TypedValue>("nvmlDeviceGetTemperature");clock=load<TypedValue>("nvmlDeviceGetClockInfo");
+        pstate=load<Value>("nvmlDeviceGetPerformanceState");power=load<Value>("nvmlDeviceGetPowerUsage");
+        limit=load<Value>("nvmlDeviceGetPowerManagementLimit");utilization=load<Util>("nvmlDeviceGetUtilizationRates");
+    }
+    ~NvmlProbe(){if(shutdown)shutdown();if(dll)FreeLibrary(dll);}
+    NvmlProbe(const NvmlProbe&)=delete;NvmlProbe& operator=(const NvmlProbe&)=delete;
+    void sample(Json& row){
+        auto typed=[&](TypedValue fn,unsigned kind){unsigned v=0;return device&&fn&&fn(device,kind,&v)==0?Json::number(v):Json{};};
+        auto plain=[&](Value fn){unsigned v=0;return device&&fn&&fn(device,&v)==0?Json::number(v):Json{};};
+        row.object["gpuTemperatureC"]=typed(temperature,0);row.object["gpuGraphicsClockMHz"]=typed(clock,0);
+        row.object["gpuPState"]=plain(pstate);row.object["gpuPowerMilliwatts"]=plain(power);row.object["gpuPowerLimitMilliwatts"]=plain(limit);
+        Utilization u{};row.object["gpuUtilizationPercent"]=device&&utilization&&utilization(device,&u)==0&&u.gpu<=100?Json::number(u.gpu):Json{};
+        row.object["gpuHealthProbe"]=Json::string(device?"nvml":"unavailable");
+    }
+};
 struct EnvironmentLess {
     bool operator()(const std::wstring& a,const std::wstring& b) const {
         return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;
@@ -265,6 +354,10 @@ ProcessResult runProcess(const ProcessSpec& spec) {
         DWORD wait=WAIT_TIMEOUT;
         WindowGuard guard(pi.dwProcessId);
         std::vector<Json> samples;
+        // Probe only for measured Viewer processes, never for Git/build children.
+        std::unique_ptr<GpuMemoryProbe> gpuMemory;
+        std::unique_ptr<NvmlProbe> gpuHealth;
+        if(spec.sampleProcess){gpuMemory=std::make_unique<GpuMemoryProbe>();gpuHealth=std::make_unique<NvmlProbe>();}
         if(!spec.guardWindow&&!spec.sampleProcess)wait=WaitForSingleObject(process.h,spec.timeoutMs?spec.timeoutMs:INFINITE);
         else {
             const auto start=GetTickCount64();
@@ -280,9 +373,14 @@ ProcessResult runProcess(const ProcessSpec& spec) {
                     const bool memoryOk=GetProcessMemoryInfo(process.h,reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem),sizeof(mem))!=FALSE;
                     const bool cpuOk=GetProcessTimes(process.h,&creation,&exited,&kernel,&user)!=FALSE;
                     auto ticks=[](FILETIME t){return (static_cast<std::uint64_t>(t.dwHighDateTime)<<32)|t.dwLowDateTime;};
-                    samples.push_back(Json::record({{"elapsedMs",Json::number(elapsed)},{"capturedAtUtc",Json::string(utcNow())},
+                    auto row=Json::record({{"elapsedMs",Json::number(elapsed)},{"capturedAtUtc",Json::string(utcNow())},{"pid",Json::number(pi.dwProcessId)},
                         {"privateBytes",memoryOk?Json::number(mem.PrivateUsage):Json{}},{"workingSetBytes",memoryOk?Json::number(mem.WorkingSetSize):Json{}},
-                        {"cpuKernel100ns",cpuOk?Json::number(ticks(kernel)):Json{}},{"cpuUser100ns",cpuOk?Json::number(ticks(user)):Json{}}}));
+                        {"cpuKernel100ns",cpuOk?Json::number(ticks(kernel)):Json{}},{"cpuUser100ns",cpuOk?Json::number(ticks(user)):Json{}}});
+                    DWORD handles=0;row.object["handleCount"]=GetProcessHandleCount(process.h,&handles)?Json::number(handles):Json{};
+                    row.object["gdiObjectCount"]=Json::number(GetGuiResources(process.h,GR_GDIOBJECTS));
+                    row.object["userObjectCount"]=Json::number(GetGuiResources(process.h,GR_USEROBJECTS));
+                    gpuMemory->sample(row,pi.dwProcessId);gpuHealth->sample(row);
+                    if(WaitForSingleObject(process.h,0)==WAIT_TIMEOUT)samples.push_back(std::move(row));
                     nextSample=elapsed+3000;
                 }
                 if(spec.timeoutMs&&elapsed>=spec.timeoutMs)break;

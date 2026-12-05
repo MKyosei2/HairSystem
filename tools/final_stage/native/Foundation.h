@@ -88,6 +88,8 @@ void captureDevelopmentMatrix(const fs::path& repo,const fs::path& session,const
 void reportDevelopmentMatrix(const fs::path& repo,const fs::path& session,const fs::path& output);
 void archiveDevelopmentSession(const fs::path& session,const fs::path& output,const fs::path& tar);
 void reportingSelfTest();
+Json auditProcessSamples(const fs::path& path,const Json& config);
+void hardwareSelfTest();
 void captureDevelopmentQualification(const fs::path& repo,const fs::path& session,const fs::path& git,const fs::path& nvidia);
 struct WindowGuard {
     explicit WindowGuard(std::uint32_t pid);
