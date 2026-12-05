@@ -1,7 +1,7 @@
 name: Native experiment foundation
 on:
   push:
-    branches: [cpp-experiment-migration]
+    branches: [cpp-experiment-migration, main]
   workflow_dispatch:
 permissions:
   contents: read

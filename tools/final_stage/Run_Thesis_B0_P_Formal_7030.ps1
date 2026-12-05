@@ -348,6 +348,19 @@ $source = $source.Replace(
     "Paired 90-run thesis runner requires"
 )
 
+# Verify bindings on the final transformed execution owner, not the intermediate
+# revision adapter text (which does not itself invoke the native matrix).
+foreach ($requiredBinding in @(
+    '"--native-formal-matrix"',
+    '"--formal-report", $session.Directory, "70.30"',
+    '"--formal-final-gate", $session.Directory, "70.30"',
+    "NOVELTY01_FORMAL_CONTRACT_7030.json",
+    'formalRevision = "70.30"'
+)) {
+    if ($source.IndexOf($requiredBinding, [StringComparison]::Ordinal) -lt 0) {
+        throw "70.30 transformed execution owner is missing required binding: $requiredBinding"
+    }
+}
 $script = [ScriptBlock]::Create($source)
 
 if ($ValidateTransformOnly) {
