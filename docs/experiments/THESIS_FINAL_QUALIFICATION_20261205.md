@@ -107,7 +107,7 @@ Release build and new qualification timings; they do not establish zero missed
 updates, GPU race freedom or physical error bounds. The regression tests are
 source-contract tests, not real GPU evidence.
 
-`python -m unittest discover -s tests/final_stage -p test_novelty01_ss_correctness.py -v`
+`bin\Release\HairSystemExperiment\HairSystemExperiment.exe --source-contract-tests .`
 
 Cache age is now enforced on the full classifier as well as the shortcut;
 expired certificates must pass through dynamic work before reuse. Normal cache

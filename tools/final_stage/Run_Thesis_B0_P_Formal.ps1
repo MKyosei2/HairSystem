@@ -677,8 +677,7 @@ function Invoke-StaticContractChecks {
     $compileTargets = @(
         "tools/final_stage/freeze_novelty01_asset.py",
         "tools/final_stage/hairgpu_novelty01_matrix.py",
-        "tests/final_stage/test_thesis_formal_experiment_contract.py",
-        "tests/final_stage/test_novelty01_performance_readback_stability.py"
+        "tests/final_stage/test_thesis_formal_experiment_contract.py"
     )
     foreach ($relative in $compileTargets) {
         $path = Join-Path $Repo $relative
@@ -701,15 +700,7 @@ function Invoke-StaticContractChecks {
         )) `
         -Label "Thesis formal source contract tests"
 
-    Invoke-NativeChecked `
-        -FilePath $python.FilePath `
-        -Arguments (@($python.Prefix) + @(
-            "-m", "unittest", "discover",
-            "-s", (Join-Path $Repo "tests\final_stage"),
-            "-p", "test_novelty01_performance_readback_stability.py",
-            "-v"
-        )) `
-        -Label "P/Performance query-gated readback regression tests"
+
 
     $preflight = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_preflight.py"
     $preflightJson = Join-Path $env:TEMP "hairgpu_n01_prepare_preflight_$PID.json"
@@ -1211,6 +1202,7 @@ function Build-FormalRelease {
     $nativeSignature = Get-AuthenticodeSignature -LiteralPath $nativeExe
     if ($nativeSignature.Status -ne "Valid" -or $null -eq $nativeSignature.SignerCertificate -or $nativeSignature.SignerCertificate.Thumbprint -ine $observedThumbprint) { throw "Native formal tool signature mismatch." }
     Invoke-NativeChecked -FilePath $nativeExe -Arguments @("--self-test") -Label "Signed native formal tool self-test" -TimeoutSeconds 300
+    Invoke-NativeChecked -FilePath $nativeExe -Arguments @("--source-contract-tests", $Repo) -Label "Native source and shader safety regression tests" -TimeoutSeconds 300
     Set-ObjectProperty -Object $Session.Value -Name "nativeFormalToolSha256" -Value ((Get-FileHash -LiteralPath $nativeExe -Algorithm SHA256).Hash.ToLowerInvariant())
     Set-ObjectProperty -Object $Session.Value -Name "viewerPath" -Value $viewer
     Set-ObjectProperty -Object $Session.Value -Name "viewerSha256" -Value $viewerHash

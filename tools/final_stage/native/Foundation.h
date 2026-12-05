@@ -110,6 +110,7 @@ void writeLegacyMatrix(bool final5,const Json& input);
 void coreEvaluation(const Json& input);
 void legacyUtilitiesSelfTest();
 void migratedPhysicsTests(const fs::path& repo);
+void shaderSafetyContracts(const fs::path& repo);
 void exploratorySelfTest();
 Json compareTrajectories(const fs::path& left,const fs::path& reference,std::uint64_t first,std::uint64_t stop,double dt);
 Json auditStaticClassification(const fs::path& left,const fs::path& reference,const fs::path& flags,std::uint64_t first,std::uint64_t stop,double threshold);

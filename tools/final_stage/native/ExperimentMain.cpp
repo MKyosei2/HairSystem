@@ -201,7 +201,7 @@ int wmain(int argc,wchar_t** argv) {
             return std::wstring_view(argv[1])==L"--formal-report"?formalStatisticalReport(argv[2],revision):formalFinalGate(argv[2],revision);
         }
         if(argc==3&&std::wstring_view(argv[1])==L"--source-contract-tests"){
-            sourceContractTests(argv[2]);extendedSourceContracts(argv[2]);migratedPhysicsTests(argv[2]);std::cout<<"SOURCE_CONTRACT_TESTS: PASS\n";return 0;
+            sourceContractTests(argv[2]);extendedSourceContracts(argv[2]);migratedPhysicsTests(argv[2]);shaderSafetyContracts(argv[2]);std::cout<<"SOURCE_CONTRACT_TESTS: PASS\n";return 0;
         }
         if(argc==3&&std::wstring_view(argv[1])==L"--naming-audit"){
             auto report=namingAudit(argv[2]);std::cout<<dumpJson(report)<<"\n";
