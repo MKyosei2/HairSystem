@@ -106,6 +106,7 @@ void selfTest(const fs::path& ownExe) {
     proxyResearchSelfTest();
     formalOutcomeSelfTest();
     completionGateSelfTest();
+    legacyGateSelfTest();
     preNoveltySelfTest();
     finalEvidenceSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
@@ -220,6 +221,8 @@ int wmain(int argc,wchar_t** argv) {
             auto mode=utf8(argv[8]);if(mode!="v1"&&mode!="v2")throw std::runtime_error("Invalid PreNovelty archive version");
             return preNoveltyAggregate(argv[2],argv[3],argv[4],argv[5],argv[6],static_cast<unsigned>(std::stoul(argv[7])),mode=="v2");
         }
+        if(argc==3&&std::wstring_view(argv[1])==L"--legacy-gate-aliases"){std::cout<<dumpJson(legacyGateAliases(parseJson(readFile(argv[2]))))<<"\n";return 0;}
+        if(argc==4&&std::wstring_view(argv[1])==L"--legacy-gate-replay"){std::cout<<dumpJson(legacyGateReplay(parseJson(readFile(argv[2])),argv[3]))<<"\n";return 0;}
         if(argc==5&&std::wstring_view(argv[1])==L"--completion-gate")return completionGate(argv[2],argv[3],utf8(argv[4]));
         if(argc==4&&std::wstring_view(argv[1])==L"--final-database-self-test"){finalDatabaseSelfTest(argv[2],argv[3]);return 0;}
         if(argc==4&&std::wstring_view(argv[1])==L"--final-workbook"){finalWorkbookExport(argv[2],argv[3]);return 0;}

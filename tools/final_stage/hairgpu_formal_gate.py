@@ -500,48 +500,26 @@ def validate_host_contract(config_path: Path, evidence: Mapping[str, Any], skip:
     return problems
 
 
-def _patched_environment_builder(original):
-    def build(
-        case: Mapping[str, Any],
-        paths: Mapping[str, Path],
-        repo_root: Path,
-        viewer_exe: Path,
-        asset_manifest: Mapping[str, Any],
-    ) -> dict[str, str]:
-        env = original(case, paths, repo_root, viewer_exe, asset_manifest)
-        method_hash = canonical_hash(case.get("method_settings", {}))
-        aliases: dict[str, Any] = {
-            "HAIRGPU_EXPERIMENT_CASE_ID": case.get("case_id", ""),
-            "HAIRGPU_RENDER_WIDTH": case.get("width", 1920),
-            "HAIRGPU_RENDER_HEIGHT": case.get("height", 1080),
-            "HAIRGPU_GUIDE_COUNT": case.get("guide_strand_count", 4000),
-            "HAIRGPU_REPEAT_INDEX": case.get("repetition_index", 0),
-            "HAIRGPU_MEASUREMENT_MODE": case.get("measurement_mode", "performance"),
-            "HAIRGPU_BUILD_CONFIGURATION": case.get("build_configuration", "Release"),
-            "HAIRGPU_PLATFORM": case.get("platform", "x64"),
-            "HAIRGPU_HARDWARE_PROFILE": case.get("hardware_profile", ""),
-            "HAIRGPU_REQUESTED_METHOD_SETTINGS_SHA256": method_hash,
-            "HAIRGPU_APPLIED_METHOD_SETTINGS_SHA256": method_hash,
-            "HAIRGPU_CASE_JSON": str(paths.get("case", "")),
-            "HAIRGPU_EXPERIMENT_CASE": str(paths.get("case", "")),
-        }
-        timeline = Path(str(case.get("scenario_timeline", "")))
-        manifest = Path(str(case.get("asset_manifest", "")))
-        shader_root = Path(str(case.get("shader_root", "")))
-        if timeline.is_file():
-            aliases["HAIRGPU_SCENARIO_TIMELINE_SHA256"] = sha256_file(timeline)
-        if manifest.is_file():
-            aliases["HAIRGPU_ASSET_MANIFEST_SHA256"] = sha256_file(manifest)
-        if shader_root.exists():
-            aliases["HAIRGPU_SHADER_BUNDLE_SHA256"] = final_run.sha256_tree(
-                [shader_root],
-                base_path=repo_root,
-            )
-        for key, value in aliases.items():
-            if value not in (None, ""):
-                env[key] = str(value)
-        return env
+def _native_gate_json(operation, payload, *args):
+    exe = Path(__file__).resolve().parents[2] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not exe.is_file():
+        raise RuntimeError("Build HairSystemExperiment Release x64 before using the formal gate")
+    with tempfile.TemporaryDirectory() as tmp:
+        inp = Path(tmp) / "request.json"
+        write_json(inp, payload)
+        cp = subprocess.run([str(exe), operation, str(inp), *map(str, args)],
+                            check=True, capture_output=True, encoding="utf-8", timeout=600)
+        return json.loads(cp.stdout)
 
+
+def _patched_environment_builder(original):
+    def build(case, paths, repo_root, viewer_exe, asset_manifest):
+        env = original(case, paths, repo_root, viewer_exe, asset_manifest)
+        aliases = _native_gate_json("--legacy-gate-aliases",
+                                    {"case": dict(case), "casePath": str(paths.get("case", "")),
+                                     "repo": str(repo_root)})
+        env.update(aliases)
+        return env
     return build
 
 
@@ -794,63 +772,7 @@ def validate_case_evidence(
 
 
 def validate_determinism(config: Mapping[str, Any], output_dir: Path) -> list[dict[str, Any]]:
-    problems: list[dict[str, Any]] = []
-    for replay in config.get("determinism_replays", []):
-        if not isinstance(replay, dict):
-            continue
-        replay_id = str(replay.get("id", ""))
-        repetitions = int(replay.get("repetitions", 1))
-        observed: list[tuple[int, int, int]] = []
-        for index in range(repetitions):
-            run_name = f"{replay_id}_r{index:02d}"
-            path = final_run.output_paths(output_dir, run_name)["jsonl"]
-            if not path.is_file():
-                problems.append(issue(
-                    "determinism_run_missing",
-                    "Determinism replay output is missing.",
-                    observed=run_name,
-                ))
-                continue
-            rows = read_jsonl(path)
-            if not rows:
-                problems.append(issue(
-                    "determinism_telemetry_empty",
-                    "Determinism replay telemetry is empty.",
-                    observed=run_name,
-                ))
-                continue
-            last = rows[-1]
-            hashes = tuple(
-                int(float(last.get(field, 0) or 0))
-                for field in (
-                    "stateSequenceHash",
-                    "compactionSequenceHash",
-                    "finalPositionHash",
-                )
-            )
-            mismatch_count = sum(
-                int(float(row.get("determinismMismatchCount", 0) or 0))
-                for row in rows
-            )
-            if 0 in hashes or mismatch_count != 0:
-                problems.append(issue(
-                    "determinism_hash_invalid",
-                    "Determinism hashes must be non-zero and mismatch count must be zero.",
-                    observed={
-                        "run": run_name,
-                        "hashes": hashes,
-                        "mismatchCount": mismatch_count,
-                    },
-                ))
-            observed.append(hashes)
-        if observed and len(set(observed)) != 1:
-            problems.append(issue(
-                "determinism_replay_mismatch",
-                "All repetitions must produce identical state, compaction and final-position hashes.",
-                expected="all equal",
-                observed=observed,
-            ))
-    return problems
+    return _native_gate_json("--legacy-gate-replay", config, output_dir)
 
 
 def validate_long_runs(config: Mapping[str, Any], output_dir: Path) -> list[dict[str, Any]]:

@@ -112,4 +112,70 @@ void completionGateSelfTest(){
         need(!suite(root).empty(),"Missing suite accepted");
     }catch(...){fs::remove_all(root);throw;}fs::remove_all(root);
 }
+
+Json legacyGateAliases(const Json& request){
+    using namespace completion;
+    const auto& c=get(request,"case");
+    auto v=[&](const char* key,Json fallback){auto i=c.object.find(key);return i==c.object.end()?fallback:i->second;};
+    std::map<std::string,Json> a;
+    auto put=[&](const char* key,Json j){if(j.kind!=Json::Kind::Null&&!j.scalar.empty())a[key]=Json::string(j.scalar);};
+    put("HAIRGPU_EXPERIMENT_CASE_ID",v("case_id",Json::string("")));
+    put("HAIRGPU_RENDER_WIDTH",v("width",Json::number(1920)));put("HAIRGPU_RENDER_HEIGHT",v("height",Json::number(1080)));
+    put("HAIRGPU_GUIDE_COUNT",v("guide_strand_count",Json::number(4000)));put("HAIRGPU_REPEAT_INDEX",v("repetition_index",Json::number(0)));
+    put("HAIRGPU_MEASUREMENT_MODE",v("measurement_mode",Json::string("performance")));
+    put("HAIRGPU_BUILD_CONFIGURATION",v("build_configuration",Json::string("Release")));put("HAIRGPU_PLATFORM",v("platform",Json::string("x64")));
+    put("HAIRGPU_HARDWARE_PROFILE",v("hardware_profile",Json::string("")));
+    auto mh=sha256Bytes(dumpJson(v("method_settings",Json::record({}))));
+    put("HAIRGPU_REQUESTED_METHOD_SETTINGS_SHA256",Json::string(mh));put("HAIRGPU_APPLIED_METHOD_SETTINGS_SHA256",Json::string(mh));
+    put("HAIRGPU_CASE_JSON",get(request,"casePath"));put("HAIRGPU_EXPERIMENT_CASE",get(request,"casePath"));
+    for(auto kv:std::map<std::string,std::string>{{"scenario_timeline","HAIRGPU_SCENARIO_TIMELINE_SHA256"},{"asset_manifest","HAIRGPU_ASSET_MANIFEST_SHA256"}}){
+        auto s=str(c,kv.first);if(!s.empty()&&fs::is_regular_file(fs::path(wide(s))))a[kv.second]=Json::string(sha256File(fs::path(wide(s))));
+    }
+    auto shader=str(c,"shader_root");if(!shader.empty()&&fs::exists(fs::path(wide(shader)))){
+        auto root=fs::canonical(fs::path(wide(shader))),base=fs::canonical(fs::path(wide(str(request,"repo"))));
+        std::vector<fs::path> fspec;if(fs::is_regular_file(root))fspec.push_back(root);else for(auto& e:fs::recursive_directory_iterator(root))if(e.is_regular_file())fspec.push_back(e.path());
+        std::sort(fspec.begin(),fspec.end(),[](const fs::path& x,const fs::path& y){return lower(utf8(x.generic_wstring()))<lower(utf8(y.generic_wstring()));});
+        std::string bytes;for(auto& f:fspec){auto rel=fs::canonical(f).lexically_relative(base);bool outside=rel.empty()||rel.is_absolute();for(auto& p:rel)if(p==L"..")outside=true;bytes+=utf8((outside?f.filename():rel).generic_wstring());bytes.push_back('\0');bytes+=readFile(f);bytes.push_back('\0');}
+        a["HAIRGPU_SHADER_BUNDLE_SHA256"]=Json::string(sha256Bytes(bytes));
+    }return Json::record(a);
+}
+Json legacyGateReplay(const Json& cfg,const fs::path& out){
+    using namespace completion;Rows issues;
+    auto uintValue=[](const Json& j)->std::optional<std::uint64_t>{
+        if(j.kind!=Json::Kind::Number&&j.kind!=Json::Kind::String)return {};
+        std::uint64_t n=0;auto r=std::from_chars(j.scalar.data(),j.scalar.data()+j.scalar.size(),n);
+        if(r.ec!=std::errc{}||r.ptr!=j.scalar.data()+j.scalar.size())return {};return n;
+    };
+    for(auto& replay:get(cfg,"determinism_replays").array){
+        auto id=str(replay,"id");auto n=integer(get(replay,"repetitions"),1);
+        need(!id.empty()&&id.find_first_of("/\\:")==std::string::npos&&n>0&&n<=10000,"Invalid replay contract");
+        Rows observed;std::set<std::string> distinct;
+        for(long long i=0;i<n;++i){
+            auto run=id+"_r"+(i<10?"0":"")+std::to_string(i);auto p=out/(wide(run)+L"_telemetry.jsonl");
+            if(!fs::is_regular_file(p)){issues.push_back(issue("determinism_run_missing","Determinism replay output is missing.",{},Json::string(run)));continue;}
+            auto rows=parseJsonLines(readFile(p));if(rows.empty()){issues.push_back(issue("determinism_telemetry_empty","Determinism replay telemetry is empty.",{},Json::string(run)));continue;}
+            Rows hashes;bool valid=true;for(auto key:{"stateSequenceHash","compactionSequenceHash","finalPositionHash"}){auto value=uintValue(get(rows.back(),key));if(!value||!*value)valid=false;hashes.push_back(value?Json::number(*value):Json{});}
+            std::uint64_t mismatch=0;for(auto& row:rows){need(row.kind==Json::Kind::Object,"Invalid determinism telemetry row");auto& j=get(row,"determinismMismatchCount");if(j.kind==Json::Kind::Null)continue;auto v=uintValue(j);if(!v||*v>UINT64_MAX-mismatch){valid=false;continue;}mismatch+=*v;}
+            auto tuple=Json::list(hashes);if(!valid||mismatch)issues.push_back(issue("determinism_hash_invalid","Determinism hashes must be non-zero and mismatch count must be zero.",{},Json::record({{"run",Json::string(run)},{"hashes",tuple},{"mismatchCount",Json::number(mismatch)}})));
+            observed.push_back(tuple);distinct.insert(dumpJson(tuple));
+        }
+        if(distinct.size()>1)issues.push_back(issue("determinism_replay_mismatch","All repetitions must produce identical state, compaction and final-position hashes.",Json::string("all equal"),Json::list(observed)));
+    }return Json::list(issues);
+}
+void legacyGateSelfTest(){
+    using namespace completion;
+    need(sha256Bytes(dumpJson(parseJson("{\"b\":2,\"a\":1}")))==sha256Bytes(dumpJson(parseJson("{\"a\":1,\"b\":2}"))),"Canonical hash order");
+    auto root=fs::temp_directory_path()/(L"HairLegacyGate_"+std::to_wstring(GetCurrentProcessId())+L"_"+std::to_wstring(GetTickCount64()));need(fs::create_directory(root),"Legacy fixture directory");
+    try{
+        auto c=parseJson(R"({"case":{"case_id":"case","width":1920,"height":1080,"guide_strand_count":4000,"repetition_index":2,"method_settings":{"enableGpuResident":true}},"casePath":"case.json"})");
+        auto aliases=legacyGateAliases(c);for(auto kv:std::map<std::string,std::string>{{"HAIRGPU_EXPERIMENT_CASE_ID","case"},{"HAIRGPU_RENDER_WIDTH","1920"},{"HAIRGPU_RENDER_HEIGHT","1080"},{"HAIRGPU_GUIDE_COUNT","4000"},{"HAIRGPU_REPEAT_INDEX","2"}})need(str(aliases,kv.first)==kv.second,"Alias mismatch");
+        need(str(aliases,"HAIRGPU_REQUESTED_METHOD_SETTINGS_SHA256").size()==64&&str(aliases,"HAIRGPU_REQUESTED_METHOD_SETTINGS_SHA256")==str(aliases,"HAIRGPU_APPLIED_METHOD_SETTINGS_SHA256"),"Alias hash");
+        auto cfg=parseJson(R"({"determinism_replays":[{"id":"DET_TEST","repetitions":3}]})");
+        for(auto file:{L"DET_TEST_r00_telemetry.jsonl",L"DET_TEST_r01_telemetry.jsonl",L"DET_TEST_r02_telemetry.jsonl"})writeNewFile(root/file,"{\"stateSequenceHash\":18446744073709551614,\"compactionSequenceHash\":22,\"finalPositionHash\":33,\"determinismMismatchCount\":0}\n");
+        need(legacyGateReplay(cfg,root).array.empty(),"Equal replay rejection");
+        fs::remove(root/L"DET_TEST_r02_telemetry.jsonl");writeNewFile(root/L"DET_TEST_r02_telemetry.jsonl","{\"stateSequenceHash\":18446744073709551615,\"compactionSequenceHash\":22,\"finalPositionHash\":33,\"determinismMismatchCount\":0}\n");
+        auto result=legacyGateReplay(cfg,root);need(result.array.size()==1&&str(result.array[0],"code")=="determinism_replay_mismatch","64-bit hash mismatch undetected");
+    }catch(...){fs::remove_all(root);throw;}fs::remove_all(root);
+}
+
 }
