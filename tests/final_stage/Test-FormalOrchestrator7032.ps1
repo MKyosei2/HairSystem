@@ -148,7 +148,7 @@ foreach ($mode in @('ok','fail','timeout','missing')) {
         $expectedCode = if ($mode -eq 'ok') { 0 } else { 9 }
         $expectedStatus = if ($mode -eq 'ok') { 'PASS' } else { 'FAIL' }
         Require ($item.status -eq $expectedStatus -and $item.exitCode -eq $expectedCode) 'Native process result'
-        $argsRead = @(ConvertFrom-Json (Read-Source $item.stdout))
+        $argsRead = ConvertFrom-Json (Read-Source $item.stdout)
         $expected = @('space here','quote"here','ends\','')
         Require ($argsRead.Count -eq 4) 'Native argument count'
         for ($i=0;$i -lt 4;$i++) { Require ($argsRead[$i] -ceq $expected[$i]) "Native argument mismatch $i" }

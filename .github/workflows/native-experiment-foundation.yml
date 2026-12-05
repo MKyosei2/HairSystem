@@ -231,6 +231,31 @@ jobs:
                           stable={k:v for k,v in row.items() if k!="settings_hash"}
                           length=16
                       assert row["settings_hash"]==hashlib.sha256(json.dumps(stable,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()[:length]
+      - name: Compare native suite and paired planning against previous implementation
+        shell: python
+        run: |
+          import ast, json, pathlib, subprocess, sys
+          repo=pathlib.Path.cwd()
+          sys.path.insert(0,str(repo/"tools/final_stage"))
+          import hairgpu_runtime_suite as suite
+          import hairgpu_novelty01_matrix as matrix
+          for module, names in [(suite,["_expand_formal_run_matrix_core","expand_determinism_runs","expand_long_runs"]), (matrix,["ordered_variants","iter_run_plan"])]:
+              rel="tools/final_stage/"+pathlib.Path(module.__file__).name
+              source=subprocess.check_output(["git","show","683f2c2a2de9f7cd3de7bb5870631a4092308f46:"+rel],encoding="utf-8")
+              parsed=ast.parse(source)
+              oracle=dict(vars(module))
+              exec(compile(ast.Module(body=[x for x in parsed.body if isinstance(x,ast.FunctionDef) and x.name in names],type_ignores=[]),rel,"exec"),oracle)
+              if module is suite:
+                  config=repo/"docs/sample_assets/prenovelty_runtime_suite.json"
+                  cfg, _, _=suite.load_config(config)
+                  actual=suite._expand_formal_run_matrix_core(cfg,config.parent,repo)
+                  expected=oracle["_expand_formal_run_matrix_core"](cfg,config.parent,repo)
+                  assert actual==expected, "Formal plan mismatch"
+                  assert suite.expand_determinism_runs(cfg,actual)==oracle["expand_determinism_runs"](cfg,expected)
+                  assert suite.expand_long_runs(cfg,actual)==oracle["expand_long_runs"](cfg,expected)
+              else:
+                  args=dict(variants=["B0","B6","P"],scenarios=["S01","S07","S13"],seeds=[1,2,3],repetitions=3,schedule="counterbalanced")
+                  assert list(matrix.iter_run_plan(**args))==list(oracle["iter_run_plan"](**args))
       - name: Validate remaining legacy source bindings
         shell: powershell
         run: |

@@ -118,6 +118,9 @@ Json materializeBranchContext(const fs::path& repo,const fs::path& git,const fs:
 void branchContextSelfTest(const fs::path& git);
 Json experimentRunPlan(const fs::path& repo, bool qualification, unsigned thermalCycles = 3);
 void matrixSelfTest();
+Json legacyMatrixOrder(const Json& request);
+Json legacySuiteCasePlan(const Json& request);
+void legacySuitePlanSelfTest();
 Json seededEvents(const std::string& scenario,unsigned seed,unsigned warmup,unsigned measurement,unsigned duration);
 Json seededTimeline(const fs::path& repo,const std::string& scenario,unsigned seed,unsigned warmup,unsigned measurement);
 void materializeDevelopmentInputs(const fs::path& repo,const fs::path& output,bool qualification,unsigned cycles);

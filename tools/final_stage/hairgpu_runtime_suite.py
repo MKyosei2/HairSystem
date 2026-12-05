@@ -155,85 +155,65 @@ def _apply_contract(run: dict[str, Any], contract: Mapping[str, Any]) -> None:
     run["require_zero_same_frame_readbacks"] = bool(contract.get("require_zero_same_frame_readbacks", True))
 
 
-def _expand_formal_run_matrix_core(config: Mapping[str, Any], config_dir: Path, repo_root: Path) -> list[dict[str, Any]]:
-    defaults = dict(config.get("run_defaults", {})); source = dict(config.get("source", {}))
-    goals = config.get("goals", {}) if isinstance(config.get("goals"), dict) else {}
-    methods = config.get("methods", []); scenarios = config.get("scenarios", []); seeds = config.get("seeds", [])
-    repetitions = int(config.get("repetitions_per_seed", 1)); contract = telemetry_contract(config)
-    if not all(isinstance(item, list) for item in (methods, scenarios, seeds)):
-        raise ValueError("methods, scenarios and seeds must be arrays")
-    runs: list[dict[str, Any]] = []; seen: set[str] = set()
-    for method_entry in methods:
-        if not isinstance(method_entry, dict):
-            raise ValueError("method entry must be an object")
-        method_code = normalize_method_code(str(method_entry.get("code", "")))
-        for scenario_entry in scenarios:
-            if not isinstance(scenario_entry, dict):
+def _native_suite_plan(mode, config, config_dir=None, formal_runs=None):
+    executable = Path(__file__).resolve().parents[2] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not executable.is_file():
+        raise RuntimeError("Build HairSystemExperiment Release x64 before suite planning")
+    prepared = json.loads(json.dumps(dict(config)))
+    if mode == "formal":
+        for method in prepared.get("methods", []):
+            if not isinstance(method, dict):
+                raise ValueError("method entry must be an object")
+            method["code"] = normalize_method_code(str(method.get("code", "")))
+        for scenario in prepared.get("scenarios", []):
+            if not isinstance(scenario, dict):
                 raise ValueError("scenario entry must be an object")
-            scenario_code = str(scenario_entry.get("code", ""))
-            timeline = resolve_path(config_dir, scenario_entry.get("timeline"))
-            if timeline is None or not timeline.is_file():
-                raise ValueError(f"Scenario timeline missing: {scenario_code}: {timeline}")
-            source_assertions = scenario_assertions(timeline)
-            config_assertions = scenario_entry.get("assertions")
-            assertions = (
-                dict(config_assertions)
-                if isinstance(config_assertions, dict)
-                else source_assertions
-            )
-            for seed in seeds:
-                for repetition in range(repetitions):
-                    run_name = f"{defaults.get('run_name_prefix', 'novelty01')}_{method_code}_{scenario_code}_{int(seed)}_r{repetition:02d}"
-                    if run_name in seen:
-                        raise ValueError(f"Duplicate generated run name: {run_name}")
-                    seen.add(run_name)
-                    run = dict(defaults)
-                    run.update({
-                        "run_name": run_name, "case_id": run_name,
-                        "method": method_code, "variant": method_code,
-                        "scenario": scenario_code, "scenario_timeline": str(timeline),
-                        "seed": int(seed), "repetition_index": repetition,
-                        "measurement_mode": scenario_entry.get("measurement_mode", defaults.get("measurement_mode", "performance")),
-                        "assertions": assertions, "asset_manifest": source.get("asset_manifest"),
-                        "shader_root": source.get("shader_root"),
-                        "allowed_asset_source_branches": list(source.get("allowed_asset_source_branches", [])),
-                        "special_kind": "formal",
-                    })
-                    run["method_settings"] = dict(method_entry.get("settings", {}))
-                    run["scientific_goals"] = dict(goals)
-                    _apply_contract(run, contract)
-                    runs.append(normalize_case(run))
-    return runs
+            scenario["code"] = str(scenario.get("code", ""))
+        prepared["seeds"] = [int(seed) for seed in prepared.get("seeds", [])]
+        prepared["repetitions_per_seed"] = int(prepared.get("repetitions_per_seed", 1))
+    else:
+        for entry in prepared.get("determinism_replays" if mode == "determinism" else "long_runs", []):
+            entry["method"] = normalize_method_code(str(entry.get("method", "")))
+            entry["scenario"] = str(entry.get("scenario", ""))
+            entry["seed"] = int(entry.get("seed", 0))
+            if mode == "determinism":
+                entry["repetitions"] = int(entry.get("repetitions", 1))
+                entry["id"] = str(entry["id"])
+            else:
+                entry["timeline_repeat"] = bool(entry.get("timeline_repeat", True))
+                entry["id"] = str(entry["id"])
+    request = {"mode": mode, "config": prepared}
+    if config_dir is not None:
+        request["configDir"] = str(Path(config_dir).resolve())
+    if formal_runs is not None:
+        request["formalRuns"] = formal_runs
+    with tempfile.TemporaryDirectory(prefix="hairgpu-suite-plan-") as tmp:
+        path = Path(tmp) / "request.json"
+        path.write_text(json.dumps(request, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        cp = subprocess.run([str(executable), "--legacy-suite-case-plan", str(path)],
+                            capture_output=True, encoding="utf-8", timeout=600)
+        if cp.returncode:
+            raise ValueError("Native suite plan failed: " + cp.stderr.strip())
+        rows = json.loads(cp.stdout)
+    if not isinstance(rows, list):
+        raise RuntimeError("Invalid native suite plan")
+    return rows
+
+
+def _expand_formal_run_matrix_core(config: Mapping[str, Any], config_dir: Path, repo_root: Path) -> list[dict[str, Any]]:
+    contract = telemetry_contract(config)
+    runs = _native_suite_plan("formal", config, config_dir)
+    for run in runs:
+        _apply_contract(run, contract)
+    return [normalize_case(run) for run in runs]
+
 
 def expand_determinism_runs(config: Mapping[str, Any], formal_runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    by_key = {(run["method"], run["scenario"], int(run["seed"])): run for run in formal_runs}
-    result: list[dict[str, Any]] = []
-    for replay in config.get("determinism_replays", []):
-        key = (normalize_method_code(str(replay.get("method", ""))), str(replay.get("scenario", "")), int(replay.get("seed", 0)))
-        template = by_key.get(key)
-        if template is None:
-            raise ValueError(f"Determinism template not found: {key}")
-        for index in range(int(replay.get("repetitions", 1))):
-            run = dict(template); run["run_name"] = f"{replay['id']}_r{index:02d}"
-            run["case_id"] = run["run_name"]; run["repetition_index"] = index
-            run["measurement_mode"] = "determinism"; run["special_kind"] = "determinism"
-            run["settings_hash"] = ""; result.append(normalize_case(run))
-    return result
+    return [normalize_case(run) for run in _native_suite_plan("determinism", config, formal_runs=formal_runs)]
 
 
 def expand_long_runs(config: Mapping[str, Any], formal_runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    by_key = {(run["method"], run["scenario"], int(run["seed"])): run for run in formal_runs}
-    result: list[dict[str, Any]] = []
-    for soak in config.get("long_runs", []):
-        key = (normalize_method_code(str(soak.get("method", ""))), str(soak.get("scenario", "")), int(soak.get("seed", 0)))
-        template = by_key.get(key)
-        if template is None:
-            raise ValueError(f"Long-run template not found: {key}")
-        run = dict(template); run["run_name"] = str(soak["id"]); run["case_id"] = run["run_name"]
-        run["measurement_frames"] = int(soak["measurement_frames"]); run["timeout_seconds"] = int(soak["timeout_seconds"])
-        run["timeline_repeat"] = bool(soak.get("timeline_repeat", True)); run["special_kind"] = "long_run"
-        run["settings_hash"] = ""; result.append(normalize_case(run))
-    return result
+    return [normalize_case(run) for run in _native_suite_plan("long-run", config, formal_runs=formal_runs)]
 
 
 def select_runs_by_kind(formal_runs: list[dict[str, Any]], determinism_runs: list[dict[str, Any]],

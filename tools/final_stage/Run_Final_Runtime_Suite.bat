@@ -110,19 +110,19 @@ if /I not "%MODE%"=="prepare-asset" if /I not "%MODE%"=="refreeze-asset" if /I n
   exit /b 2
 )
 
+if /I "%MODE%"=="prepare-asset" goto :native_setup
+if /I "%MODE%"=="refreeze-asset" goto :native_setup
+if /I "%MODE%"=="startup20" goto :native_setup
 where python >nul 2>nul
 if errorlevel 1 (
-  echo ERROR: python.exe was not found in PATH.
+  echo ERROR: python.exe is still required for legacy measurement modes.
   exit /b 3
 )
 python -c "import sys; raise SystemExit(0 if sys.version_info >= (3,10) else 1)"
-if errorlevel 1 (
-  echo ERROR: Python 3.10 or later is required.
-  exit /b 4
-)
+if errorlevel 1 exit /b 4
 set "PYTHONHASHSEED=0"
 set "PYTHONUTF8=1"
-
+:native_setup
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" (
   echo ERROR: vswhere.exe was not found.
@@ -174,7 +174,8 @@ if /I "%MODE%"=="soak8h" (
 
 set "FROZEN_BUNDLE=%ROOT%\benchmarks\novelty01\frozen_asset_bundle"
 if not defined HAIRGPU_FROZEN_ASSET_MANIFEST (
-  for /f "usebackq delims=" %%M in (`python -c "import json,pathlib; c=pathlib.Path(r'%CONFIG%').resolve(); j=json.loads(c.read_text(encoding='utf-8-sig')); p=pathlib.Path(j['source']['asset_manifest']); print((p if p.is_absolute() else c.parent/p).resolve())"`) do set "HAIRGPU_FROZEN_ASSET_MANIFEST=%%M"
+  for /f "usebackq delims=" %%M in (`powershell.exe -NoProfile -NonInteractive -File "%~dp0Resolve-SuiteConfigPath.ps1" -Config "%CONFIG%" -Key source.asset_manifest`) do set "HAIRGPU_FROZEN_ASSET_MANIFEST=%%M"
+  if not defined HAIRGPU_FROZEN_ASSET_MANIFEST exit /b 9
 )
 
 rem Asset creation/refreeze intentionally does not require an existing manifest.
@@ -213,6 +214,11 @@ echo [3/8] Running HLSL load/compile self-test...
 "%VIEWER%" --shader-self-test
 if errorlevel 1 exit /b %errorlevel%
 
+for /f "delims=" %%G in ('where git.exe') do if not defined NATIVE_GIT set "NATIVE_GIT=%%G"
+if not defined NATIVE_GIT exit /b 10
+if /I "%MODE%"=="prepare-asset" goto :native_asset_checks
+if /I "%MODE%"=="refreeze-asset" goto :native_asset_checks
+
 echo [4/8] Checking Python syntax...
 python -m py_compile "%~dp0hairgpu_final_run.py" "%~dp0hairgpu_runtime_suite.py"
 if errorlevel 1 exit /b %errorlevel%
@@ -229,12 +235,6 @@ if errorlevel 1 exit /b %errorlevel%
 python -m unittest discover -s "%ROOT%\tests\final_stage" -p "test_*.py"
 if errorlevel 1 exit /b %errorlevel%
 
-if /I "%MODE%"=="prepare-asset" goto :prepare_asset
-for /f "delims=" %%G in ('where git.exe') do if not defined NATIVE_GIT set "NATIVE_GIT=%%G"
-if not defined NATIVE_GIT exit /b 10
-if /I "%MODE%"=="refreeze-asset" goto :refreeze_asset
-for /f "delims=" %%G in ('where git.exe') do if not defined NATIVE_GIT set "NATIVE_GIT=%%G"
-if not defined NATIVE_GIT exit /b 10
 
 echo [6/8] Confirming active power scheme...
 powercfg /GETACTIVESCHEME
@@ -251,6 +251,12 @@ echo [8/8] Running Release x64 suite (%MODE%)...
 python "%~dp0hairgpu_runtime_suite.py" --config "%CONFIG%" --resume --fail-policy continue --viewer-exe "%VIEWER%" %RUN_KIND_ARGS% %FILTER_ARGS% %OUTPUT_ARG%
 exit /b %errorlevel%
 
+:native_asset_checks
+"%NATIVE%" --self-test
+if errorlevel 1 exit /b %errorlevel%
+"%NATIVE%" --source-contract-tests "%ROOT%"
+if errorlevel 1 exit /b %errorlevel%
+if /I "%MODE%"=="refreeze-asset" goto :refreeze_asset
 :prepare_asset
 echo [6/8] Ensuring one immutable canonical 100k Frozen Asset bundle...
 if not exist "%FROZEN_BUNDLE%\frozen_asset_manifest.json" (
@@ -294,7 +300,8 @@ exit /b %errorlevel%
 :projection4070_to_1660
 set "PROJECTION_OUTPUT=%~f3"
 if "%~3"=="" (
-  for /f "usebackq delims=" %%O in (`python -c "import json,pathlib; c=pathlib.Path(r'%CONFIG%').resolve(); j=json.loads(c.read_text(encoding='utf-8-sig')); p=pathlib.Path(j.get('outputs_dir','../../out/novelty01_baseline')); print((p if p.is_absolute() else c.parent/p).resolve())"`) do set "PROJECTION_OUTPUT=%%O"
+  for /f "usebackq delims=" %%O in (`powershell.exe -NoProfile -NonInteractive -File "%~dp0Resolve-SuiteConfigPath.ps1" -Config "%CONFIG%" -Key outputs_dir -Fallback "../../out/novelty01_baseline"`) do set "PROJECTION_OUTPUT=%%O"
+  if not defined PROJECTION_OUTPUT exit /b 9
 )
 if not defined PROJECTION_OUTPUT (
   echo ERROR: Failed to resolve the projection source output directory.

@@ -14,7 +14,8 @@ set "MODE=%~2"
 if "%MODE%"=="" set "MODE=proposal-smoke"
 set "OUTPUT=%~3"
 if "%OUTPUT%"=="" (
-  for /f "usebackq delims=" %%O in (`python -c "import json,pathlib; c=pathlib.Path(r'%CONFIG%').resolve(); j=json.loads(c.read_text(encoding='utf-8-sig')); p=pathlib.Path(j['outputs_dir']); print((p if p.is_absolute() else c.parent/p).resolve())"`) do set "OUTPUT=%%O"
+  for /f "usebackq delims=" %%O in (`powershell.exe -NoProfile -NonInteractive -File "%~dp0Resolve-SuiteConfigPath.ps1" -Config "%CONFIG%" -Key outputs_dir`) do set "OUTPUT=%%O"
+  if not defined OUTPUT exit /b 9
 ) else (
   for %%I in ("%OUTPUT%") do set "OUTPUT=%%~fI"
 )

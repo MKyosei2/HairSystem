@@ -81,6 +81,7 @@ void selfTest(const fs::path& ownExe) {
     auto native92=runProcess(guarded);
     check(native92.nativeExitCode==92&&native92.exitCode==92,"Guard must preserve native failure");
     matrixSelfTest();
+    legacySuitePlanSelfTest();
     seededInputSelfTest();
     runtimeSelfTest();
     visualSelfTest();
@@ -371,6 +372,10 @@ int wmain(int argc,wchar_t** argv) {
             if((mode!=L"formal"&&mode!=L"qualification")||cycle.size()!=1||cycle[0]<L'1'||cycle[0]>L'3')throw std::runtime_error("Invalid case mode/cycles");
             runDevelopmentCase(argv[2],argv[3],argv[4],mode==L"qualification",static_cast<unsigned>(cycle[0]-L'0'),utf8(argv[7]));
             std::cout<<"DEVELOPMENT_CASE_CAPTURED (not formal evidence)\n";return 0;
+        }
+        if(argc==3&&(std::wstring_view(argv[1])==L"--legacy-matrix-order"||std::wstring_view(argv[1])==L"--legacy-suite-case-plan")){
+            auto request=parseJson(readFile(argv[2]));auto result=std::wstring_view(argv[1])==L"--legacy-matrix-order"?legacyMatrixOrder(request):legacySuiteCasePlan(request);
+            std::cout<<dumpJson(result)<<"\n";return 0;
         }
         if(argc>=2&&std::wstring_view(argv[1])==L"--matrix-plan"){
             if(argc!=4&&argc!=5)throw std::runtime_error("matrix-plan expects REPO formal|qualification [thermalCycles]");

@@ -18,6 +18,7 @@ import os
 import sys
 import subprocess
 import time
+import tempfile
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
@@ -856,16 +857,21 @@ def iter_run_plan(
     repetitions: int,
     schedule: str,
 ) -> Iterator[tuple[int, str, int, int, str]]:
-    run_order = 0
-    for scenario_index, scenario in enumerate(scenarios):
-        for seed_index, seed in enumerate(seeds):
-            for repetition in range(repetitions):
-                block_index = scenario_index + seed_index + repetition
-                for variant in ordered_variants(
-                    variants, schedule=schedule, block_index=block_index
-                ):
-                    yield run_order, scenario, seed, repetition, variant
-                    run_order += 1
+    exe = SCRIPT_DIR.parents[1] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not exe.is_file():
+        raise RuntimeError("Build HairSystemExperiment Release x64 before matrix planning")
+    request = {"variants": list(variants), "scenarios": list(scenarios), "seeds": list(seeds),
+               "repetitions": repetitions, "schedule": schedule}
+    with tempfile.TemporaryDirectory(prefix="hairgpu-paired-plan-") as tmp:
+        path = Path(tmp) / "request.json"
+        path.write_text(json.dumps(request, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        cp = subprocess.run([str(exe), "--legacy-matrix-order", str(path)],
+                            capture_output=True, encoding="utf-8", timeout=600)
+        if cp.returncode:
+            raise ValueError("Native matrix order failed: " + cp.stderr.strip())
+        rows = json.loads(cp.stdout)
+    for row in rows:
+        yield tuple(row)
 
 
 def validate_scenario_input_parity(

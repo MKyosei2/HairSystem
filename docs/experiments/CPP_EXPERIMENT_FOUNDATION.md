@@ -314,3 +314,8 @@ The legacy matrix and final runner now delegate physical seed-event generation a
 ## Consolidated revision dispatch and native formal window monitor
 
 The 70.30/70.31/70.32 Python revision scripts are replaced by a single compatibility dispatcher, hairgpu_formal_revision.py. The Win32 window acquisition, style lock, primary/client size monitoring, loss grace and revision-specific guard evidence are implemented in WindowGuard.cpp. 70.31 fails immediately on window loss; 70.32 permits only the existing two-second shutdown grace. The old Python process sampler and matrix remain active; the adapter attaches the native monitor to the actual Viewer PID and preserves original nonzero exits. Six redundant revision implementation/test files are retired and the regression cases are consolidated. A native self-test validates the guard exit and grace policy but is not live GPU evidence. Verify the Windows build and actual 1920x1080 Viewer lifecycle before formal use.
+
+
+## Native legacy case generation
+
+Cartesian case generation, special replay/soak expansion and paired counterbalanced order now invoke native planners. Case normalization, settings hashes and capture/validation remain in the legacy Python path. Native fixtures and a pinned historical oracle verify plan ordering and normalized records. Asset preparation/refreeze and startup20 no longer require a Python interpreter; configuration path resolution uses PowerShell. Pre-novelty tests are consolidated into the existing runtime test module with their cases retained. These changes do not promote development captures to formal evidence.

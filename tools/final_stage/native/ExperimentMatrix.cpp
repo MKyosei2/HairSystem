@@ -4,6 +4,9 @@
 #include <sstream>
 #include <stdexcept>
 #include <set>
+#include <algorithm>
+#include <tuple>
+#include <charconv>
 
 namespace experiment {
 namespace {
@@ -111,6 +114,85 @@ Json experimentRunPlan(const fs::path& repo,bool qualification,unsigned thermalC
     }
     auto result=createPlan(contract,qualification,thermalCycles,hashes);
     result.object["contractSha256"]=Json::string(sha256Bytes(bytes));return result;
+}
+namespace {
+const Json emptyValue;
+const Json& lookup(const Json& j,const std::string& k){auto i=j.object.find(k);return i==j.object.end()?emptyValue:i->second;}
+Json fallback(const Json& j,const std::string& k,Json v){auto i=j.object.find(k);return i==j.object.end()?v:i->second;}
+std::string str(const Json& j){need(j.kind==Json::Kind::String,"Expected string");return j.scalar;}
+long long integer(const Json& j){need(j.kind==Json::Kind::Number||j.kind==Json::Kind::String,"Expected integer");long long v=0;auto r=std::from_chars(j.scalar.data(),j.scalar.data()+j.scalar.size(),v);need(r.ec==std::errc{}&&r.ptr==j.scalar.data()+j.scalar.size(),"Invalid integer");return v;}
+const std::vector<Json>& arr(const Json& j){need(j.kind==Json::Kind::Array,"Expected array");return j.array;}
+Json obj(const Json& j){need(j.kind==Json::Kind::Object,"Expected object");return j;}
+std::string idx(long long i){return (i<10?"0":"")+std::to_string(i);}
+void push(std::vector<Json>& rows,Json row){need(rows.size()<1000000,"Too many cases");rows.push_back(std::move(row));}
+Json sn(long long n){return parseJson(std::to_string(n));}
+using Key=std::tuple<std::string,std::string,long long>;
+Key key(const Json& r){return {str(field(r,"method")),str(field(r,"scenario")),integer(field(r,"seed"))};}
+}
+Json legacyMatrixOrder(const Json& request){
+    const auto& vs=arr(field(request,"variants"));const auto& ss=arr(field(request,"scenarios"));const auto& seeds=arr(field(request,"seeds"));
+    auto reps=integer(field(request,"repetitions"));auto schedule=str(field(request,"schedule"));
+    need(reps>=0&&reps<=100000,"Invalid repetitions");std::vector<Json> rows;
+    for(std::size_t i=0;i<ss.size();++i)for(std::size_t j=0;j<seeds.size();++j)for(long long r=0;r<reps;++r){
+        auto reverse=schedule=="counterbalanced"&&(i+j+static_cast<std::size_t>(r))%2!=0;
+        for(std::size_t v=0;v<vs.size();++v)push(rows,Json::list({Json::number(rows.size()),ss[i],seeds[j],sn(r),vs[reverse?vs.size()-1-v:v]}));
+    }return Json::list(std::move(rows));
+}
+Json legacySuiteCasePlan(const Json& request){
+    auto mode=str(field(request,"mode"));const auto& cfg=field(request,"config");
+    need(cfg.kind==Json::Kind::Object,"Invalid suite config");std::vector<Json> rows;
+    if(mode=="formal"){
+        auto defaults=obj(fallback(cfg,"run_defaults",Json::record({}))),source=obj(fallback(cfg,"source",Json::record({})));
+        auto goals=fallback(cfg,"goals",Json::record({}));if(goals.kind!=Json::Kind::Object)goals=Json::record({});
+        auto base=fs::canonical(fs::path(wide(str(field(request,"configDir")))));
+        auto reps=integer(fallback(cfg,"repetitions_per_seed",Json::number(1)));need(reps>=0&&reps<=100000,"Invalid repetitions");
+        auto methods=fallback(cfg,"methods",Json::list({})),scenarios=fallback(cfg,"scenarios",Json::list({})),seeds=fallback(cfg,"seeds",Json::list({}));
+        std::set<std::string> names;
+        for(const auto& method:arr(methods))for(const auto& scenario:arr(scenarios)){
+            auto code=str(field(method,"code")),sc=str(field(scenario,"code")),raw=str(field(scenario,"timeline"));
+            need(!raw.empty(),"Missing scenario timeline");auto timeline=fs::weakly_canonical(base/fs::path(wide(raw)));need(fs::is_regular_file(timeline),"Scenario timeline missing");
+            auto assertions=fallback(parseJson(readFile(timeline)),"assertions",Json::record({}));need(assertions.kind==Json::Kind::Object,"Invalid timeline assertions");
+            if(lookup(scenario,"assertions").kind==Json::Kind::Object)assertions=lookup(scenario,"assertions");
+            for(const auto& seed:arr(seeds))for(long long r=0;r<reps;++r){
+                auto name=str(fallback(defaults,"run_name_prefix",Json::string("novelty01")))+"_"+code+"_"+sc+"_"+std::to_string(integer(seed))+"_r"+idx(r);
+                need(names.insert(name).second,"Duplicate generated suite run name");auto row=defaults;auto& o=row.object;
+                o["run_name"]=Json::string(name);o["case_id"]=o["run_name"];o["method"]=Json::string(code);o["variant"]=o["method"];
+                o["scenario"]=Json::string(sc);o["scenario_timeline"]=Json::string(utf8(timeline.wstring()));o["seed"]=sn(integer(seed));o["repetition_index"]=sn(r);
+                o["measurement_mode"]=fallback(scenario,"measurement_mode",fallback(defaults,"measurement_mode",Json::string("performance")));
+                o["assertions"]=assertions;o["asset_manifest"]=lookup(source,"asset_manifest");o["shader_root"]=lookup(source,"shader_root");
+                o["allowed_asset_source_branches"]=fallback(source,"allowed_asset_source_branches",Json::list({}));
+                (void)arr(o["allowed_asset_source_branches"]);o["special_kind"]=Json::string("formal");
+                o["method_settings"]=obj(fallback(method,"settings",Json::record({})));o["scientific_goals"]=goals;push(rows,std::move(row));
+            }
+        }
+    }else{
+        need(mode=="determinism"||mode=="long-run","Invalid suite plan mode");std::map<Key,Json> templates;
+        for(const auto& row:arr(field(request,"formalRuns")))templates[key(row)]=row;
+        auto entries=fallback(cfg,mode=="determinism"?"determinism_replays":"long_runs",Json::list({}));
+        for(const auto& entry:arr(entries)){
+            auto it=templates.find(key(entry));need(it!=templates.end(),"Special run template not found");auto id=str(field(entry,"id"));need(!id.empty(),"Missing special run id");
+            if(mode=="determinism"){
+                auto reps=integer(fallback(entry,"repetitions",Json::number(1)));need(reps>=0&&reps<=100000,"Invalid replay repetitions");
+                for(long long i=0;i<reps;++i){
+                    auto row=it->second;auto& o=row.object;o["run_name"]=Json::string(id+"_r"+idx(i));o["case_id"]=o["run_name"];o["repetition_index"]=sn(i);
+                    o["measurement_mode"]=Json::string("determinism");o["special_kind"]=Json::string("determinism");o["settings_hash"]=Json::string("");push(rows,std::move(row));
+                }
+            }else{
+                auto row=it->second;auto& o=row.object;o["run_name"]=Json::string(id);o["case_id"]=o["run_name"];
+                o["measurement_frames"]=sn(integer(field(entry,"measurement_frames")));o["timeout_seconds"]=sn(integer(field(entry,"timeout_seconds")));
+                o["timeline_repeat"]=fallback(entry,"timeline_repeat",Json::boolean(true));o["special_kind"]=Json::string("long_run");o["settings_hash"]=Json::string("");push(rows,std::move(row));
+            }
+        }
+    }return Json::list(std::move(rows));
+}
+void legacySuitePlanSelfTest(){
+    auto order=legacyMatrixOrder(parseJson(R"({"variants":["B0","P"],"scenarios":["S01","S02"],"seeds":[1,2],"repetitions":2,"schedule":"counterbalanced"})"));
+    need(order.array.size()==16&&order.array[0].array[4].scalar=="B0"&&order.array[2].array[4].scalar=="P"&&order.array[4].array[4].scalar=="P"&&order.array[8].array[4].scalar=="P","Legacy paired order");
+    auto req=parseJson(R"({"mode":"determinism","config":{"determinism_replays":[{"id":"D","method":"B0","scenario":"S01","seed":1,"repetitions":2}]},"formalRuns":[{"method":"B0","scenario":"S01","seed":1,"run_name":"original","settings_hash":"before"}]})");
+    auto d=legacySuiteCasePlan(req);need(d.array.size()==2&&field(d.array[1],"run_name").scalar=="D_r01"&&field(d.array[1],"settings_hash").scalar.empty(),"Legacy replay plan");
+    req.object["mode"]=Json::string("long-run");req.object["config"]=parseJson(R"({"long_runs":[{"id":"L","method":"B0","scenario":"S01","seed":1,"measurement_frames":108000,"timeout_seconds":7200}]})");
+    auto l=legacySuiteCasePlan(req);need(l.array.size()==1&&field(l.array[0],"measurement_frames").scalar=="108000"&&field(l.array[0],"timeline_repeat").scalar=="true","Legacy soak plan");
+    req.object["formalRuns"]=Json::list({});bool rejected=false;try{(void)legacySuiteCasePlan(req);}catch(...){rejected=true;}need(rejected,"Missing replay template accepted");
 }
 void matrixSelfTest(){
     auto formal=stages(false,3);unsigned n=0;

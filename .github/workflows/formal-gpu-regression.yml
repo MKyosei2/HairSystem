@@ -91,7 +91,7 @@ jobs:
           if not exist "out\prenovelty_baseline\analysis\validated_evidence.sqlite" exit /b 1
           if not exist "out\prenovelty_baseline\analysis\formal_results.xlsx" exit /b 1
           if not exist "out\prenovelty_baseline\analysis\graphs\method_average_fps.svg" exit /b 1
-          python -c "import json,pathlib; p=json.loads(pathlib.Path(r'out\prenovelty_baseline\complete_manifest.json').read_text(encoding='utf-8-sig')); raise SystemExit(0 if p.get('status') == 'COMPLETE' and p.get('passed') is True else 1)"
+          powershell.exe -NoProfile -NonInteractive -Command "$p=Get-Content -LiteralPath 'out\prenovelty_baseline\complete_manifest.json' -Raw -Encoding UTF8 | ConvertFrom-Json; if($p.status -ne 'COMPLETE' -or $p.passed -ne $true){exit 1}"
 
       - name: Upload actual RTX evidence and frozen workload
         if: always()
