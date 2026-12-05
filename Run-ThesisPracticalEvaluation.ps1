@@ -53,9 +53,9 @@ if ($LASTEXITCODE -ne 0) {
     throw "Thesis practical matrix failed. ExitCode=$LASTEXITCODE"
 }
 
-$reportScript = Join-Path $RepoRoot "tools\final_stage\hairgpu_thesis_practical_report.py"
+$reportScript = Join-Path $RepoRoot "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
 $reportOutput = Join-Path $Output "report"
-python $reportScript --input $Output --output $reportOutput
+& $reportScript --practical-report $Output $reportOutput 8
 if ($LASTEXITCODE -ne 0) {
     throw "Evidence report is incomplete. Inspect $reportOutput"
 }

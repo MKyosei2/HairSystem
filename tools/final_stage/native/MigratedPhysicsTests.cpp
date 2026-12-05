@@ -67,7 +67,7 @@ void migratedPhysicsTests(const fs::path& repo){
     all(p19,{"edit_commit_qpc","first_present_qpc","first_present_frame","first_present_observed","edit_to_first_present_ms","Priority: Fallback > Edited > Updated > Reused","IsExperimentModeEnabled()"});
     has(header,"ThesisUpdateState = 4");has(readFile(parts/L"14_scalp_overlay_and_window_messages.inl"),"AppendThesisUpdateStateDebugLines();");has(readFile(parts/L"08_ui_state_sync_and_controls.inl"),"Edited=Magenta, Updated=Yellow, Reused=Cyan, Fallback=Red");
     auto p01=readFile(parts/L"01_window_device_and_ui_setup.inl");has(p01.substr(pos(p01,"if (m_experimentCase.enabled)")),"m_debugColorMode = DebugColorMode::Natural;");
-    all(readFile(repo/L"tools/final_stage/hairgpu_thesis_practical_report.py"),{"hairgpu-thesis-practical-report-v3","edit_to_first_present_ms","post_edit_follower_gpu_median_ms","post_edit_follower_gpu_p95_ms","post_edit_render_prep_gpu_median_ms","post_edit_render_prep_gpu_p95_ms"});
+    all(readFile(repo/L"tools/final_stage/native/PracticalReport.cpp"),{"hairgpu-thesis-practical-report-v3","edit_to_first_present_ms","post_edit_follower_gpu_median_ms","post_edit_follower_gpu_p95_ms","post_edit_render_prep_gpu_median_ms","post_edit_render_prep_gpu_p95_ms"});
     auto a=pos(p19,"void GpuHairViewer::RecordThesisPracticalEditEpisode"),b=pos(p19,"bool GpuHairViewer::InjectThesisPracticalLocalEdit");need(a<b,"Edit routing order");auto hot=p19.substr(a,b-a);lacks(hot,"std::ofstream");has(hot,"bufferedEpisodes.push_back");
     std::cout<<"thesis_edit_evaluation_contract: PASS\n";
 }

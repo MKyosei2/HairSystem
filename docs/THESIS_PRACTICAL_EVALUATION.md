@@ -73,7 +73,7 @@ Formal Performanceでは既存どおり `DebugColorMode::Natural` に固定し�
 を生成する。
 
 既存の正式 Runner が生成する Frame / Novelty01 telemetry と
-`hairgpu_thesis_practical_report.py` で結合する。
+`HairSystemExperiment.exe --practical-report` で結合する。
 
 ## 実験時の原則
 

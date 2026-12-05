@@ -94,6 +94,7 @@ void selfTest(const fs::path& ownExe) {
     formalAssetSelfTest();
     preflightSelfTest();
     hypothesisSelfTest();
+    practicalReportSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
 }
@@ -198,6 +199,11 @@ int wmain(int argc,wchar_t** argv) {
             if(argc!=8)throw std::runtime_error("startup-test expects VIEWER REPORT REPETITIONS STARTUP_MS RUN_MS SHUTDOWN_MS");
             auto n=[](const wchar_t* p){std::wstring s(p);if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid startup test number");auto v=std::stoull(s);if(v==0||v>3600000)throw std::runtime_error("Startup test number out of range");return static_cast<unsigned>(v);};
             return startupTest(argv[2],argv[3],n(argv[4]),n(argv[5]),n(argv[6]),n(argv[7]));
+        }
+        if(argc==5&&std::wstring_view(argv[1])==L"--practical-report"){
+            std::wstring s=argv[4];if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid edit window");
+            auto n=std::stoull(s);if(n>1000000)throw std::runtime_error("Edit window too large");
+            return practicalReport(argv[2],argv[3],static_cast<unsigned>(n));
         }
         if(argc==3&&std::wstring_view(argv[1])==L"--hypothesis-gate"){std::cout<<dumpJson(hypothesisGate(parseJson(readFile(argv[2]))))<<"\n";return 0;}
         if(argc==3&&std::wstring_view(argv[1])==L"--branch-context-self-test"){branchContextSelfTest(argv[2]);std::cout<<"BRANCH_CONTEXT_PASS\n";return 0;}

@@ -73,6 +73,8 @@ Json nativePreflight(const fs::path& repo,bool requireFxc,bool requireClean,cons
 void preflightSelfTest();
 Json hypothesisGate(const Json& input);
 void hypothesisSelfTest();
+int practicalReport(const fs::path& input,const fs::path& output,unsigned window);
+void practicalReportSelfTest();
 Json materializeBranchContext(const fs::path& repo,const fs::path& git,const fs::path& config,const fs::path& output,const fs::path& envFile,bool allowDetached);
 void branchContextSelfTest(const fs::path& git);
 Json experimentRunPlan(const fs::path& repo, bool qualification, unsigned thermalCycles = 3);
