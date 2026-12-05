@@ -6,7 +6,7 @@ This document defines the minimum completed environment required before Novelty 
 
 ## Added now
 
-### `tools/final_stage/hairgpu_completion_gates.py`
+### `tools/final_stage/native/CompletionGate.cpp`
 
 Final hard-gate validator added after the existing runtime suite. It validates:
 
@@ -82,13 +82,13 @@ Reason: `AppMain.cpp` calls these functions for `--export-frozen-source` and `--
 
 ### 2. `tools/final_stage/Run_Final_Runtime_Suite.bat`
 
-Add `hairgpu_completion_gates.py` to the Python syntax and self-test stage:
+Add `native/CompletionGate.cpp` to the Python syntax and self-test stage:
 
 ```bat
-python -m py_compile ... "%~dp0hairgpu_completion_gates.py"
+python -m py_compile ... "%~dp0native/CompletionGate.cpp"
 if errorlevel 1 exit /b %errorlevel%
 
-python "%~dp0hairgpu_completion_gates.py" --self-test
+python "%~dp0native/CompletionGate.cpp" --self-test
 if errorlevel 1 exit /b %errorlevel%
 ```
 
@@ -122,7 +122,7 @@ Required values include:
 - asset manifest and asset SHA-256;
 - GPU vendor, device and driver identity.
 
-`hairgpu_completion_gates.py` rejects a run when any requested/applied/observed value is missing or differs.
+`native/CompletionGate.cpp` rejects a run when any requested/applied/observed value is missing or differs.
 
 ### 4. `apps/dx11_viewer/src/GpuHairViewer_parts/10_phase1_telemetry_csv_jsonl_summary.inl`
 
@@ -158,7 +158,7 @@ For native integration, add:
 ```python
 completion_exit = subprocess.run([
     sys.executable,
-    str(repo_root / "tools/final_stage/hairgpu_completion_gates.py"),
+    str(repo_root / "tools/final_stage/native/CompletionGate.cpp"),
     "--config", str(config_path),
     "--output", str(output_dir),
     "--mode", run_kind,

@@ -351,3 +351,9 @@ jobs:
                   assert len(wb.findall("s:sheets/s:sheet",ns))==26
                   q=ET.fromstring(z.read("xl/worksheets/sheet6.xml"))
                   assert q.find(".//s:c[@r='I2']/s:v",ns).text=="-8"
+      - name: Native formal database import integrity fixture
+        shell: powershell
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP ("formal_db_" + [guid]::NewGuid().ToString("N"))
+          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --final-database-self-test "$PWD\tools\final_stage\schema.sql" $out
+          if ($LASTEXITCODE -ne 0) { throw "Formal DB integrity fixture failed" }

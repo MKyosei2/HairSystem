@@ -105,6 +105,7 @@ void selfTest(const fs::path& ownExe) {
     localDebugSelfTest(ownExe);
     proxyResearchSelfTest();
     formalOutcomeSelfTest();
+    completionGateSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
 }
@@ -212,6 +213,8 @@ int wmain(int argc,wchar_t** argv) {
         }
         if(argc==3&&(std::wstring_view(argv[1])==L"--phase1-run"||std::wstring_view(argv[1])==L"--research-proxy-run"))
             return proxyPipeline(parseJson(readFile(argv[2])),std::wstring_view(argv[1])==L"--research-proxy-run");
+        if(argc==5&&std::wstring_view(argv[1])==L"--completion-gate")return completionGate(argv[2],argv[3],utf8(argv[4]));
+        if(argc==4&&std::wstring_view(argv[1])==L"--final-database-self-test"){finalDatabaseSelfTest(argv[2],argv[3]);return 0;}
         if(argc==4&&std::wstring_view(argv[1])==L"--final-workbook"){finalWorkbookExport(argv[2],argv[3]);return 0;}
         if(argc==4&&std::wstring_view(argv[1])==L"--formal-outcome-policy"){std::cout<<dumpJson(formalOutcomePolicy(parseJson(readFile(argv[2])),utf8(argv[3])))<<"\n";return 0;}
         if(argc==4&&std::wstring_view(argv[1])==L"--phase-export"){phaseWorkbookExport(argv[2],argv[3]);return 0;}

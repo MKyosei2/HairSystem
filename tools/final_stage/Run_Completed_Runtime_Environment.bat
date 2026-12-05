@@ -9,6 +9,7 @@ if "%~1"=="" (
 set "ROOT=%~dp0..\.."
 for %%I in ("%ROOT%") do set "ROOT=%%~fI"
 set "CONFIG=%~f1"
+set "NATIVE=%ROOT%\bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
 set "MODE=%~2"
 if "%MODE%"=="" set "MODE=proposal-smoke"
 set "OUTPUT=%~3"
@@ -32,7 +33,7 @@ if /I "%MODE%"=="soak30" set "GATE_MODE=long-run"
 if /I "%MODE%"=="soak2h" set "GATE_MODE=long-run"
 if /I "%MODE%"=="soak8h" set "GATE_MODE=long-run"
 
-python "%~dp0hairgpu_completion_gates.py" --config "%CONFIG%" --output "%OUTPUT%" --mode "%GATE_MODE%"
+"%NATIVE%" --completion-gate "%CONFIG%" "%OUTPUT%" "%GATE_MODE%"
 exit /b %ERRORLEVEL%
 
 :run_all
@@ -46,5 +47,5 @@ call "%~dp0Run_Final_Runtime_Suite.bat" "%CONFIG%" soak2h "%OUTPUT%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 call "%~dp0Run_Final_Runtime_Suite.bat" "%CONFIG%" soak8h "%OUTPUT%"
 if errorlevel 1 exit /b %ERRORLEVEL%
-python "%~dp0hairgpu_completion_gates.py" --config "%CONFIG%" --output "%OUTPUT%" --mode all
+"%NATIVE%" --completion-gate "%CONFIG%" "%OUTPUT%" all
 exit /b %ERRORLEVEL%
