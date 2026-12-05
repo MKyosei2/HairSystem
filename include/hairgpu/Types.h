@@ -213,6 +213,8 @@ namespace hairgpu
         float strandNoise = 0.020f;
         float followerSpread = 0.010f;
         float tipInward = 0.020f;
+        // Opt-in synthetic reference geometry: 0 canonical, 1 straight, 2 wave, 3 helix.
+        uint32_t exploratoryShape = 0u;
     };
 
     struct GpuSimulationConfig

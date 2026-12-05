@@ -89,6 +89,8 @@ PROFILE_SETTINGS: dict[str, dict[str, Any]] = {
         "repetitions": 1,
         "default_seeds": (1,),
     },
+    "exploratory": {"warmup_frames": 120, "measurement_frames": 600, "measurement_mode": "performance", "ground_truth": False, "repetitions": 1, "default_seeds": (1,2,3)},
+    "exploratory-quality": {"warmup_frames": 120, "measurement_frames": 360, "measurement_mode": "quality", "ground_truth": True, "repetitions": 1, "default_seeds": (1,2,3)},
     "pilot": {
         "warmup_frames": 300,
         "measurement_frames": 1800,
@@ -935,14 +937,23 @@ def validate_determinism(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         )
         grouped.setdefault(key, []).append(row)
     for key, rows in grouped.items():
+        repetitions = [row.get("repetition") for row in rows]
+        if (len(rows) < 3 or any(type(rep) is not int for rep in repetitions) or
+                len(set(repetitions)) != len(repetitions)):
+            issues.append({"variant":key[0],"scenario":key[1],"seed":key[2],
+                           "issue":"insufficientOrDuplicateDeterminismRepetitions"})
         for field in DETERMINISM_FIELDS:
             values: list[Any] = []
             for row in rows:
                 result = row.get("result") or {}
                 aggregate = result.get("aggregate") if isinstance(result, dict) else {}
                 value = aggregate.get(field) if isinstance(aggregate, dict) else None
-                if value is not None:
+                if isinstance(value, (str, int)) and not isinstance(value, bool) and str(value).strip() not in ("", "0", "0x0"):
                     values.append(value)
+            if len(values) != len(rows):
+                issues.append({"variant":key[0],"scenario":key[1],"seed":key[2],
+                               "field":field,"issue":"missingDeterminismHash",
+                               "observed":len(values),"expected":len(rows)})
             if len(values) > 1 and len({str(value) for value in values}) != 1:
                 issues.append(
                     {
@@ -1095,7 +1106,7 @@ def build_matrix_summary(
     abort_reason: str = "",
 ) -> dict[str, Any]:
     determinism_issues = (
-        validate_determinism(results) if profile == "determinism" else []
+        validate_determinism(results) if profile == "determinism" and not dry_run else []
     )
     input_parity_issues = validate_scenario_input_parity(results, variants)
     expected_runs = len(variants) * len(scenarios) * len(seeds) * repetitions
@@ -1207,6 +1218,16 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
             contract=contract,
             hardware_profile_contract=hardware_profile_contract,
         )
+        if args.profile in {"exploratory", "exploratory-quality"}:
+            from hairgpu_exploratory_asset import validate_generation, VERSION
+            manifest = load_json(Path(template["asset_manifest"]))
+            if manifest.get("manifestVersion") != VERSION:
+                raise ValueError("Exploratory profile requires separate exploratory manifest")
+            g = validate_generation(manifest["generation"])
+            case.update(exploratory_generation=g, guide_strand_count=g["primaryGuideStrandCount"],
+                        display_strand_count=g["displayStrandCount"], followers_per_guide=g["followersPerGuide"],
+                        follower_strand_count=g["displayStrandCount"]-g["primaryGuideStrandCount"],
+                        particles_per_guide=g["particlesPerGuide"], allowed_asset_source_branches=[manifest["sourceBranch"]])
         case_output = output / case["case_id"]
         scenario_input = materialize_seeded_timeline(
             case,
@@ -1222,7 +1243,7 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                 "HAIRGPU_N01_VARIANT": "P" if variant == "B0" else variant,
                 "HAIRGPU_N01_GROUND_TRUTH": (
                     "1"
-                    if settings.get("ground_truth") and variant not in {"B0", "B1"}
+                    if settings.get("ground_truth") and variant not in {"B0", "B1"} and not getattr(args, "guide_trajectory", False)
                     else "0"
                 ),
                 "HAIRGPU_N01_GROUND_TRUTH_INTERVAL": str(
@@ -1234,6 +1255,13 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                 "HAIRGPU_N01_BLOCK_SIZE": str(getattr(args, "block_size", 32)),
                 "HAIRGPU_N01_DYNAMIC_RATIO_PERCENT": str(getattr(args, "dynamic_ratio_percent", 65)),
                 "HAIRGPU_N01_GPU_ONLY_TIMING": "1" if getattr(args, "gpu_only_timing", False) else "0",
+                "HAIRGPU_N01_DENSE_PAYLOAD": "1" if getattr(args, "dense_payload", False) else "0",
+                "HAIRGPU_N01_REBASE_HISTORY": "1" if getattr(args, "rebase_history", False) else "0",
+                "HAIRGPU_N01_STRICT_CAPACITY": "1" if getattr(args, "strict_capacity", False) else "0",
+                "HAIRGPU_N01_GUIDE_TRAJECTORY": "1" if getattr(args, "guide_trajectory", False) else "0",
+                "HAIRGPU_N01_FOLLOWER_TRAJECTORY": "1" if getattr(args, "follower_trajectory", False) else "0",
+                "HAIRGPU_N01_RENDER_LOD_STRIDE": str(getattr(args,"render_lod_stride",0)),
+                "HAIRGPU_N01_RENDER_LOD_CYCLE": "1" if getattr(args,"render_lod_cycle",False) else "0",
                 "HAIRGPU_N01_RECOVERY_FRAMES": str(getattr(args, "recovery_frames", 0)),
                 "HAIRGPU_N01_SPARSE_RENDER": "1" if getattr(args, "sparse_render", False) else "0",
                 "HAIRGPU_N01_DIRECT_FULL_RENDER": "1" if getattr(args, "direct_full_render", False) else "0",
@@ -1241,7 +1269,7 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                 "HAIRGPU_N01_COMPACT_FOLLOWER_POINTS": "1" if getattr(args, "compact_follower_points", False) else "0",
                 "HAIRGPU_N01_SAME_FOLLOWER_REFERENCE": "1" if getattr(args, "same_follower_reference", False) else "0",
                 "HAIRGPU_N01_FAULT": getattr(args, "fault", None) or "",
-                "HAIRGPU_N01_DYNAMIC_FLOOR_PERCENT": str(getattr(args, "dynamic_floor_percent", 0)),
+                "HAIRGPU_N01_DYNAMIC_FLOOR_PERCENT": str(100 if getattr(args, "guide_trajectory", False) and variant == "A12" else getattr(args, "dynamic_floor_percent", 0)),
                 "HAIRGPU_N01_APPLIED_INPUT_AUDIT": "1" if getattr(args, "applied_input_audit", False) and settings["measurement_mode"] != "performance" else "0",
                 "HAIRGPU_N01_DESIGN_SCENARIO": scenario,
                 "HAIRGPU_N01_TIMELINE_OWNS_EXTERNAL_INPUTS": "1",
@@ -1253,6 +1281,10 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                 "HAIRGPU_RANDOM_SEED": str(seed),
             }
         )
+        # Bind controls into the normalized case/fingerprint, not only an unbound sidecar.
+        case["n01_runtime_controls"] = {k: v for k, v in env.items()
+                                        if k.startswith("HAIRGPU_N01_") and k != "HAIRGPU_N01_TELEMETRY_DIR"}
+        case.pop("settings_hash", None)
         # Keep actual runtime controls adjacent to raw evidence. These settings
         # are experimental controls, not a modification of the frozen contract.
         case_output.mkdir(parents=True, exist_ok=True)
@@ -1412,6 +1444,13 @@ def main() -> int:
     parser.add_argument("--sparse-render", action="store_true")
     parser.add_argument("--direct-full-render", action="store_true")
     parser.add_argument("--async-counters", action="store_true", help="Opt-in nonblocking P Performance feedback; validate separately.")
+    parser.add_argument("--dense-payload", action="store_true")
+    parser.add_argument("--rebase-history", action="store_true")
+    parser.add_argument("--strict-capacity", action="store_true")
+    parser.add_argument("--render-lod-stride",type=int,choices=(0,1,2,4),default=0)
+    parser.add_argument("--render-lod-cycle",action="store_true")
+    parser.add_argument("--follower-trajectory", action="store_true")
+    parser.add_argument("--guide-trajectory", action="store_true", help="Independent quality P/A12 runs: all Guide candidates forced dynamic in A12; no legacy reference.")
     parser.add_argument("--compact-follower-points", action="store_true")
     parser.add_argument("--same-follower-reference", action="store_true")
     parser.add_argument("--dynamic-floor-percent", type=int, choices=range(101), default=0)
@@ -1420,10 +1459,18 @@ def main() -> int:
     parser.add_argument("--decision-audit", action="store_true",
                         help="Record route-decision evidence separately from the formal gate.")
     args = parser.parse_args()
+    if args.render_lod_cycle and not args.render_lod_stride:
+        parser.error("LOD cycle requires explicit LOD stride")
+    if args.render_lod_stride and args.profile not in {"performance","smoke"}:
+        parser.error("LOD requires separate performance/smoke diagnostic")
+    if args.follower_trajectory and not args.guide_trajectory:
+        parser.error("follower trajectory requires --guide-trajectory")
+    if args.guide_trajectory and (args.profile not in {"smoke", "pilot"} or set(parse_csv_values(args.variants, ALL_VARIANTS)) != {"P", "A12"} or args.payload_percent != 100 or not args.strict_capacity or not args.applied_input_audit or args.fault or args.same_follower_reference or args.dynamic_floor_percent):
+        parser.error("guide trajectory requires P,A12, smoke/pilot, full capacity, strict admission, applied input audit and no other fault/reference/floor controls")
     if args.same_follower_reference and (args.profile not in {"smoke", "pilot", "formal"} or args.variants != "P"):
         parser.error("--same-follower-reference requires a P-only quality profile")
-    if args.dynamic_floor_percent and (args.profile != "smoke" or args.fault or any(v not in {"P", "A12"} for v in args.variants.split(","))):
-        parser.error("dynamic floor is a separate P/A12 smoke diagnostic, not a formal measurement")
+    if args.dynamic_floor_percent and (args.profile not in {"smoke", "performance"} or args.fault or any(v not in {"P", "A12", "B0"} for v in args.variants.split(","))):
+        parser.error("dynamic floor requires a separate P/A12/B0 smoke or performance diagnostic")
     if args.fault and (args.profile != "smoke" or args.variants != "P"):
         parser.error("--fault requires --profile smoke --variants P")
     try:

@@ -531,8 +531,20 @@
                     nullptr,
                     0);
                 const UINT verticesPerStrand = m_asset.particlesPerStrand * 2u;
-                const UINT instanceCount = static_cast<UINT>(m_asset.strands.size());
+                const UINT lodStride = std::max<UINT>(1u, static_cast<UINT>(rc.renderPadding0));
+                const UINT instanceCount = rc.renderPadding0 > 0.0f
+                    ? m_asset.guideStrandCount + (m_asset.followerStrandCount + lodStride - 1u) / lodStride
+                    : static_cast<UINT>(m_asset.strands.size());
                 m_context->DrawInstanced(verticesPerStrand, instanceCount, 0u, 0u);
+                if (rc.renderPadding0 > 0.0f && ShouldCaptureCurrentFrame())
+                {
+                    const std::array<uint32_t, 6u> row = {m_globalFrameIndex, lodStride,
+                        m_asset.guideStrandCount, m_asset.followerStrandCount, instanceCount, verticesPerStrand};
+                    if (!m_experimentalRenderLodRows.empty() && m_experimentalRenderLodRows.back()[0] == m_globalFrameIndex)
+                        m_experimentalRenderLodRows.back() = row;
+                    else
+                        m_experimentalRenderLodRows.push_back(row);
+                }
                 m_lastCurrentHairDrawCalls = 1u;
                 m_lastCurrentHairVertexCount = static_cast<uint64_t>(verticesPerStrand) * instanceCount;
                 m_lastCurrentHairPrimitiveCount = static_cast<uint64_t>(m_asset.particlesPerStrand - 1u) * 2ull * instanceCount;

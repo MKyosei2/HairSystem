@@ -2,15 +2,18 @@
 
 #include "hairgpu/AssetIO.h"
 #include "hairgpu/Types.h"
+#include "hairgpu/Validation.h"
 
 #include <windows.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -130,6 +133,58 @@ namespace
         header.displayStrandCount = kDisplayStrandCount;
         header.particlesPerStrand = kParticlesPerStrand;
         header.groupsPerGuide = kGroupsPerGuide;
+        header.groupsPerBlock = kGroupsPerBlock;
+        header.guideGroupCount = static_cast<uint32_t>(totalGroups64);
+        header.blockCount = static_cast<uint32_t>(totalBlocks64);
+        header.topologyHash = Fnv1a64(records.data(), records.size() * sizeof(records.front()));
+
+        std::ofstream output(outputPath, std::ios::binary | std::ios::trunc);
+        if (!output)
+        {
+            return false;
+        }
+        output.write(reinterpret_cast<const char*>(&header), sizeof(header));
+        output.write(reinterpret_cast<const char*>(records.data()),
+                     static_cast<std::streamsize>(records.size() * sizeof(records.front())));
+        output.flush();
+        return output.good();
+    }
+
+    bool WriteExploratoryTopology(const std::filesystem::path& outputPath, uint32_t guides, uint32_t followers, uint32_t particles)
+    {
+        const uint32_t blocksPerGuide =
+            ((particles - 1u) + kGroupsPerBlock - 1u) / kGroupsPerBlock;
+        const uint64_t totalGroups64 =
+            static_cast<uint64_t>(guides) * (particles - 1u);
+        const uint64_t totalBlocks64 =
+            static_cast<uint64_t>(guides) * blocksPerGuide;
+        if (totalGroups64 > std::numeric_limits<uint32_t>::max() ||
+            totalBlocks64 > std::numeric_limits<uint32_t>::max())
+        {
+            return false;
+        }
+
+        std::vector<CanonicalGuideTopologyRecord> records;
+        records.reserve(guides);
+        for (uint32_t guide = 0u; guide < guides; ++guide)
+        {
+            CanonicalGuideTopologyRecord record;
+            record.guideIndex = guide;
+            record.firstGroup = guide * (particles - 1u);
+            record.groupCount = (particles - 1u);
+            record.firstBlock = guide * blocksPerGuide;
+            record.blockCount = blocksPerGuide;
+            records.push_back(record);
+        }
+
+        CanonicalTopologyHeader header;
+        std::memcpy(header.magic, kTopologyMagic, sizeof(kTopologyMagic));
+        header.formatVersion = 1u;
+        header.guideStrandCount = guides;
+        header.followerStrandCount = guides * followers;
+        header.displayStrandCount = (guides * (followers + 1u));
+        header.particlesPerStrand = particles;
+        header.groupsPerGuide = (particles - 1u);
         header.groupsPerBlock = kGroupsPerBlock;
         header.guideGroupCount = static_cast<uint32_t>(totalGroups64);
         header.blockCount = static_cast<uint32_t>(totalBlocks64);
@@ -321,6 +376,219 @@ namespace
         const int validationResult = ValidateCanonicalFrozenSource(outputDirectory);
         return validationResult == 0 ? 0 : 70 + validationResult;
     }
+    // Non-scalp synthetic suspended fiber patch, using the same contiguous
+    // guide/follower topology and GPU solver, not a fabric constitutive model.
+    hairgpu::HairAsset BuildExploratoryFiberPatch(uint32_t guides, uint32_t followers,
+        uint32_t particles, float segmentLength)
+    {
+        hairgpu::HairAsset asset;
+        asset.guideStrandCount = guides;
+        asset.followerStrandCount = guides * followers;
+        asset.particlesPerStrand = particles;
+        asset.scalpMesh.positions = {{-0.30f,1.80f,-0.30f},{0.30f,1.80f,-0.30f},
+            {0.30f,1.80f,0.30f},{-0.30f,1.80f,0.30f}};
+        asset.scalpMesh.normals.assign(4u, hairgpu::Vec3(0.0f,-1.0f,0.0f));
+        asset.scalpMesh.uvs = {{0.0f,0.0f},{1.0f,0.0f},{1.0f,1.0f},{0.0f,1.0f}};
+        asset.scalpMesh.triangles = {{0u,1u,2u},{0u,2u,3u}};
+        asset.scalpMesh.skinWeights.resize(4u);
+        asset.scalpMesh.boneCount = 1u;
+        const uint32_t grid = static_cast<uint32_t>(std::ceil(std::sqrt(static_cast<float>(guides))));
+        const auto append = [&](uint32_t guide, int32_t follower)
+        {
+            float u = (static_cast<float>(guide % grid) + 0.5f) / static_cast<float>(grid);
+            float v = (static_cast<float>(guide / grid) + 0.5f) / static_cast<float>(grid);
+            if (follower >= 0)
+            {
+                const float angle = 6.2831853f * static_cast<float>(follower) / static_cast<float>(followers);
+                const float spread = 0.20f / static_cast<float>(grid);
+                u = std::clamp(u + spread * std::cos(angle), 0.0f, 1.0f);
+                v = std::clamp(v + spread * std::sin(angle), 0.0f, 1.0f);
+            }
+            hairgpu::RootBinding binding;
+            binding.rootUv = {u,v};
+            if (u >= v)
+            {
+                binding.triangleIndex = 0u;
+                binding.barycentric = {1.0f-u,u-v,v};
+            }
+            else
+            {
+                binding.triangleIndex = 1u;
+                binding.barycentric = {1.0f-v,u,v-u};
+            }
+            hairgpu::StrandRange strand;
+            strand.pointOffset = static_cast<uint32_t>(asset.restPoints.size());
+            strand.pointCount = particles;
+            strand.groupId = follower < 0 ? 0u : 1u;
+            strand.flags = follower < 0 ? static_cast<uint32_t>(hairgpu::StrandFlags::Guide) : 0u;
+            asset.strands.push_back(strand);
+            asset.rootBindings.push_back(binding);
+            hairgpu::FollowData follow;
+            follow.parentGuide = follower < 0 ? -1 : static_cast<int32_t>(guide);
+            follow.followWeight = 0.99f;
+            follow.clumpWeight = 0.0f;
+            follow.noiseWeight = 0.0f;
+            asset.followData.push_back(follow);
+            hairgpu::StrandMaterial material;
+            material.rootWidth = 0.0008f;
+            material.tipWidth = 0.0008f;
+            asset.materials.push_back(material);
+            for (uint32_t i = 0u; i < particles; ++i)
+            {
+                asset.restPoints.push_back({-0.30f + 0.60f*u,1.80f - segmentLength*static_cast<float>(i),-0.30f + 0.60f*v});
+                asset.pointWidths.push_back(material.rootWidth);
+            }
+        };
+        for (uint32_t guide = 0u; guide < guides; ++guide) append(guide,-1);
+        for (uint32_t guide = 0u; guide < guides; ++guide)
+            for (uint32_t f = 0u; f < followers; ++f) append(guide,static_cast<int32_t>(f));
+        return asset;
+    }
+
+    // Two separated scalp meshes in one GPU HairAsset; one shared animation rig.
+    hairgpu::HairAsset BuildExploratoryMultiScalp(uint32_t guides, uint32_t followers,
+        uint32_t particles, float segmentLength, const hairgpu::WigParameters& wig, uint32_t characters)
+    {
+        if (wig.exploratoryShape == 4u)
+            return BuildExploratoryFiberPatch(guides, followers, particles, segmentLength);
+        if (characters == 1u)
+            return hairgpu::BuildStaticWigHairAsset(guides, followers, particles, segmentLength, wig);
+        const auto source = hairgpu::BuildStaticWigHairAsset(guides / characters, followers, particles, segmentLength, wig);
+        hairgpu::HairAsset result;
+        result.guideStrandCount = guides;
+        result.followerStrandCount = guides * followers;
+        result.particlesPerStrand = particles;
+        result.scalpMesh.boneCount = source.scalpMesh.boneCount;
+        const auto offset = [&](uint32_t ch) {
+            return hairgpu::Vec3(static_cast<float>(ch) - 0.5f * static_cast<float>(characters - 1u), 0.0f, 0.0f);
+        };
+        for (uint32_t ch = 0u; ch < characters; ++ch)
+        {
+            const uint32_t vertexBase = static_cast<uint32_t>(result.scalpMesh.positions.size());
+            for (const auto& p : source.scalpMesh.positions) result.scalpMesh.positions.push_back(p + offset(ch));
+            result.scalpMesh.normals.insert(result.scalpMesh.normals.end(), source.scalpMesh.normals.begin(), source.scalpMesh.normals.end());
+            result.scalpMesh.uvs.insert(result.scalpMesh.uvs.end(), source.scalpMesh.uvs.begin(), source.scalpMesh.uvs.end());
+            result.scalpMesh.skinWeights.insert(result.scalpMesh.skinWeights.end(), source.scalpMesh.skinWeights.begin(), source.scalpMesh.skinWeights.end());
+            for (const auto& t : source.scalpMesh.triangles)
+                result.scalpMesh.triangles.push_back({t.a + vertexBase, t.b + vertexBase, t.c + vertexBase});
+        }
+        for (uint32_t pass = 0u; pass < 2u; ++pass)
+        {
+            const size_t first = pass == 0u ? 0u : source.guideStrandCount;
+            const size_t stop = pass == 0u ? source.guideStrandCount : source.strands.size();
+            for (uint32_t ch = 0u; ch < characters; ++ch)
+            {
+                for (size_t i = first; i < stop; ++i)
+                {
+                    auto strand = source.strands[i];
+                    const uint32_t sourceOffset = strand.pointOffset;
+                    strand.pointOffset = static_cast<uint32_t>(result.restPoints.size());
+                    result.strands.push_back(strand);
+                    for (uint32_t j = 0u; j < strand.pointCount; ++j)
+                    {
+                        result.restPoints.push_back(source.restPoints[sourceOffset + j] + offset(ch));
+                        result.pointWidths.push_back(source.pointWidths[sourceOffset + j]);
+                    }
+                    auto binding = source.rootBindings[i];
+                    binding.triangleIndex += ch * static_cast<uint32_t>(source.scalpMesh.triangles.size());
+                    result.rootBindings.push_back(binding);
+                    auto follow = source.followData[i];
+                    if (follow.parentGuide >= 0) follow.parentGuide += static_cast<int32_t>(ch * source.guideStrandCount);
+                    result.followData.push_back(follow);
+                    result.materials.push_back(source.materials[i]);
+                }
+            }
+        }
+        return result;
+    }
+
+    // Separate CPU-only exploratory export/validation. Do not relax canonical export.
+    int ExploratoryFrozenSource(bool generate)
+    {
+        if (__argc != 9) return 64;
+        uint32_t values[6] = {};
+        for (int i = 0; i < 6; ++i)
+        {
+            wchar_t* end = nullptr;
+            const unsigned long n = std::wcstoul(__wargv[i + 3], &end, 10);
+            if (end == __wargv[i + 3] || *end != L'\0' || n > 100000u) return 64;
+            values[i] = static_cast<uint32_t>(n);
+        }
+        const uint32_t guides = values[0], followers = values[1], particles = values[2], lengthMm = values[3], shape = values[4], characters = values[5];
+        const uint64_t strands = static_cast<uint64_t>(guides) * (followers + 1u);
+        if (guides < 1u || guides > 4000u || followers < 1u || followers > 64u ||
+            particles < 8u || particles > 128u || strands > 100000u ||
+            strands * particles > 12800000u || lengthMm < 50u || lengthMm > 1500u || shape > 4u || (shape == 3u && particles < 32u) || characters < 1u || characters > 2u || guides % characters != 0u || (shape == 4u && characters != 1u)) return 64;
+        const std::filesystem::path root(__wargv[2]);
+        const auto assetPath = root / L"exploratory.hairbin";
+        const auto topologyPath = root / L"exploratory_topology.bin";
+        const auto settingsPath = root / L"generator_settings.json";
+        std::string error;
+        if (generate)
+        {
+            std::error_code ec;
+            if (!std::filesystem::create_directories(root, ec) || ec) return 65;
+            hairgpu::SetSampleMaskOverridePaths(nullptr, nullptr);
+            hairgpu::SetSampleMaskSourceMode(hairgpu::SampleMaskSourceMode::Procedural);
+            auto wig = hairgpu::DefaultWigParameters();
+            wig.exploratoryShape = shape;
+            const auto asset = BuildExploratoryMultiScalp(guides, followers, particles,
+                static_cast<float>(lengthMm) / (1000.0f * static_cast<float>(particles - 1u)), wig, characters);
+            if (!hairgpu::SaveHairAssetToHairBinary(assetPath, asset, error) ||
+                !WriteExploratoryTopology(topologyPath, guides, followers, particles)) return 67;
+            std::ofstream out(settingsPath);
+            out << "{\"schemaVersion\":\"sgapt-exploratory-generator-v1\",\"guideStrandCount\":" << guides
+                << ",\"followersPerGuide\":" << followers << ",\"displayStrandCount\":" << strands
+                << ",\"particlesPerStrand\":" << particles << ",\"referenceLengthMm\":" << lengthMm
+                << ",\"shape\":" << shape << ",\"characters\":" << characters << ",\"solverIterations\":6,\"groupsPerBlock\":32}\n";
+            out.close();
+            if (!out) return 69;
+        }
+        hairgpu::HairAsset asset;
+        if (!hairgpu::LoadHairAssetFromHairBinary(assetPath, asset, error) ||
+            asset.guideStrandCount != guides || asset.followerStrandCount != guides * followers ||
+            asset.particlesPerStrand != particles || asset.strands.size() != strands ||
+            asset.restPoints.size() != strands * particles ||
+            asset.pointWidths.size() != asset.restPoints.size() ||
+            asset.followData.size() != strands || asset.rootBindings.size() != strands) return 72;
+        const auto report = hairgpu::ValidateHairAsset(asset);
+        if (!report.valid || report.invalidGuidePrefixCount || report.invalidFollowerSuffixCount) return 72;
+        if (shape == 4u && (asset.scalpMesh.positions.size() != 4u || asset.scalpMesh.triangles.size() != 2u)) return 72;
+        if (characters > 1u)
+        {
+            if (asset.scalpMesh.triangles.size() % characters != 0u) return 72;
+            const uint32_t guidesPerCharacter = guides / characters;
+            const uint32_t trianglesPerCharacter = static_cast<uint32_t>(asset.scalpMesh.triangles.size()) / characters;
+            if (trianglesPerCharacter == 0u) return 72;
+            for (uint32_t i = 0u; i < strands; ++i)
+            {
+                const uint32_t ch = i < guides ? i / guidesPerCharacter : (i - guides) / (guidesPerCharacter * followers);
+                if (asset.rootBindings[i].triangleIndex / trianglesPerCharacter != ch) return 72;
+                if (i >= guides && (asset.followData[i].parentGuide < 0 ||
+                    static_cast<uint32_t>(asset.followData[i].parentGuide) / guidesPerCharacter != ch)) return 72;
+            }
+        }
+        std::ifstream in(topologyPath, std::ios::binary);
+        CanonicalTopologyHeader header;
+        const uint32_t groups = particles - 1u, blocks = (groups + kGroupsPerBlock - 1u) / kGroupsPerBlock;
+        if (!in.read(reinterpret_cast<char*>(&header), sizeof(header)) ||
+            std::memcmp(header.magic, kTopologyMagic, sizeof(kTopologyMagic)) != 0 ||
+            header.formatVersion != 1u || header.guideStrandCount != guides ||
+            header.followerStrandCount != guides * followers || header.displayStrandCount != strands ||
+            header.particlesPerStrand != particles || header.groupsPerGuide != groups ||
+            header.groupsPerBlock != kGroupsPerBlock || header.guideGroupCount != guides * groups ||
+            header.blockCount != guides * blocks) return 74;
+        std::vector<CanonicalGuideTopologyRecord> records(guides);
+        if (!in.read(reinterpret_cast<char*>(records.data()), static_cast<std::streamsize>(records.size() * sizeof(records.front()))) ||
+            Fnv1a64(records.data(), records.size() * sizeof(records.front())) != header.topologyHash) return 75;
+        for (uint32_t i = 0; i < guides; ++i)
+            if (records[i].guideIndex != i || records[i].firstGroup != i * groups ||
+                records[i].groupCount != groups || records[i].firstBlock != i * blocks ||
+                records[i].blockCount != blocks) return 76;
+        in.peek();
+        return in.eof() && std::filesystem::is_regular_file(settingsPath) ? 0 : 77;
+    }
+
     struct LocalDebugCaptureOptions
     {
         bool enabled = false;
@@ -998,6 +1266,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
     }
 
     SetCurrentDirectoryW(exeDir.c_str());
+
+    if (ArgumentEquals(1, L"--export-exploratory-source")) return ExploratoryFrozenSource(true);
+    if (ArgumentEquals(1, L"--validate-exploratory-source")) return ExploratoryFrozenSource(false);
 
     if (ArgumentEquals(1, L"--export-frozen-source"))
     {

@@ -7,7 +7,7 @@ from pathlib import Path
 REASONS = (
     "optimized_full_dynamic", "warmup", "hold", "missing_warmup_counters",
     "topology", "edit", "dependency", "dynamic_ratio", "payload_overflow",
-    "gpu_request", "repair_failure", "false_static", "ewma",
+    "gpu_request", "repair_failure", "false_static", "ewma", "pre_solve_admission",
 )
 COUNTER_BITS = sum(1 << i for i in range(7, 12))
 

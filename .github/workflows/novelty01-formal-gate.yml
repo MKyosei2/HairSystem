@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - Novelty01
+      - thesis-final-qualification-20261205
   pull_request:
     paths:
       - '.github/workflows/novelty01-formal-gate.yml'
@@ -105,6 +106,33 @@ jobs:
         run: |
           & .\bin\Release\HairSystem\HairSystem.exe --native-self-test 2>&1 |
             Tee-Object -FilePath artifacts/native_self_test.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Exploratory asset native round trip
+        shell: pwsh
+        run: |
+          $assetDir = Join-Path $PWD "artifacts/exploratory_native"
+          & .\bin\Release\HairSystem\HairSystem.exe --export-exploratory-source $assetDir 32 2 32 300 3 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\bin\Release\HairSystem\HairSystem.exe --validate-exploratory-source $assetDir 32 2 32 300 3 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Two-scalp topology round trip
+        shell: pwsh
+        run: |
+          $assetDir = Join-Path $PWD "artifacts/exploratory_multi"
+          & .\bin\Release\HairSystem\HairSystem.exe --export-exploratory-source $assetDir 32 2 32 300 0 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\bin\Release\HairSystem\HairSystem.exe --validate-exploratory-source $assetDir 32 2 32 300 0 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Fiber patch native round trip
+        shell: pwsh
+        run: |
+          $assetDir = Join-Path $PWD "artifacts/exploratory_fiber"
+          & .\bin\Release\HairSystem\HairSystem.exe --export-exploratory-source $assetDir 32 2 32 300 4 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\bin\Release\HairSystem\HairSystem.exe --validate-exploratory-source $assetDir 32 2 32 300 4 1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Baseline shader self-test

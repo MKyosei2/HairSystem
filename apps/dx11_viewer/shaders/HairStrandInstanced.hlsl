@@ -152,7 +152,11 @@ VSOutput VSMain(VSInput input)
 
     const uint safeStrandCount = max(TotalStrandCount, 1u);
     const uint safePointCount = max(ParticlesPerStrand, 1u);
-    const uint strandIndex = min(input.instanceId, safeStrandCount - 1u);
+    const uint lodStride = max((uint)_RenderPadding0, 1u);
+    const uint lodInstance = input.instanceId < GuideStrandCount
+        ? input.instanceId
+        : GuideStrandCount + (input.instanceId - GuideStrandCount) * lodStride;
+    const uint strandIndex = min(lodInstance, safeStrandCount - 1u);
     const uint pointIndex = min(input.vertexId >> 1u, safePointCount - 1u);
     const float u = (safePointCount > 1u)
         ? float(pointIndex) / float(safePointCount - 1u)

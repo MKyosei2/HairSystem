@@ -692,12 +692,7 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
             m_context->Unmap(slot.counters.Get(), 0u);
             runtime->latestCountersValid = true;
             runtime->latestCounterSourceFrame = slot.sourceFrame;
-            const uint32_t dirtyFollowers = std::min<uint32_t>(
-                runtime->latestCounters.Get(
-                    hairgpu::novelty01::Counter_DirtyFollowers),
-                m_asset.followerStrandCount);
-            runtime->activeGuides.clear();
-            runtime->activeFollowers.assign(dirtyFollowers, 0u);
+            // Consumers read Counter_DirtyFollowers directly from this snapshot.
             slot.issued = false;
             slot.ageFrames = 0u;
             slot.issuedSourceBuffer.Reset();
@@ -895,12 +890,7 @@ void GpuHairViewer::ExecuteNovelty01ExperimentTick(float dt)
 
             runtime->latestCountersValid = true;
             runtime->latestCounterSourceFrame = slot.sourceFrame;
-            const uint32_t dirtyFollowers = std::min<uint32_t>(
-                runtime->latestCounters.Get(
-                    hairgpu::novelty01::Counter_DirtyFollowers),
-                m_asset.followerStrandCount);
-            runtime->activeGuides.clear();
-            runtime->activeFollowers.assign(dirtyFollowers, 0u);
+            // Consumers read Counter_DirtyFollowers directly from this snapshot.
             slot.issued = false;
             slot.ageFrames = 0u;
             state.writeIndex = 0u;

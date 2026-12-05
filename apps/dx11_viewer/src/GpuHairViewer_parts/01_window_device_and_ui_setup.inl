@@ -620,6 +620,17 @@
 
     void GpuHairViewer::EnforceFixedWorkload()
     {
+        if (m_experimentCase.enabled && GetEnvironmentVariableString(L"HAIRGPU_EXPLORATORY_WORKLOAD") == L"1")
+        {
+            m_builderGuideCount = m_experimentCase.requestedGuideCount;
+            m_builderFollowersPerGuide = m_experimentCase.requestedDisplayStrandCount / m_builderGuideCount - 1u;
+            m_builderParticlesPerStrand = m_experimentCase.requestedParticlesPerGuide;
+            m_simConfig.solverIterations = kFixedSolverIterations;
+            m_simConfig.fixedTimeStep = kFixedTimeStepSeconds;
+            m_experimentCase.requestedSolverIterations = kFixedSolverIterations;
+            m_experimentCase.fixedTimeStepSeconds = kFixedTimeStepSeconds;
+            return;
+        }
         m_builderGuideCount = kFixedGuideCount;
         m_builderFollowersPerGuide = kFixedFollowersPerGuide;
         m_builderParticlesPerStrand = kFixedParticlesPerStrand;
@@ -698,14 +709,14 @@
             }
 
             const uint64_t expectedFormalStrands =
-                static_cast<uint64_t>(kFixedGuideCount) *
-                static_cast<uint64_t>(kFixedFollowersPerGuide + 1u);
+                static_cast<uint64_t>(m_builderGuideCount) *
+                static_cast<uint64_t>(m_builderFollowersPerGuide + 1u);
             const uint64_t expectedFormalPoints =
-                expectedFormalStrands * static_cast<uint64_t>(kFixedParticlesPerStrand);
+                expectedFormalStrands * static_cast<uint64_t>(m_builderParticlesPerStrand);
             const bool formalShapeValid =
-                formalAsset.guideStrandCount == kFixedGuideCount &&
-                formalAsset.followerStrandCount == kFixedGuideCount * kFixedFollowersPerGuide &&
-                formalAsset.particlesPerStrand == kFixedParticlesPerStrand &&
+                formalAsset.guideStrandCount == m_builderGuideCount &&
+                formalAsset.followerStrandCount == m_builderGuideCount * m_builderFollowersPerGuide &&
+                formalAsset.particlesPerStrand == m_builderParticlesPerStrand &&
                 formalAsset.strands.size() == expectedFormalStrands &&
                 formalAsset.restPoints.size() == expectedFormalPoints &&
                 formalAsset.pointWidths.size() == expectedFormalPoints &&
@@ -941,6 +952,25 @@
         m_colliders.capsules.push_back({ { -0.19f, 1.36f, 0.02f }, 0.11f, { -0.42f, 1.15f, 0.04f }, 0.08f });
         m_colliders.capsules.push_back({ {  0.19f, 1.36f, 0.02f }, 0.11f, {  0.42f, 1.15f, 0.04f }, 0.08f });
         m_colliders.capsules.push_back({ {  0.00f, 1.44f, -0.08f }, 0.14f, {  0.00f, 0.92f, -0.10f }, 0.16f });
+        if (m_experimentCase.enabled && GetEnvironmentVariableString(L"HAIRGPU_EXPLORATORY_WORKLOAD") == L"1" &&
+            GetEnvironmentVariableString(L"HAIRGPU_EXPLORATORY_CHARACTERS") == L"2")
+        {
+            m_colliders.spheres.clear();
+            m_colliders.capsules.clear();
+            for (float x : {-0.5f, 0.5f})
+            {
+                m_colliders.spheres.push_back({ {x, 1.66f, 0.0f}, 0.215f });
+                m_colliders.capsules.push_back({ {x, 1.44f, -0.08f}, 0.14f, {x, 0.92f, -0.10f}, 0.16f });
+            }
+        }
+
+        if (m_experimentCase.enabled && GetEnvironmentVariableString(L"HAIRGPU_EXPLORATORY_WORKLOAD") == L"1" &&
+            GetEnvironmentVariableString(L"HAIRGPU_EXPLORATORY_SHAPE") == L"4")
+        {
+            m_colliders.spheres.clear();
+            m_colliders.capsules.clear();
+            m_colliders.planes.clear();
+        }
 
         if (!CreateWindowAndDevice(instance, showCommand))
         {

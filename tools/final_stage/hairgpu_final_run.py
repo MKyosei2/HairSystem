@@ -606,9 +606,11 @@ def validate_asset_manifest(
     path: Path,
     repo_root: Path,
     allowed_source_branches: Iterable[str] | None = None,
+    exploratory_generation: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     manifest = read_json(path); problems: list[dict[str, Any]] = []
-    if str(manifest.get("manifestVersion", "")) != "novelty01-100k-v1.6":
+    expected_version = "sgapt-exploratory-v1" if exploratory_generation is not None else "novelty01-100k-v1.6"
+    if str(manifest.get("manifestVersion", "")) != expected_version:
         problems.append(issue("E_ASSET_MANIFEST_VERSION", "Frozen asset manifest version is incompatible.", observed=manifest.get("manifestVersion")))
     if manifest.get("freezeStatus") != "FROZEN":
         problems.append(issue("E_ASSET_NOT_FROZEN", "Formal asset manifest must be FROZEN.", observed=manifest.get("freezeStatus")))
@@ -618,6 +620,14 @@ def validate_asset_manifest(
         "followersPerGuide": 24, "particlesPerGuide": 128, "solverIterations": 6,
         "groupsPerBlock": 32,
     }
+    if exploratory_generation is not None:
+        from hairgpu_exploratory_asset import validate_generation, expected_settings
+        expected_generation = validate_generation(exploratory_generation)
+        if len(manifest.get("bundleFiles", [])) != 3:
+            problems.append(issue("E_EXPLORATORY_BUNDLE","Three hashed members required."))
+        settings_path, path_error = _resolve_bundle_member(path, manifest.get("generatorSettingsPath"))
+        if path_error or settings_path is None or not settings_path.is_file() or read_json(settings_path) != expected_settings(expected_generation):
+            problems.append(issue("E_EXPLORATORY_SETTINGS","Generator settings mismatch."))
     for key, expected in expected_generation.items():
         if _to_int(generation.get(key), -1) != expected:
             problems.append(issue("E_ASSET_GENERATION_CONTRACT", f"Invalid generation value: {key}", expected=expected, observed=generation.get(key)))
@@ -735,8 +745,15 @@ def validate_frozen_asset_with_viewer(
     if cache_key in _FROZEN_ASSET_VIEWER_VALIDATION_CACHE:
         return []
     try:
+        manifest = read_json(manifest_path)
+        command = [str(viewer_exe), "--validate-frozen-source", str(manifest_path.parent.resolve())]
+        if manifest.get("manifestVersion") == "sgapt-exploratory-v1":
+            from hairgpu_exploratory_asset import validate_generation
+            g = validate_generation(manifest["generation"])
+            command = [str(viewer_exe),"--validate-exploratory-source",str(manifest_path.parent.resolve()),
+                       *[str(g[k]) for k in ("primaryGuideStrandCount","followersPerGuide","particlesPerGuide","referenceLengthMm","shape","characters")]]
         completed = subprocess.run(
-            [str(viewer_exe), "--validate-frozen-source", str(manifest_path.parent.resolve())],
+            command,
             cwd=viewer_exe.parent,
             capture_output=True,
             text=True,
@@ -1344,6 +1361,13 @@ def collect_hardware_probe(profile_name: str = "", phase: str = "") -> dict[str,
 def _build_environment(case: Mapping[str, Any], paths: Mapping[str, Path], repo_root: Path,
                        viewer_exe: Path, asset_manifest: Mapping[str, Any]) -> dict[str, str]:
     env = dict(os.environ)
+    controls = case.get("n01_runtime_controls", {})
+    if not isinstance(controls, Mapping) or any(
+        not isinstance(k, str) or not k.startswith("HAIRGPU_N01_") or not isinstance(v, str)
+        for k, v in controls.items()
+    ):
+        raise ValueError("Invalid case-bound SG-APT runtime controls")
+    env.update(controls)
     timeline_path = resolve_path(case.get("scenario_timeline"), repo_root)
     manifest_path = resolve_path(case.get("asset_manifest"), repo_root)
     shader_root = resolve_path(case.get("shader_root"), repo_root)
@@ -1419,6 +1443,9 @@ def _build_environment(case: Mapping[str, Any], paths: Mapping[str, Path], repo_
 
     values = {
         "HAIRGPU_EXPERIMENT_MODE": 1,
+        "HAIRGPU_EXPLORATORY_WORKLOAD": int(bool(case.get("exploratory_generation"))),
+        "HAIRGPU_EXPLORATORY_CHARACTERS": int((case.get("exploratory_generation") or {}).get("characters",1)),
+        "HAIRGPU_EXPLORATORY_SHAPE": int((case.get("exploratory_generation") or {}).get("shape",0)),
         "HAIRGPU_CASE_JSON": str(paths["case"]),
         "HAIRGPU_CASE_ID": case["case_id"],
         "HAIRGPU_EXPERIMENT_CASE_ID": case["case_id"],
@@ -1800,9 +1827,10 @@ def _nvidia_gpu_health() -> dict[str, Any]:
             check=False,
         )
         if run.returncode == 0 and run.stdout.strip():
-            fields = [item.strip() for item in run.stdout.splitlines()[0].split(",")]
+            lines = [line for line in run.stdout.splitlines() if line.strip()]
+            fields = [item.strip() for item in lines[0].split(",")]
             if len(fields) >= 2:
-                result: dict[str, Any] = {}
+                result: dict[str, Any] = {"gpuPowerSingleBoard": len(lines) == 1}
                 temperature = _to_float(fields[0])
                 clock = _to_float(fields[1])
                 utilization = _to_float(fields[2]) if len(fields) > 2 else None
@@ -2229,8 +2257,8 @@ def validate_outputs(case: Mapping[str, Any], paths: Mapping[str, Path],
             required_mask |= AVAILABILITY_BITS[name]
     frame_ms: list[float] = []; gpu_ms: list[float] = []
     for index, row in enumerate(json_rows):
-        if _to_int(row.get("totalStrandCount"), -1) != 100000:
-            problems.append(issue("E_FRAME_WORKLOAD_STRANDS", f"Frame {index} did not contain 100,000 strands.", observed=row.get("totalStrandCount"))); break
+        if _to_int(row.get("totalStrandCount"), -1) != int(case.get("display_strand_count", 100000)):
+            problems.append(issue("E_FRAME_WORKLOAD_STRANDS", f"Frame {index} did not contain requested strands.", expected=case.get("display_strand_count"), observed=row.get("totalStrandCount"))); break
         for field, code in (
             ("syntheticMetricCount", "E_SYNTHETIC_METRIC"),
             ("sameFrameReadbackCount", "E_SAME_FRAME_READBACK"),
@@ -2302,17 +2330,27 @@ def validate_outputs(case: Mapping[str, Any], paths: Mapping[str, Path],
     }
 
 
-def _artifact_manifest(paths: Mapping[str, Path], case: Mapping[str, Any], fingerprint: str) -> dict[str, Any]:
+def _artifact_manifest(paths: Mapping[str, Path], case: Mapping[str, Any], fingerprint: str, identity: Mapping[str, Any] | None = None) -> dict[str, Any]:
     artifacts: list[dict[str, Any]] = []
     for key in ("frames", "jsonl", "settings", "summary", "environment", "process_samples", "validation", "stdout", "stderr", "case", "visual", "visual_metrics"):
         path = paths[key]
         if path.is_file():
             artifacts.append({"kind": key, "path": path.name, "sizeBytes": path.stat().st_size, "sha256": sha256_file(path)})
+    base = paths["frames"].parent
+    run = str(case["run_name"])
+    for name in (run+"_novelty01.csv",run+"_novelty01.jsonl",run+"_novelty01_summary.json",
+                 run+"_n01_buffers.csv",run+"_render_cache_stats.json","guide_trajectory.bin","follower_trajectory.bin","certificate_classification.bin",
+                 "applied_input_audit.csv","final_runtime_controls.json","render_lod.csv"):
+        path = base/name
+        if path.is_file():
+            artifacts.append({"kind":"sgapt_evidence","path":name,"sizeBytes":path.stat().st_size,"sha256":sha256_file(path)})
     payload = {
         "manifestVersion": "hairgpu-artifacts-v3.9",
         "runName": case["run_name"], "executionFingerprint": fingerprint,
         "createdUtc": utc_now(), "artifacts": artifacts,
     }
+    if identity is not None:
+        payload["sourceIdentity"] = dict(identity)
     payload["manifestSha256"] = canonical_json_sha256(payload)
     return payload
 
@@ -2340,6 +2378,7 @@ def execute_case(case: Mapping[str, Any], viewer_exe: Path, output_dir: Path,
             asset_manifest_path,
             repo_root,
             normalized.get("allowed_asset_source_branches", []),
+            normalized.get("exploratory_generation"),
         )
         problems.extend(asset_problems)
         if not asset_problems:
@@ -2448,7 +2487,13 @@ def execute_case(case: Mapping[str, Any], viewer_exe: Path, output_dir: Path,
             write_json(paths["validation"], validation)
             if not validation["valid"]:
                 raise FormalRunError("Output integrity validation failed.", EXIT_OUTPUT_INTEGRITY_FAILURE, validation.get("issues", []))
-            write_json(paths["manifest"], _artifact_manifest(paths, normalized, fingerprint))
+            identity = {
+                "commit": git_value(repo_root, "rev-parse", "HEAD"),
+                "viewer_sha256": executable_hash,
+                "asset_sha256": sha256_file(asset_manifest_path),
+                "shader_sha256": sha256_tree([shader_root], base_path=repo_root) if shader_root and shader_root.exists() else "",
+            }
+            write_json(paths["manifest"], _artifact_manifest(paths, normalized, fingerprint, identity))
             complete = {
                 "state": "COMPLETE", "runName": normalized["run_name"],
                 "executionFingerprint": fingerprint, "completedUtc": utc_now(),

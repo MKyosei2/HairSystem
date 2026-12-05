@@ -692,6 +692,22 @@ return sample;
     {
         const std::filesystem::path summaryPath(filePath);
         const std::filesystem::path baseDir = summaryPath.parent_path();
+        if (m_experimentCase.requestedRenderLodStride != 0u)
+        {
+            std::ofstream lodOut(baseDir / L"render_lod.csv", std::ios::trunc);
+            lodOut << "frame,stride,guide_count,follower_count,submitted_instances,vertices_per_strand\n";
+            for (const auto& row : m_experimentalRenderLodRows)
+            {
+                for (size_t i = 0u; i < row.size(); ++i)
+                {
+                    if (i != 0u) lodOut << ',';
+                    lodOut << row[i];
+                }
+                lodOut << '\n';
+            }
+            lodOut.flush();
+            if (!lodOut) return false;
+        }
         std::wstring runStem = summaryPath.stem().wstring();
         const std::wstring suffix = L"_summary";
         if (runStem.size() >= suffix.size() && runStem.substr(runStem.size() - suffix.size()) == suffix)

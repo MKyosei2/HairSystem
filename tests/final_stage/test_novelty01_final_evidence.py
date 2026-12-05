@@ -3,9 +3,11 @@ import importlib.util
 import json
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/final_stage"))
 
 
 def module(name):
@@ -60,6 +62,85 @@ class FinalEvidenceTests(unittest.TestCase):
         result = evidence.pair_stats([-2.0, -2.0, -2.0])
         self.assertEqual(result["bootstrap_ci95"], [-2.0, -2.0])
         self.assertIsNone(evidence.pair_stats([-2.0])["bootstrap_ci95"])
+
+    def test_seed_clusters_and_trajectory(self):
+        import struct
+        guide = module("hairgpu_guide_trajectory")
+        rows = [{"seed": 1, "repetition": i, "delta_p95_ms_P_minus_control": -2}
+                for i in range(3)]
+        self.assertIsNone(evidence.seed_pair_stats(rows)["bootstrap_ci95"])
+        rows.extend({"seed": i, "repetition": 0, "delta_p95_ms_P_minus_control": -2}
+                    for i in (2, 3))
+        self.assertEqual(evidence.seed_pair_stats(rows)["bootstrap_ci95"], [-2, -2])
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d)/"a.bin", Path(d)/"b.bin"
+            header = guide.HEADER.pack(guide.MAGIC, 120, 2, 2, 1)
+            vectors = struct.pack("<8f", 0,0,0,1, .001,0,0,1)
+            zero = struct.pack("<8f", *([0]*8))
+            a.write_bytes(header+vectors+zero)
+            b.write_bytes(header+zero+zero)
+            result = guide.compare(a,b,120,121)
+            self.assertAlmostEqual(result["position_max_mm"],1,places=5)
+            self.assertAlmostEqual(result["velocity_max_mm_per_s"],60,places=4)
+            b.write_bytes(header+zero)
+            with self.assertRaises(ValueError):
+                guide.compare(a,b,120,121)
+
+    def test_cost_attribution_does_not_impute_missing_gpu_passes(self):
+        p={"performance":{"mean":20,"p95":24,"gpu_passes":{
+            "compactionGpuMilliseconds":{"mean":2,"coverage":1}}},
+            "novelty":{"capacity_guard_mean_ms":1}}
+        b={"performance":{"mean":15,"p95":16,"gpu_passes":{}}}
+        result=evidence.cost_attribution(p,b)
+        self.assertEqual(result["mean_frame_delta_ms"],5)
+        self.assertEqual(result["frame_p95_delta_ms"],8)
+        self.assertIsNone(result["stages"]["compactionGpuMilliseconds"]["mean_delta_ms"])
+        b["performance"]["gpu_passes"]["compactionGpuMilliseconds"]={"mean":1,"coverage":1}
+        self.assertEqual(evidence.cost_attribution(p,b)["stages"]["compactionGpuMilliseconds"]["mean_delta_ms"],1)
+
+    def test_performance_causes_are_single_factor_arms(self):
+        arms=[row for row in runner.plan("performance-causes") if row[1]=="performance"]
+        self.assertEqual(len(arms),4)
+        for before,after in zip(arms,arms[1:]):
+            self.assertEqual(set(after[-1])-set(before[-1]),
+                             {{"cause_strict":"--strict-capacity","cause_dense":"--dense-payload","cause_rebase":"--rebase-history"}[after[0]]})
+            self.assertEqual(before[2:6],after[2:6])
+
+    def test_determinism_requires_hashes_and_three_repetitions(self):
+        matrix = module("hairgpu_novelty01_matrix")
+        rows = [dict(ok=True,variant="P",scenario="S14",seed=1,repetition=i,
+                     result={"aggregate":{k:"abc" for k in matrix.DETERMINISM_FIELDS}})
+                for i in range(3)]
+        self.assertEqual(matrix.validate_determinism(rows), [])
+        self.assertTrue(matrix.validate_determinism(rows[:1]))
+        rows[1]["result"]["aggregate"].pop("finalPositionHash")
+        self.assertTrue(matrix.validate_determinism(rows))
+
+    def test_independent_static_classification_audit(self):
+        import struct
+        guide = module("hairgpu_guide_trajectory")
+        with tempfile.TemporaryDirectory() as tmp:
+            a,b,c = [Path(tmp)/name for name in ("p.bin","q.bin","flags.bin")]
+            header = guide.HEADER.pack(guide.MAGIC,120,2,2,1)
+            p = struct.pack("<8f",0,0,0,1,.001,0,0,1)
+            q = struct.pack("<8f",0,0,0,1,0,0,0,1)
+            a.write_bytes(header+p+p)
+            b.write_bytes(header+q+q)
+            c.write_bytes(guide.CERT_HEADER.pack(0x43455231,120,1,1)+struct.pack("<4I",0,1,0,0))
+            result = guide.audit_static_classification(a,b,c,120,121)
+            self.assertEqual(result["status"], "NOT_SUPPORTED")
+            self.assertEqual(result["static_error_exceedances"], 1)
+            c.write_bytes(guide.CERT_HEADER.pack(0x43455231,120,1,0))
+            self.assertEqual(guide.audit_static_classification(a,b,c,120,121)["status"], "INCONCLUSIVE")
+
+    def test_mixed_source_seeds_are_not_pooled(self):
+        common = dict(arm="a", profile="performance", scenario="S01", control="B0")
+        a = dict(common, seed=1, source_identity={"commit":"old"})
+        b = dict(common, seed=2, source_identity={"commit":"new"})
+        self.assertEqual(evidence.separate_mixed_identity_pairs([a,b])[0], [])
+        self.assertEqual(len(evidence.separate_mixed_identity_pairs([a,b])[1]), 1)
+        b["source_identity"] = a["source_identity"]
+        self.assertEqual(evidence.separate_mixed_identity_pairs([a,b]), ([a,b], []))
 
     def test_inventory_and_zero_evidence(self):
         gate = module("hairgpu_hypothesis_gate")

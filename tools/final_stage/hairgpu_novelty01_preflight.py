@@ -104,6 +104,8 @@ ENTRY_POINTS = {
     "N01WritePayloadOwnersCS": 7,
     "N01RetirePayloadOwnersCS": 7,
     "N01ClearGuideDirtyRangesCS": 8,
+    "N01ReduceGuideDirtyRangesCS": 8,
+    "N01BuildRootFramesCS": 13,
     "N01BuildGuideDirtyRangesCS": 8,
     "N01PropagateFollowerRenderRangesCS": 8,
     "N01FinalizeGuideDirtyRangeCountersCS": 8,
@@ -280,7 +282,7 @@ def collect_git_identity(root: Path, findings: list[Finding], require_clean: boo
     identity["head"] = head.lower()
 
     allowed_branch = (
-        branch in {"Novelty01", "main"}
+        branch in {"Novelty01", "main", "thesis-final-qualification-20261205"}
         or branch.startswith("integration/novelty01-safe")
     )
     if not allowed_branch:
@@ -458,7 +460,7 @@ def validate_shader_contract(root: Path, findings: list[Finding]) -> None:
             + "; unknown loads: " + ", ".join(sorted(loaded_set - actual_set)), str(runtime_path),
         ))
 
-    for mode in range(13):
+    for mode in range(14):
         match = re.search(rf"#if N01_BINDING_MODE == {mode}\n(.*?)(?=\n#endif // mode {mode})", shader, flags=re.DOTALL)
         if not match:
             findings.append(Finding("error", "E_BINDING_MODE", f"Missing binding mode {mode}.", str(shader_path)))

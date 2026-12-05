@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - Novelty01
+      - thesis-final-qualification-20261205
   pull_request:
   workflow_dispatch:
     inputs:
@@ -200,6 +201,9 @@ jobs:
           $patterns = @(
             'test_novelty01_complete_contract.py',
             'test_novelty01_runtime_contract.py',
+            'test_novelty01_ss_correctness.py',
+            'test_novelty01_final_evidence.py',
+            'test_novelty01_extended_analysis.py',
             'test_novelty01_formal_asset_binding_contract.py',
             'test_thesis_edit_evaluation_contract.py',
             'test_prenovelty_test_environment_contract.py',

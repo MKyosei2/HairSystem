@@ -435,9 +435,15 @@
             uint32_t ageFrames = 0u;
             bool issued = false;
             bool formalMetricsIssued = false;
+            bool debugListsIssued = false;
         };
 
         bool ready = false;
+        bool contiguousGuideGroups = false;
+        bool UsesOwnedEndpointResolve() const
+        {
+            return contiguousGuideGroups && faultKind == 0u;
+        }
         bool initialized = false;
         bool latestCountersValid = false;
         bool forceAllFollowers = true;
@@ -473,6 +479,22 @@
         uint32_t groupsPerBlock = hairgpu::novelty01::kDefaultGroupsPerBlock;
         uint32_t runtimeInitializationCount = 0u;
         bool gpuOnlyTimingPolicy = false;
+        bool rebaseHistory = false;
+        bool captureGuideTrajectory = false;
+        bool captureFollowerTrajectory = false;
+        bool followerTrajectoryStarted = false;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> followerTrajectoryStaging;
+        bool trajectoryStarted = false;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> trajectoryStaging;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> certificateAuditStaging;
+        bool strictCapacityAdmission = false;
+        bool preSolveCountsValid = false;
+        uint32_t preSolveDynamicCount = 0u;
+        uint32_t preSolveRepairCount = 0u;
+        uint32_t baselineRebaseCount = 0u;
+        uint32_t lastBaselineRebaseFrame = 0xffffffffu;
+        float capacityGuardMs = 0.0f;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> capacityGuardStaging;
         bool compactFollowerPoints = false;
         bool sameFollowerReference = false;
         uint32_t forcedDynamicFloorPercent = 0u;
@@ -520,6 +542,8 @@
         uint32_t lastConsumedGpuTimingSourceFrame = 0u;
         bool hasConsumedGpuTiming = false;
         std::array<uint8_t, 256u> fullDynamicBySourceFrame = {};
+        std::array<uint32_t, 256u> routeSourceTags = {};
+        std::array<uint8_t, 256u> routeSourceValid = {};
 
         hairgpu::Vec3 previousColliderBoundsMin =
             hairgpu::Vec3(1.0e9f, 1.0e9f, 1.0e9f);
@@ -533,8 +557,8 @@
         std::vector<N01Block> cpuBlocks;
         std::vector<uint32_t> followerOffsets;
         std::vector<uint32_t> followerEntries;
-        std::vector<uint32_t> activeGuides;
-        std::vector<uint32_t> activeFollowers;
+        // Dirty follower count comes from the GPU counter snapshot, not
+        // a second CPU reconstruction of the dependency graph.
         // Interactive thesis visualization only. Formal runs force Natural
         // rendering and never consume this CPU-side diagnostic classification.
         std::vector<uint8_t> latestThesisUpdateCategories;
@@ -566,6 +590,19 @@
         StructuredBuffer repairList;
         StructuredBuffer invalidList;
         StructuredBuffer payloads[hairgpu::novelty01::kPayloadGenerationCount];
+
+        // Fixed-index slots have a permanent Group identity. D3D11 ordered
+        // dispatches serialize their readers/writers, while owner metadata
+        // continues to rotate independently. Dense ranks can move and need
+        // physically distinct source/destination buffers.
+        bool UsesDensePayloadStorage() const
+        {
+            return (featureMask & hairgpu::novelty01::Feature_GenerationLocalPayload) != 0u;
+        }
+        uint32_t PayloadStorageIndex(uint32_t generation) const
+        {
+            return UsesDensePayloadStorage() ? generation : 0u;
+        }
         StructuredBuffer payloadOwners[hairgpu::novelty01::kPayloadGenerationCount];
         StructuredBuffer counters;
         StructuredBuffer sharedCandidates;
@@ -580,12 +617,17 @@
         StructuredBuffer groundTruthMetrics;
         StructuredBuffer groundTruthFollowerMap;
         uint64_t groundTruthFollowerSamples = 0u;
+        uint64_t groundTruthStaticSamples = 0u;
+        uint64_t groundTruthInvalidSamples = 0u;
+        uint64_t referenceIssuedFrames = 0u;
+        uint64_t referenceResolvedFrames = 0u;
         uint64_t groundTruthInvalidFollowerSamples = 0u;
         StructuredBuffer groundTruthPositions[2];
         StructuredBuffer groundTruthPreviousPositions[2];
         StructuredBuffer groundTruthDistanceLambdas;
         StructuredBuffer groundTruthBendLambdas;
         StructuredBuffer previousScalp;
+        StructuredBuffer guideRootFrames;
         StructuredBuffer proposalRestPositions;
 
         Microsoft::WRL::ComPtr<ID3D11Buffer> indirectArguments;
@@ -609,6 +651,7 @@
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> applyStaticCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> repairCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> updateCacheCS;
+        Microsoft::WRL::ComPtr<ID3D11ComputeShader> buildRootFramesCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> shadowValidateCS;
 
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> clearDynamicGuideLambdasCS;
@@ -637,6 +680,7 @@
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> writePayloadOwnersCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> retirePayloadOwnersCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> clearGuideDirtyRangesCS;
+        Microsoft::WRL::ComPtr<ID3D11ComputeShader> reduceGuideDirtyRangesCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> buildGuideDirtyRangesCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> propagateFollowerRenderRangesCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> finalizeGuideDirtyRangeCountersCS;
@@ -674,9 +718,18 @@
             uint32_t faultSubmittedFrame = 0xffffffffu;
             bool compactFollowerPoints = false;
             bool sameFollowerReference = false;
+            bool preSolveCountsValid = false;
+            uint32_t preSolveDynamicCount = 0u;
+            uint32_t preSolveRepairCount = 0u;
+            uint32_t baselineRebaseCount = 0u;
+            float capacityGuardMs = 0.0f;
             uint32_t forcedDynamicFloorPercent = 0u;
             std::array<uint32_t, hairgpu::novelty01::kCounterCount> counters = {};
             uint64_t groundTruthSamples = 0u;
+            uint64_t groundTruthStaticSamples = 0u;
+            uint64_t groundTruthInvalidSamples = 0u;
+            uint64_t referenceIssuedFrames = 0u;
+            uint64_t referenceResolvedFrames = 0u;
             uint64_t followerReferenceSamples = 0u;
             uint64_t invalidFollowerReferenceSamples = 0u;
             uint64_t falseStaticSamples = 0u;
@@ -791,7 +844,16 @@
                             ",\"compact_follower_points\":" << (row.compactFollowerPoints ? "true" : "false") <<
                             ",\"same_follower_reference\":" << (row.sameFollowerReference ? "true" : "false") <<
                             ",\"forced_dynamic_floor_percent\":" << row.forcedDynamicFloorPercent <<
+                            ",\"pre_solve_counts_valid\":" << (row.preSolveCountsValid ? "true" : "false") <<
+                            ",\"pre_solve_dynamic_count\":" << row.preSolveDynamicCount <<
+                            ",\"pre_solve_repair_count\":" << row.preSolveRepairCount <<
+                            ",\"baseline_rebase_count\":" << row.baselineRebaseCount <<
+                            ",\"capacity_guard_ms\":" << row.capacityGuardMs <<
+                            ",\"reference_issued_frames\":" << row.referenceIssuedFrames <<
+                            ",\"reference_resolved_frames\":" << row.referenceResolvedFrames <<
                             ",\"ground_truth\":{\"samples\":" << row.groundTruthSamples <<
+                            ",\"static_samples\":" << row.groundTruthStaticSamples <<
+                            ",\"invalid_samples\":" << row.groundTruthInvalidSamples <<
                             ",\"false_static\":" << row.falseStaticSamples <<
                             ",\"false_dynamic\":" << row.falseDynamicSamples <<
                             ",\"rmse_mm\":" << row.positionRmseMm <<
@@ -819,6 +881,7 @@
                         buffer->GetDesc(&desc);
                         allocations << name << ',' << desc.ByteWidth << ',' << static_cast<unsigned>(desc.Usage) << ',' << desc.BindFlags << '\n';
                     };
+                    writeBuffer("guideRootFrames", guideRootFrames.buffer.Get());
                     writeBuffer("cores", cores.buffer.Get());
                     writeBuffer("extensions", extensions.buffer.Get());
                     writeBuffer("caches", caches.buffer.Get());
@@ -1025,6 +1088,29 @@
         }
         // Optional experiment controls; default preserves the frozen workload.
         runtime->gpuOnlyTimingPolicy = N01EnvironmentEnabled(L"HAIRGPU_N01_GPU_ONLY_TIMING", false);
+        runtime->rebaseHistory = N01EnvironmentEnabled(L"HAIRGPU_N01_REBASE_HISTORY", false);
+        runtime->captureGuideTrajectory = N01EnvironmentEnabled(L"HAIRGPU_N01_GUIDE_TRAJECTORY", false);
+        runtime->captureFollowerTrajectory = N01EnvironmentEnabled(L"HAIRGPU_N01_FOLLOWER_TRAJECTORY", false);
+        if (runtime->captureFollowerTrajectory && !runtime->captureGuideTrajectory)
+        {
+            SetFatalExperimentFailure(1530u, L"Follower trajectory requires the independent Guide trajectory quality run.");
+            return false;
+        }
+        if (runtime->captureGuideTrajectory && m_experimentCase.measurementMode != MeasurementMode::Quality)
+        {
+            SetFatalExperimentFailure(1524u, L"Guide trajectory capture is restricted to independent Quality runs.");
+            return false;
+        }
+        runtime->strictCapacityAdmission = N01EnvironmentEnabled(L"HAIRGPU_N01_STRICT_CAPACITY", false);
+        const uint64_t denseRequirements = hairgpu::novelty01::Feature_OptionalPayload |
+            hairgpu::novelty01::Feature_StableCompaction | hairgpu::novelty01::Feature_PayloadOwnerCheck;
+        if (N01EnvironmentEnabled(L"HAIRGPU_N01_DENSE_PAYLOAD", false) &&
+            (runtime->featureMask & denseRequirements) == denseRequirements)
+        {
+            runtime->featureMask |= hairgpu::novelty01::Feature_GenerationLocalPayload;
+            // Dense slots are generation-local, not persistent IDs. Admission must precede writes.
+            runtime->strictCapacityAdmission = true;
+        }
         runtime->compactFollowerPoints = N01EnvironmentEnabled(L"HAIRGPU_N01_COMPACT_FOLLOWER_POINTS", false);
         runtime->sameFollowerReference = N01EnvironmentEnabled(L"HAIRGPU_N01_SAME_FOLLOWER_REFERENCE", false);
         if (runtime->sameFollowerReference && (!runtime->formalGroundTruthEnabled ||
@@ -1082,6 +1168,8 @@
             m_asset.guideStrandCount,
             static_cast<uint32_t>(m_asset.strands.size()));
         const uint32_t particlesPerStrand = m_asset.particlesPerStrand;
+        runtime->contiguousGuideGroups = particlesPerStrand >= 2u &&
+            guideCount == m_asset.guideStrandCount && guideCount <= 65535u;
         const uint32_t groupsPerBlock = runtime->groupsPerBlock;
         const uint32_t invalidIndex = hairgpu::novelty01::kInvalidIndex;
 
@@ -1173,6 +1261,12 @@
 
             const uint32_t firstGroup =
                 static_cast<uint32_t>(runtime->cpuCores.size());
+            runtime->contiguousGuideGroups = runtime->contiguousGuideGroups &&
+                strand.pointCount == particlesPerStrand &&
+                static_cast<uint64_t>(strand.pointOffset) ==
+                    static_cast<uint64_t>(guideIndex) * particlesPerStrand &&
+                static_cast<uint64_t>(firstGroup) ==
+                    static_cast<uint64_t>(guideIndex) * (particlesPerStrand - 1u);
             const uint32_t strandGroupCount = strand.pointCount - 1u;
             const uint32_t firstBlock =
                 static_cast<uint32_t>(runtime->cpuBlocks.size());
@@ -1372,14 +1466,13 @@
             runtime->zeroRenderDirtyRanges[followerIndex].pointBegin =
                 invalidIndex;
         }
-        runtime->zeroGroundTruthMetrics.assign(
-            runtime->groupCount,
-            N01GroundTruthMetric{});
+        if (runtime->formalGroundTruthEnabled || runtime->sameFollowerReference)
+            runtime->zeroGroundTruthMetrics.assign(runtime->groupCount, N01GroundTruthMetric{});
         std::vector<uint32_t> zeroCounters(
             hairgpu::novelty01::kCounterCount,
             0u);
         std::vector<N01Candidate> zeroCandidates(
-            static_cast<size_t>(runtime->groupCount) * 2u);
+            runtime->UsesOwnedEndpointResolve() ? 0u : static_cast<size_t>(runtime->groupCount) * 2u);
         std::vector<uint32_t> invalidHashHeads(
             std::max<uint32_t>(m_simConfig.selfCollisionHashBucketCount, 1u),
             invalidIndex);
@@ -1458,9 +1551,10 @@
                  hairgpu::novelty01::kPayloadGenerationCount;
              ++payloadGeneration)
         {
-            runtime->payloads[payloadGeneration] = CreateStructuredBuffer(
-                sizeof(N01Payload), runtime->payloadCapacity,
-                zeroPayloads.data(), true);
+            if (payloadGeneration == 0u || runtime->UsesDensePayloadStorage())
+                runtime->payloads[payloadGeneration] = CreateStructuredBuffer(
+                    sizeof(N01Payload), runtime->payloadCapacity,
+                    zeroPayloads.data(), true);
             runtime->payloadOwners[payloadGeneration] =
                 CreateStructuredBuffer(
                     sizeof(N01PayloadOwner),
@@ -1472,10 +1566,10 @@
             sizeof(uint32_t),
             hairgpu::novelty01::kCounterCount,
             zeroCounters.data(), true);
-        runtime->sharedCandidates = CreateStructuredBuffer(
-            sizeof(N01Candidate),
-            static_cast<UINT>(zeroCandidates.size()),
-            zeroCandidates.data(), true);
+        if (!runtime->UsesOwnedEndpointResolve())
+            runtime->sharedCandidates = CreateStructuredBuffer(
+                sizeof(N01Candidate), static_cast<UINT>(zeroCandidates.size()),
+                zeroCandidates.data(), true);
         runtime->hashHeads = CreateStructuredBuffer(
             sizeof(uint32_t),
             static_cast<UINT>(invalidHashHeads.size()),
@@ -1503,21 +1597,21 @@
             static_cast<UINT>(runtime->zeroRenderDirtyRanges.size()),
             runtime->zeroRenderDirtyRanges.data(),
             true);
-        runtime->migratingDynamicCores = CreateStructuredBuffer(
-            sizeof(N01Core),
-            runtime->groupCount,
-            runtime->cpuCores.data(),
-            true);
-        runtime->migratingStaticCores = CreateStructuredBuffer(
-            sizeof(N01Core),
-            runtime->groupCount,
-            runtime->cpuCores.data(),
-            true);
-        runtime->groundTruthMetrics = CreateStructuredBuffer(
-            sizeof(N01GroundTruthMetric),
-            runtime->groupCount,
-            runtime->zeroGroundTruthMetrics.data(),
-            true);
+        // These buffers are specific to a comparison arm or quality run.
+        // Do not reserve their full capacity in the integrated fixed-index arm.
+        if ((runtime->featureMask & hairgpu::novelty01::Feature_FixedGroupIndex) == 0u)
+        {
+            runtime->migratingDynamicCores = CreateStructuredBuffer(
+                sizeof(N01Core), runtime->groupCount, runtime->cpuCores.data(), true);
+            runtime->migratingStaticCores = CreateStructuredBuffer(
+                sizeof(N01Core), runtime->groupCount, runtime->cpuCores.data(), true);
+        }
+        if (runtime->formalGroundTruthEnabled || runtime->sameFollowerReference)
+            runtime->groundTruthMetrics = CreateStructuredBuffer(
+                sizeof(N01GroundTruthMetric), runtime->groupCount,
+                runtime->zeroGroundTruthMetrics.data(), true);
+        runtime->guideRootFrames = CreateStructuredBuffer(sizeof(GpuParticle),
+            std::max<uint32_t>(guideCount * 8u, 8u), nullptr, true);
         runtime->previousScalp = CreateStructuredBuffer(
             sizeof(GpuParticle),
             static_cast<UINT>(runtime->previousScalpCpu.size()),
@@ -1628,22 +1722,25 @@
             runtime->dynamicList.buffer &&
             runtime->staticList.buffer && runtime->repairList.buffer &&
             runtime->invalidList.buffer && runtime->payloads[0].buffer &&
-            runtime->payloads[1].buffer && runtime->payloads[2].buffer &&
-            runtime->payloads[3].buffer &&
+            (!runtime->UsesDensePayloadStorage() ||
+             (runtime->payloads[1].buffer && runtime->payloads[2].buffer &&
+              runtime->payloads[3].buffer)) &&
             runtime->payloadOwners[0].buffer &&
             runtime->payloadOwners[1].buffer &&
             runtime->payloadOwners[2].buffer &&
             runtime->payloadOwners[3].buffer &&
             runtime->counters.buffer &&
-            runtime->sharedCandidates.buffer && runtime->hashHeads.buffer &&
+            (runtime->UsesOwnedEndpointResolve() || runtime->sharedCandidates.buffer) &&
+            runtime->hashHeads.buffer &&
             runtime->particleNext.buffer && runtime->activeFollowerList.buffer &&
             runtime->guideDirtyRanges.buffer &&
             runtime->followerDirtyRanges.buffer &&
             runtime->renderDirtyRanges.buffer &&
-            runtime->migratingDynamicCores.buffer &&
-            runtime->migratingStaticCores.buffer &&
-            runtime->groundTruthMetrics.buffer &&
-            runtime->previousScalp.buffer &&
+            (((runtime->featureMask & hairgpu::novelty01::Feature_FixedGroupIndex) != 0u) ||
+             (runtime->migratingDynamicCores.buffer && runtime->migratingStaticCores.buffer)) &&
+            ((!runtime->formalGroundTruthEnabled && !runtime->sameFollowerReference) ||
+             runtime->groundTruthMetrics.buffer) &&
+            runtime->previousScalp.buffer && runtime->guideRootFrames.buffer &&
             runtime->indirectArguments &&
             runtime->indirectArgumentsUav &&
             (!runtime->formalGroundTruthEnabled ||
@@ -1699,6 +1796,7 @@
         shaderReady &= load("N01ApplyStaticCS", 2u, runtime->applyStaticCS);
         shaderReady &= load("N01RepairCS", 2u, runtime->repairCS);
         shaderReady &= load("N01UpdateCacheCS", 2u, runtime->updateCacheCS);
+        shaderReady &= load("N01BuildRootFramesCS", 13u, runtime->buildRootFramesCS);
         shaderReady &= load("N01ShadowValidateCS", 2u, runtime->shadowValidateCS);
         shaderReady &= load("N01ClearDynamicGuideLambdasCS", 3u, runtime->clearDynamicGuideLambdasCS);
         shaderReady &= load("N01IntegrateDynamicGuidesCS", 3u, runtime->integrateDynamicGuidesCS);
@@ -1724,6 +1822,7 @@
         shaderReady &= load("N01WritePayloadOwnersCS", 7u, runtime->writePayloadOwnersCS);
         shaderReady &= load("N01RetirePayloadOwnersCS", 7u, runtime->retirePayloadOwnersCS);
         shaderReady &= load("N01ClearGuideDirtyRangesCS", 8u, runtime->clearGuideDirtyRangesCS);
+        shaderReady &= load("N01ReduceGuideDirtyRangesCS", 8u, runtime->reduceGuideDirtyRangesCS);
         shaderReady &= load("N01BuildGuideDirtyRangesCS", 8u, runtime->buildGuideDirtyRangesCS);
         shaderReady &= load("N01PropagateFollowerRenderRangesCS", 8u, runtime->propagateFollowerRenderRangesCS);
         shaderReady &= load("N01FinalizeGuideDirtyRangeCountersCS", 8u, runtime->finalizeGuideDirtyRangeCountersCS);
@@ -2003,31 +2102,22 @@
                 continue;
             }
 
-            D3D11_MAPPED_SUBRESOURCE dynamicMap = {};
-            const HRESULT dynamicResult = m_context->Map(
-                slot.dynamicList.Get(),
-                0u,
-                D3D11_MAP_READ,
-                D3D11_MAP_FLAG_DO_NOT_WAIT,
-                &dynamicMap);
-            if (dynamicResult != S_OK)
+            D3D11_MAPPED_SUBRESOURCE dynamicMap = {}, repairMap = {};
+            if (slot.debugListsIssued)
             {
-                m_context->Unmap(slot.counters.Get(), 0u);
-                continue;
-            }
-
-            D3D11_MAPPED_SUBRESOURCE repairMap = {};
-            const HRESULT repairResult = m_context->Map(
-                slot.repairList.Get(),
-                0u,
-                D3D11_MAP_READ,
-                D3D11_MAP_FLAG_DO_NOT_WAIT,
-                &repairMap);
-            if (repairResult != S_OK)
-            {
-                m_context->Unmap(slot.dynamicList.Get(), 0u);
-                m_context->Unmap(slot.counters.Get(), 0u);
-                continue;
+                if (m_context->Map(slot.dynamicList.Get(), 0u, D3D11_MAP_READ,
+                    D3D11_MAP_FLAG_DO_NOT_WAIT, &dynamicMap) != S_OK)
+                {
+                    m_context->Unmap(slot.counters.Get(), 0u);
+                    continue;
+                }
+                if (m_context->Map(slot.repairList.Get(), 0u, D3D11_MAP_READ,
+                    D3D11_MAP_FLAG_DO_NOT_WAIT, &repairMap) != S_OK)
+                {
+                    m_context->Unmap(slot.dynamicList.Get(), 0u);
+                    m_context->Unmap(slot.counters.Get(), 0u);
+                    continue;
+                }
             }
 
             D3D11_MAPPED_SUBRESOURCE formalMap = {};
@@ -2040,9 +2130,22 @@
                     D3D11_MAP_READ,
                     D3D11_MAP_FLAG_DO_NOT_WAIT,
                     &formalMap);
+                if (formalResult != S_OK)
+                {
+                    // Preserve the source frame and retry the whole slot.
+                    // A not-yet-ready metric must not silently disappear.
+                    if (slot.debugListsIssued)
+                    {
+                        m_context->Unmap(slot.repairList.Get(), 0u);
+                        m_context->Unmap(slot.dynamicList.Get(), 0u);
+                    }
+                    m_context->Unmap(slot.counters.Get(), 0u);
+                    continue;
+                }
                 if (formalResult == S_OK)
                 {
                     formalMapped = true;
+                    ++runtime.referenceResolvedFrames;
                     const N01GroundTruthMetric* metrics =
                         static_cast<const N01GroundTruthMetric*>(
                             formalMap.pData);
@@ -2052,16 +2155,30 @@
                     {
                         const N01GroundTruthMetric& metric =
                             metrics[groupIndex];
-                        if (!std::isfinite(
-                                metric.squaredPositionErrorMm2) ||
-                            !std::isfinite(
-                                metric.maximumPositionErrorMm))
+                        if (!std::isfinite(metric.squaredPositionErrorMm2) ||
+                            metric.squaredPositionErrorMm2 < 0.0f ||
+                            !std::isfinite(metric.maximumPositionErrorMm) ||
+                            metric.maximumPositionErrorMm < 0.0f ||
+                            !std::isfinite(metric.segmentLengthErrorRatio) ||
+                            metric.segmentLengthErrorRatio < 0.0f ||
+                            !std::isfinite(metric.boundaryErrorMm) ||
+                            metric.boundaryErrorMm < 0.0f)
                         {
+                            ++runtime.groundTruthInvalidSamples;
+                            const uint32_t invalidGuide = runtime.cpuCores[groupIndex].strandId;
+                            if (invalidGuide < runtime.followerOffsets.size() &&
+                                invalidGuide + 1u < runtime.followerOffsets.size())
+                            {
+                                runtime.groundTruthInvalidFollowerSamples +=
+                                    runtime.followerOffsets[invalidGuide + 1u] -
+                                    runtime.followerOffsets[invalidGuide];
+                            }
                             continue;
                         }
                         if (!runtime.sameFollowerReference)
                         {
                             ++runtime.formalAggregate.sampleCount;
+                            if (metric.staticGroup != 0u) ++runtime.groundTruthStaticSamples;
                             runtime.formalAggregate.falseStaticCount +=
                                 metric.falseStatic != 0u ? 1u : 0u;
                             runtime.formalAggregate.squaredPositionErrorMm2 +=
@@ -2104,11 +2221,6 @@
                 sizeof(uint32_t) * hairgpu::novelty01::kCounterCount);
             runtime.latestCountersValid = true;
             runtime.latestCounterSourceFrame = slot.sourceFrame;
-            runtime.activeGuides.clear();
-            std::vector<uint8_t> guideSelected(
-                m_asset.guideStrandCount,
-                0u);
-
             const uint32_t dynamicCount = std::min<uint32_t>(
                 runtime.latestCounters.Get(
                     hairgpu::novelty01::Counter_Dynamic),
@@ -2122,7 +2234,7 @@
             const uint32_t* repairIndices =
                 static_cast<const uint32_t*>(repairMap.pData);
 
-            if (!IsExperimentModeEnabled() &&
+            if (slot.debugListsIssued && !IsExperimentModeEnabled() &&
                 m_debugColorMode == DebugColorMode::ThesisUpdateState)
             {
                 runtime.latestThesisUpdateCategories.assign(
@@ -2159,67 +2271,19 @@
                 m_gpuDebugLinesDirty = true;
             }
 
-            const auto addGroups = [&](const uint32_t* groups, uint32_t count)
-            {
-                for (uint32_t index = 0u; index < count; ++index)
-                {
-                    const uint32_t groupIndex = groups[index];
-                    if (groupIndex >= runtime.cpuCores.size())
-                    {
-                        continue;
-                    }
-                    const uint32_t guideIndex =
-                        runtime.cpuCores[groupIndex].strandId;
-                    if (guideIndex < guideSelected.size() &&
-                        guideSelected[guideIndex] == 0u)
-                    {
-                        guideSelected[guideIndex] = 1u;
-                        runtime.activeGuides.push_back(guideIndex);
-                    }
-                }
-            };
-            addGroups(dynamicIndices, dynamicCount);
-            addGroups(repairIndices, repairCount);
-
-            runtime.activeFollowers.clear();
-            const bool transitionUnstable =
-                runtime.latestCounters.Get(
-                    hairgpu::novelty01::Counter_Transitions) > 0u ||
-                runtime.latestCounters.Get(
-                    hairgpu::novelty01::Counter_FalseStatic) > 0u ||
-                runtime.latestCounters.Get(
-                    hairgpu::novelty01::Counter_RepairFailure) > 0u;
-
-            if (runtime.forceAllFollowers || transitionUnstable)
-            {
-                runtime.activeFollowers = runtime.followerEntries;
-            }
-            else
-            {
-                for (uint32_t guideIndex : runtime.activeGuides)
-                {
-                    if (guideIndex + 1u >= runtime.followerOffsets.size())
-                    {
-                        continue;
-                    }
-                    const uint32_t begin = runtime.followerOffsets[guideIndex];
-                    const uint32_t end = runtime.followerOffsets[guideIndex + 1u];
-                    runtime.activeFollowers.insert(
-                        runtime.activeFollowers.end(),
-                        runtime.followerEntries.begin() + begin,
-                        runtime.followerEntries.begin() + end);
-                }
-            }
-
             if (formalMapped)
             {
                 m_context->Unmap(slot.formalMetrics.Get(), 0u);
             }
-            m_context->Unmap(slot.repairList.Get(), 0u);
-            m_context->Unmap(slot.dynamicList.Get(), 0u);
+            if (slot.debugListsIssued)
+            {
+                m_context->Unmap(slot.repairList.Get(), 0u);
+                m_context->Unmap(slot.dynamicList.Get(), 0u);
+            }
             m_context->Unmap(slot.counters.Get(), 0u);
             slot.issued = false;
             slot.formalMetricsIssued = false;
+            slot.debugListsIssued = false;
             slot.ageFrames = 0u;
             ++m_counterReadbackResolvedCount;
         }
@@ -2241,10 +2305,10 @@
                 break;
             }
 
-            const bool sourceWasFullDynamic =
-                runtime.fullDynamicBySourceFrame[
-                    resolved.sourceFrameIndex %
-                    runtime.fullDynamicBySourceFrame.size()] != 0u;
+            const size_t routeSlot = resolved.sourceFrameIndex % runtime.fullDynamicBySourceFrame.size();
+            if (!runtime.routeSourceValid[routeSlot] || runtime.routeSourceTags[routeSlot] != resolved.sourceFrameIndex)
+                continue;
+            const bool sourceWasFullDynamic = runtime.fullDynamicBySourceFrame[routeSlot] != 0u;
             float& targetEwma = sourceWasFullDynamic
                 ? runtime.fullDynamicMillisecondsEwma
                 : runtime.proposalMillisecondsEwma;
@@ -2588,6 +2652,10 @@
         }
         runtime.constants = constants;
         runtime.formalGroundTruthValidThisFrame = false;
+        runtime.preSolveCountsValid = false;
+        runtime.preSolveDynamicCount = 0u;
+        runtime.preSolveRepairCount = 0u;
+        runtime.capacityGuardMs = 0.0f;
 
         bool useFullDynamic =
             runtime.variant ==
@@ -2628,7 +2696,11 @@
         }
 
         // A12 removes the adaptive optimization, never the safety fallback.
+        const size_t counterRouteSlot = runtime.latestCounterSourceFrame % runtime.fullDynamicBySourceFrame.size();
         if (runtime.latestCountersValid &&
+            runtime.routeSourceValid[counterRouteSlot] &&
+            runtime.routeSourceTags[counterRouteSlot] == runtime.latestCounterSourceFrame &&
+            runtime.fullDynamicBySourceFrame[counterRouteSlot] == 0u &&
             runtime.latestCounterSourceFrame !=
                 runtime.lastFastPathDecisionSourceFrame)
         {
@@ -2683,9 +2755,15 @@
             StepFullDynamic(dt);
             runtime.lastFrameUsedFullDynamic = true;
             runtime.forceAllFollowers = true;
-            runtime.initialized = false;
+            if (runtime.rebaseHistory && (warmingUp || runtime.fullDynamicHoldFrames > 0u ||
+                m_globalFrameIndex % 120u >= 104u))
+                RefreshNovelty01BaselineHistory();
+            else
+            {
+                runtime.initialized = false;
+                runtime.payloadReadIndex = 0u;
+            }
             runtime.recoveryProbeRemaining = 0u;
-            runtime.payloadReadIndex = 0u;
             m_noveltyTelemetry.fallbackCount += 1u;
             m_noveltyTelemetry.physicsFallbackCount += 1u;
             m_noveltyTelemetry.dynamicGroupCount = runtime.groupCount;
@@ -2701,18 +2779,22 @@
             {
                 runtime.formalGroundTruthValidThisFrame = RunNovelty01GroundTruth(dt);
             }
-            if (!runtime.initialized)
+            if (!runtime.initialized || runtime.lastFrameUsedFullDynamic)
+            {
                 runtime.recoveryProbeRemaining = runtime.recoveryProbeLength;
+                runtime.constants.runtimeFlags |= N01RuntimeFlag_ForceAllDirty;
+            }
+            runtime.lastFrameUsedFullDynamic = false;
             WriteNovelty01AppliedInputs(dt);
             RunNovelty01PartialSimulation(dt);
             if (runtime.recoveryProbeRemaining > 0u) --runtime.recoveryProbeRemaining;
-            runtime.lastFrameUsedFullDynamic = false;
+            useFullDynamic = runtime.lastFrameUsedFullDynamic;
         }
 
-        runtime.fullDynamicBySourceFrame[
-            m_globalFrameIndex %
-            runtime.fullDynamicBySourceFrame.size()] =
-            useFullDynamic ? 1u : 0u;
+        const size_t routeSlot = m_globalFrameIndex % runtime.fullDynamicBySourceFrame.size();
+        runtime.fullDynamicBySourceFrame[routeSlot] = useFullDynamic ? 1u : 0u;
+        runtime.routeSourceTags[routeSlot] = m_globalFrameIndex;
+        runtime.routeSourceValid[routeSlot] = 1u;
 
         QueryPerformanceCounter(&end);
         const float elapsedMilliseconds =
@@ -2729,6 +2811,7 @@
                 : elapsedMilliseconds;
         }
 
+        CaptureNovelty01GuideTrajectory();
         WriteNovelty01FormalTelemetry();
 
         if (runtime.latestCountersValid)
@@ -2820,8 +2903,8 @@
             m_noveltyTelemetry.predictiveWakeEvaluatedCount = shadowSamples;
             m_noveltyTelemetry.followerReconstructionGpuMilliseconds =
                 0.0f;
-            const uint32_t activeFollowerCount =
-                static_cast<uint32_t>(runtime.activeFollowers.size());
+            const uint32_t activeFollowerCount = std::min<uint32_t>(
+                get(hairgpu::novelty01::Counter_DirtyFollowers), m_asset.followerStrandCount);
             m_noveltyTelemetry.renderSkipCount =
                 activeFollowerCount < m_asset.followerStrandCount
                 ? m_asset.followerStrandCount - activeFollowerCount
@@ -2848,6 +2931,75 @@
                     hairgpu::HairTelemetryAvailability_FalseStaticGroundTruth;
             }
         }
+    }
+
+    void GpuHairViewer::BuildNovelty01RootFrames()
+    {
+        const auto ptr = N01FindRuntime(this);
+        if (!ptr || !ptr->ready) return;
+        auto& runtime = *ptr;
+        N01UnbindCompute(m_context.Get());
+        m_context->UpdateSubresource(runtime.constantBuffer.Get(), 0u, nullptr, &runtime.constants, 0u, 0u);
+        ID3D11Buffer* cb = runtime.constantBuffer.Get();
+        ID3D11ShaderResourceView* srvs[4] = {m_scalpPositions.srv.Get(),
+            runtime.previousScalp.srv.Get(), m_scalpTrianglesBuffer.srv.Get(), m_rootBindingsBuffer.srv.Get()};
+        ID3D11UnorderedAccessView* uavs[1] = {runtime.guideRootFrames.uav.Get()};
+        m_context->CSSetConstantBuffers(0u, 1u, &cb);
+        m_context->CSSetShaderResources(0u, 4u, srvs);
+        m_context->CSSetUnorderedAccessViews(0u, 1u, uavs, nullptr);
+        m_context->CSSetShader(runtime.buildRootFramesCS.Get(), nullptr, 0u);
+        m_context->Dispatch(N01DispatchGroups(m_asset.guideStrandCount, 64u), 1u, 1u);
+        N01UnbindCompute(m_context.Get());
+    }
+
+    void GpuHairViewer::RefreshNovelty01BaselineHistory()
+    {
+        const auto runtimePointer = N01FindRuntime(this);
+        if (!runtimePointer || !runtimePointer->ready) return;
+        Novelty01RuntimeState& runtime = *runtimePointer;
+        N01Constants constants = runtime.constants;
+        constants.passKind = 3u;
+        constants.solverPhase = runtime.lastBaselineRebaseFrame != 0xffffffffu &&
+            runtime.lastBaselineRebaseFrame + 1u == m_globalFrameIndex ? 1u : 0u;
+        constants.payloadGeneration = runtime.payloadReadIndex;
+        BuildNovelty01RootFrames();
+        N01UnbindCompute(m_context.Get());
+        if (constants.solverPhase == 0u)
+        {
+            // Rebase invalidates extension ownership. Clear all generations
+            // once at the beginning of each contiguous baseline interval.
+            for (auto& owners : runtime.payloadOwners)
+                m_context->UpdateSubresource(owners.buffer.Get(), 0u, nullptr,
+                    runtime.zeroPayloadOwners.data(), 0u, 0u);
+        }
+        m_context->UpdateSubresource(runtime.constantBuffer.Get(), 0u, nullptr, &constants, 0u, 0u);
+        ID3D11Buffer* cb = runtime.constantBuffer.Get();
+        m_context->CSSetConstantBuffers(0u, 1u, &cb);
+        ID3D11ShaderResourceView* srvs[12] = {};
+        srvs[3] = runtime.guideRootFrames.srv.Get();
+        srvs[4] = runtime.usesResampledRestPositions ? runtime.proposalRestPositions.srv.Get() : m_restPositions.srv.Get();
+        srvs[5] = m_scalpPositions.srv.Get();
+        srvs[6] = m_scalpPositions.srv.Get();
+        srvs[7] = runtime.previousScalp.srv.Get();
+        srvs[8] = m_scalpTrianglesBuffer.srv.Get();
+        srvs[9] = m_rootBindingsBuffer.srv.Get();
+        ID3D11UnorderedAccessView* uavs[8] = {
+            runtime.cores.uav.Get(), runtime.extensions.uav.Get(),
+            runtime.caches.uav.Get(), runtime.descriptors.uav.Get(),
+            nullptr, m_positions[m_currentBufferIndex].uav.Get(),
+            m_previousPositions[m_currentBufferIndex].uav.Get(), runtime.counters.uav.Get()
+        };
+        BeginGpuPassTiming(GpuPassId::CacheUpdate);
+        m_context->CSSetShaderResources(0u, 12u, srvs);
+        m_context->CSSetUnorderedAccessViews(0u, 8u, uavs, nullptr);
+        m_context->CSSetShader(runtime.updateCacheCS.Get(), nullptr, 0u);
+        m_context->Dispatch(N01DispatchGroups(runtime.groupCount, 64u), 1u, 1u);
+        N01UnbindCompute(m_context.Get());
+        EndGpuPassTiming(GpuPassId::CacheUpdate);
+        runtime.lastBaselineRebaseFrame = m_globalFrameIndex;
+        ++runtime.baselineRebaseCount;
+        runtime.initialized = true;
+        runtime.forceAllFollowers = true;
     }
 
     void GpuHairViewer::RunNovelty01PartialSimulation(float dt)
@@ -2896,6 +3048,20 @@
             m_context->Dispatch(groups, 1u, 1u);
         };
 
+        // Reuse the already-produced GPU argument table. The list kernels
+        // use compacted ranks; guide-wide kernels keep their direct dispatch.
+        const auto dispatchCompacted = [&](ID3D11ComputeShader* shader, uint32_t offset)
+        {
+            if (shader && runtime.indirectDispatchReady &&
+                (runtime.featureMask & hairgpu::novelty01::Feature_IndirectDispatch) != 0u)
+            {
+                m_context->CSSetShader(shader, nullptr, 0u);
+                m_context->DispatchIndirect(runtime.indirectArguments.Get(), offset);
+            }
+            else
+                dispatch(shader, runtime.groupCount, 64u);
+        };
+
         const std::array<uint32_t, hairgpu::novelty01::kCounterCount>
             zeroCounters = {};
         m_context->UpdateSubresource(
@@ -2911,7 +3077,7 @@
             ID3D11ShaderResourceView* srvs[10] = {};
             srvs[0] = m_positions[m_currentBufferIndex].srv.Get();
             srvs[1] = m_previousPositions[m_currentBufferIndex].srv.Get();
-            srvs[2] = runtime.payloads[runtime.payloadReadIndex].srv.Get();
+            srvs[2] = runtime.payloads[runtime.PayloadStorageIndex(runtime.payloadReadIndex)].srv.Get();
             srvs[8] = runtime.prefix.srv.Get();
             srvs[9] = runtime.scanBlockOffsets.srv.Get();
             ID3D11UnorderedAccessView* uavs[8] =
@@ -2999,6 +3165,15 @@
 
         if (!runtime.initialized)
         {
+            // Reset every owner generation before publishing new extensions.
+            // Ordered immediate-context updates occur before any SRV/UAV bind.
+            N01UnbindCompute(m_context.Get());
+            for (auto& owners : runtime.payloadOwners)
+                m_context->UpdateSubresource(owners.buffer.Get(), 0u, nullptr,
+                    runtime.zeroPayloadOwners.data(), 0u, 0u);
+            runtime.payloadReadIndex = 0u;
+            runtime.payloadGeneration = 0u;
+            constants.payloadGeneration = 0u;
             // The full-dynamic solver changed positions without updating the
             // certificate buffers. Rebuild every block after resetting cores.
             constants.runtimeFlags |= N01RuntimeFlag_ForceAllDirty;
@@ -3042,11 +3217,8 @@
         BeginGpuPassTiming(GpuPassId::BlockClassification);
         updateConstants(0u, 0u, 0u);
         bindMode0();
-        dispatch(runtime.invalidateBlocksCS.Get(), runtime.blockCount, 64u);
-        N01UnbindCompute(m_context.Get());
-
-        updateConstants(0u, 0u, 0u);
-        bindMode0();
+        // Each block owns its descriptor; invalidation and rebuild are
+        // performed in the same dispatch without a global round trip.
         dispatch(runtime.buildBlocksCS.Get(), runtime.blockCount, 64u);
         N01UnbindCompute(m_context.Get());
         EndGpuPassTiming(GpuPassId::BlockClassification);
@@ -3064,11 +3236,6 @@
         updateConstants(0u, 0u, 0u);
         bindMode0();
         dispatch(runtime.applyTransitionsCS.Get(), runtime.groupCount, 64u);
-        N01UnbindCompute(m_context.Get());
-
-        updateConstants(0u, 0u, 0u);
-        bindMode0();
-        dispatch(runtime.finalizeBlocksCS.Get(), runtime.blockCount, 64u);
         N01UnbindCompute(m_context.Get());
 
         if (runtime.variant ==
@@ -3148,14 +3315,20 @@
             N01UnbindCompute(m_context.Get());
         }
 
+        // No CPU round trip here: compaction/remap/lifecycle update only
+        // metadata and payloads. Their dispatch/list bounds are GPU guarded.
+        // Strict admission reads the final counters once before root binding
+        // or any partial physics writes.
         runtime.payloadGeneration =
             (runtime.payloadReadIndex + 1u) %
             hairgpu::novelty01::kPayloadGenerationCount;
         ExecuteNovelty01B4MigrationBaseline();
         ExecuteNovelty01BuildIndirectArguments();
 
+        BuildNovelty01RootFrames();
         const uint32_t nextPayloadIndex =
             runtime.payloadGeneration;
+        constants.payloadGeneration = nextPayloadIndex;
         const auto bindMode2 = [&](uint32_t oldPayloadIndex,
                                    uint32_t newPayloadIndex)
         {
@@ -3164,14 +3337,14 @@
                 runtime.dynamicList.srv.Get(),
                 runtime.staticList.srv.Get(),
                 runtime.repairList.srv.Get(),
-                nullptr,
+                runtime.guideRootFrames.srv.Get(),
                 proposalRestSrv,
                 m_scalpPositions.srv.Get(),
                 m_scalpPositions.srv.Get(),
                 runtime.previousScalp.srv.Get(),
                 m_scalpTrianglesBuffer.srv.Get(),
                 m_rootBindingsBuffer.srv.Get(),
-                runtime.payloads[oldPayloadIndex].srv.Get(),
+                runtime.UsesDensePayloadStorage() ? runtime.payloads[oldPayloadIndex].srv.Get() : nullptr,
                 runtime.payloadOwners[oldPayloadIndex].srv.Get()
             };
             ID3D11UnorderedAccessView* uavs[8] =
@@ -3180,7 +3353,7 @@
                 runtime.extensions.uav.Get(),
                 runtime.caches.uav.Get(),
                 runtime.descriptors.uav.Get(),
-                runtime.payloads[newPayloadIndex].uav.Get(),
+                runtime.payloads[runtime.PayloadStorageIndex(newPayloadIndex)].uav.Get(),
                 m_positions[m_currentBufferIndex].uav.Get(),
                 m_previousPositions[m_currentBufferIndex].uav.Get(),
                 runtime.counters.uav.Get()
@@ -3198,13 +3371,91 @@
                 runtime.carryNonOptionalPayloadsCS.Get(),
                 runtime.groupCount,
                 64u);
-            N01UnbindCompute(m_context.Get());
-            updateConstants(0u, 0u, 0u);
-            bindMode2(runtime.payloadReadIndex, nextPayloadIndex);
         }
-        dispatch(runtime.remapPayloadCS.Get(), runtime.groupCount, 64u);
+        else
+        {
+            dispatchCompacted(runtime.remapPayloadCS.Get(), 0u);
+        }
         N01UnbindCompute(m_context.Get());
         ExecuteNovelty01PostCompactionLifecycle();
+
+        // A single strict admission covers both counts and actual remap
+        // failures. Never advance live physics before this decision.
+        if (runtime.strictCapacityAdmission && runtime.faultKind == 0u)
+        {
+            LARGE_INTEGER guardStart = {}, guardEnd = {};
+            QueryPerformanceCounter(&guardStart);
+            if (!runtime.capacityGuardStaging)
+            {
+                D3D11_BUFFER_DESC desc = {};
+                runtime.counters.buffer->GetDesc(&desc);
+                desc.Usage = D3D11_USAGE_STAGING;
+                desc.BindFlags = 0u;
+                desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                desc.MiscFlags = 0u;
+                desc.StructureByteStride = 0u;
+                if (FAILED(m_device->CreateBuffer(&desc, nullptr, &runtime.capacityGuardStaging)))
+                {
+                    EndGpuPassTiming(GpuPassId::Compaction);
+                    SetFatalExperimentFailure(1521u, L"Capacity admission staging allocation failed.");
+                    return;
+                }
+            }
+            N01UnbindCompute(m_context.Get());
+            m_context->CopyResource(runtime.capacityGuardStaging.Get(), runtime.counters.buffer.Get());
+            D3D11_MAPPED_SUBRESOURCE mapped = {};
+            if (FAILED(m_context->Map(runtime.capacityGuardStaging.Get(), 0u, D3D11_MAP_READ, 0u, &mapped)))
+            {
+                EndGpuPassTiming(GpuPassId::Compaction);
+                SetFatalExperimentFailure(1522u, L"Post-remap admission Map failed.");
+                return;
+            }
+            std::array<uint32_t, hairgpu::novelty01::kCounterCount> postRemap = {};
+            if (!mapped.pData)
+            {
+                m_context->Unmap(runtime.capacityGuardStaging.Get(), 0u);
+                EndGpuPassTiming(GpuPassId::Compaction);
+                SetFatalExperimentFailure(1523u, L"Post-remap admission data missing.");
+                return;
+            }
+            std::memcpy(postRemap.data(), mapped.pData, sizeof(postRemap));
+            m_context->Unmap(runtime.capacityGuardStaging.Get(), 0u);
+            QueryPerformanceCounter(&guardEnd);
+            runtime.capacityGuardMs = static_cast<float>(guardEnd.QuadPart - guardStart.QuadPart) * 1000.0f /
+                static_cast<float>(m_qpcFrequency.QuadPart);
+            runtime.preSolveCountsValid = true;
+            runtime.preSolveDynamicCount = postRemap[hairgpu::novelty01::Counter_Dynamic];
+            runtime.preSolveRepairCount = postRemap[hairgpu::novelty01::Counter_Repair];
+            if (runtime.preSolveDynamicCount > runtime.payloadCapacity ||
+                runtime.preSolveDynamicCount > runtime.groupCount ||
+                runtime.preSolveRepairCount > runtime.groupCount - runtime.preSolveDynamicCount ||
+                postRemap[hairgpu::novelty01::Counter_Invalid] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_Fallback] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_PayloadOverflow] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_FullDynamicRequested] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_DuplicatePayloadOwner] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_PayloadOwnerMismatch] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_PayloadVersionMismatch] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_InvalidPayloadIndex] != 0u ||
+                postRemap[hairgpu::novelty01::Counter_DispatchMismatch] != 0u)
+            {
+                EndGpuPassTiming(GpuPassId::Compaction);
+                runtime.fullDynamicDecisionReasons |= 1u << 13u;
+                const bool savedAudit = m_n01SuppressAppliedInputAudit;
+                m_n01SuppressAppliedInputAudit = true;
+                StepFullDynamic(dt);
+                m_n01SuppressAppliedInputAudit = savedAudit;
+                runtime.lastFrameUsedFullDynamic = true;
+                runtime.formalGroundTruthValidThisFrame = false;
+                runtime.forceAllFollowers = true;
+                runtime.recoveryProbeRemaining = 0u;
+                if (runtime.rebaseHistory) RefreshNovelty01BaselineHistory();
+                else { runtime.initialized = false; runtime.payloadReadIndex = 0u; }
+                ++m_noveltyTelemetry.fallbackCount;
+                ++m_noveltyTelemetry.physicsFallbackCount;
+                return;
+            }
+        }
         EndGpuPassTiming(GpuPassId::Compaction);
 
         const auto bindMode4 = [&](bool reference = false)
@@ -3243,7 +3494,7 @@
         BeginGpuPassTiming(GpuPassId::StaticTransform);
         updateConstants(0u, 0u, 0u);
         bindMode2(runtime.payloadReadIndex, nextPayloadIndex);
-        dispatch(runtime.applyStaticCS.Get(), runtime.groupCount, 64u);
+        dispatchCompacted(runtime.applyStaticCS.Get(), 12u);
         N01UnbindCompute(m_context.Get());
         EndGpuPassTiming(GpuPassId::StaticTransform);
 
@@ -3262,7 +3513,7 @@
                 m_previousPositions[m_currentBufferIndex].uav.Get(),
                 runtime.cores.uav.Get(),
                 runtime.extensions.uav.Get(),
-                runtime.payloads[nextPayloadIndex].uav.Get(),
+                runtime.payloads[runtime.PayloadStorageIndex(nextPayloadIndex)].uav.Get(),
                 runtime.hashHeads.uav.Get(),
                 runtime.particleNext.uav.Get(),
                 runtime.counters.uav.Get()
@@ -3272,7 +3523,9 @@
             m_context->CSSetUnorderedAccessViews(0u, 8u, uavs, nullptr);
         };
 
-        ExecuteNovelty01DirtyRangePropagation();
+        // The guide solver consumes guide ranges only. Follower/render
+        // intervals and their counters are generated once, after repair.
+        ExecuteNovelty01BuildGuideDirtyRanges();
 
         BeginGpuPassTiming(GpuPassId::DynamicSolve);
         const bool useBaselineEquivalentGuideSolve =
@@ -3346,7 +3599,7 @@
 
                     updateConstants(0u, iteration, 0u);
                     bindMode3();
-                    dispatch(runtime.selfCollisionCS.Get(), runtime.groupCount, 64u);
+                    dispatchCompacted(runtime.selfCollisionCS.Get(), 0u);
                     N01UnbindCompute(m_context.Get());
                 }
             }
@@ -3363,7 +3616,7 @@
         {
             updateConstants(0u, 0u, 0u);
             bindMode3();
-            dispatch(runtime.integrateDynamicCS.Get(), runtime.groupCount, 64u);
+            dispatchCompacted(runtime.integrateDynamicCS.Get(), 0u);
             N01UnbindCompute(m_context.Get());
 
             const uint32_t iterations = std::max<uint32_t>(
@@ -3375,19 +3628,19 @@
                 {
                     updateConstants(0u, iteration, phase);
                     bindMode3();
-                    dispatch(runtime.distanceConstraintCS.Get(), runtime.groupCount, 64u);
+                    dispatchCompacted(runtime.distanceConstraintCS.Get(), 0u);
                     N01UnbindCompute(m_context.Get());
                 }
                 for (uint32_t phase = 0u; phase < 3u; ++phase)
                 {
                     updateConstants(0u, iteration, phase);
                     bindMode3();
-                    dispatch(runtime.bendConstraintCS.Get(), runtime.groupCount, 64u);
+                    dispatchCompacted(runtime.bendConstraintCS.Get(), 0u);
                     N01UnbindCompute(m_context.Get());
                 }
                 updateConstants(0u, iteration, 0u);
                 bindMode3();
-                dispatch(runtime.collisionCS.Get(), runtime.groupCount, 64u);
+                dispatchCompacted(runtime.collisionCS.Get(), 0u);
                 N01UnbindCompute(m_context.Get());
             }
         }
@@ -3411,12 +3664,15 @@
             m_context->CSSetUnorderedAccessViews(0u, 4u, uavs, nullptr);
         };
 
-        updateConstants(0u, 0u, 0u);
-        bindMode6();
-        dispatch(runtime.buildSharedCandidatesCS.Get(), runtime.groupCount, 64u);
-        N01UnbindCompute(m_context.Get());
+        if (!runtime.UsesOwnedEndpointResolve())
+        {
+            updateConstants(0u, 0u, 0u);
+            bindMode6();
+            dispatch(runtime.buildSharedCandidatesCS.Get(), runtime.groupCount, 64u);
+            N01UnbindCompute(m_context.Get());
+        }
 
-        updateConstants(0u, 0u, 0u);
+        updateConstants(runtime.UsesOwnedEndpointResolve() ? 1u : 0u, 0u, 0u);
         bindMode6();
         dispatch(runtime.resolveSharedPointsCS.Get(), runtime.groupCount, 64u);
         N01UnbindCompute(m_context.Get());
@@ -3425,15 +3681,18 @@
         BeginGpuPassTiming(GpuPassId::VelocityRecovery);
         updateConstants(0u, 0u, 0u);
         bindMode3();
-        dispatch(runtime.velocityRecoveryCS.Get(), runtime.groupCount, 64u);
+        dispatchCompacted(runtime.velocityRecoveryCS.Get(), 0u);
         N01UnbindCompute(m_context.Get());
         EndGpuPassTiming(GpuPassId::VelocityRecovery);
 
         BeginGpuPassTiming(GpuPassId::RepairSolve);
-        updateConstants(0u, 0u, 0u);
-        bindMode2(runtime.payloadReadIndex, nextPayloadIndex);
-        dispatch(runtime.repairCS.Get(), runtime.groupCount, 64u);
-        N01UnbindCompute(m_context.Get());
+        for (uint32_t repairPhase = 0u; repairPhase < 2u; ++repairPhase)
+        {
+            updateConstants(0u, 0u, repairPhase);
+            bindMode2(runtime.payloadReadIndex, nextPayloadIndex);
+            dispatchCompacted(runtime.repairCS.Get(), 24u);
+            N01UnbindCompute(m_context.Get());
+        }
         EndGpuPassTiming(GpuPassId::RepairSolve);
 
         BeginGpuPassTiming(GpuPassId::FollowerReconstruction);
@@ -3506,6 +3765,7 @@
         ExecuteNovelty01BuildIndirectArguments();
 
         constants = runtime.constants;
+        constants.payloadGeneration = nextPayloadIndex;
         if (runtime.sameFollowerReference &&
             (m_globalFrameIndex % runtime.groundTruthIntervalFrames) == 0u &&
             runtime.groundTruthPositions[0].uav && runtime.groundTruthPreviousPositions[0].uav)
@@ -3569,17 +3829,9 @@
         N01UnbindCompute(m_context.Get());
         EndGpuPassTiming(GpuPassId::FollowerReconstruction);
 
-        if ((runtime.featureMask &
-             hairgpu::novelty01::Feature_Watchdog) != 0u)
-        {
-            BeginGpuPassTiming(GpuPassId::Watchdog);
-            updateConstants(0u, 0u, 0u);
-            bindMode3();
-            dispatch(runtime.watchdogCS.Get(), runtime.groupCount, 64u);
-            N01UnbindCompute(m_context.Get());
-            EndGpuPassTiming(GpuPassId::Watchdog);
-        }
-
+        // Watchdog and cache update read the same immutable post-solve
+        // coordinates and mutate only the current Group's metadata.
+        // Their fused elapsed GPU time is reported under CacheUpdate.
         BeginGpuPassTiming(GpuPassId::CacheUpdate);
         updateConstants(0u, 0u, 0u);
         bindMode2(runtime.payloadReadIndex, nextPayloadIndex);
@@ -3591,7 +3843,7 @@
         {
             updateConstants(0u, 0u, 0u);
             bindMode2(runtime.payloadReadIndex, nextPayloadIndex);
-            dispatch(runtime.shadowValidateCS.Get(), runtime.groupCount, 64u);
+            dispatchCompacted(runtime.shadowValidateCS.Get(), 12u);
             N01UnbindCompute(m_context.Get());
         }
         EndGpuPassTiming(GpuPassId::CacheUpdate);
@@ -3602,11 +3854,17 @@
         if (runtime.formalGroundTruthValidThisFrame)
         {
             CompareNovelty01GroundTruth();
+            ++runtime.referenceIssuedFrames;
         }
 
         // Include invariant results in the same source-frame readback.
         // Full-dynamic fallback intentionally has no active SG-APT ownership.
         ValidateNovelty01FormalInvariants();
+        // A certificate reflects post-solve/post-watchdog state, not the old classification.
+        updateConstants(0u, 0u, 0u);
+        bindMode0();
+        dispatch(runtime.finalizeBlocksCS.Get(), runtime.blockCount, 64u);
+        N01UnbindCompute(m_context.Get());
         Novelty01RuntimeState::ReadbackSlot& slot =
             runtime.readbacks[runtime.readbackWriteIndex];
         if (!slot.issued)
@@ -3636,20 +3894,23 @@
                 ensureStaging(
                     runtime.groundTruthMetrics.buffer.Get(),
                     slot.formalMetrics);
+            const bool needDebugLists = !IsExperimentModeEnabled() &&
+                m_debugColorMode == DebugColorMode::ThesisUpdateState;
+            const bool debugStagingReady = !needDebugLists ||
+                (ensureStaging(runtime.dynamicList.buffer.Get(), slot.dynamicList) &&
+                 ensureStaging(runtime.repairList.buffer.Get(), slot.repairList));
             if (ensureStaging(runtime.counters.buffer.Get(), slot.counters) &&
-                ensureStaging(runtime.dynamicList.buffer.Get(), slot.dynamicList) &&
-                ensureStaging(runtime.repairList.buffer.Get(), slot.repairList) &&
-                formalStagingReady)
+                debugStagingReady && formalStagingReady)
             {
                 m_context->CopyResource(
                     slot.counters.Get(),
                     runtime.counters.buffer.Get());
-                m_context->CopyResource(
-                    slot.dynamicList.Get(),
-                    runtime.dynamicList.buffer.Get());
-                m_context->CopyResource(
-                    slot.repairList.Get(),
-                    runtime.repairList.buffer.Get());
+                slot.debugListsIssued = needDebugLists;
+                if (needDebugLists)
+                {
+                    m_context->CopyResource(slot.dynamicList.Get(), runtime.dynamicList.buffer.Get());
+                    m_context->CopyResource(slot.repairList.Get(), runtime.repairList.buffer.Get());
+                }
                 slot.formalMetricsIssued =
                     runtime.formalGroundTruthValidThisFrame;
                 if (slot.formalMetricsIssued)

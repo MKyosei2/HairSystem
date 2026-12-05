@@ -85,7 +85,8 @@ namespace hairgpu::novelty01
         Feature_TransitionBudget       = 1ull << 20u,
         Feature_HardSoftDescriptor     = 1ull << 21u,
         Feature_ByteTelemetry          = 1ull << 22u,
-        Feature_FormalTelemetry        = 1ull << 23u
+        Feature_FormalTelemetry        = 1ull << 23u,
+        Feature_GenerationLocalPayload = 1ull << 24u // opt-in; excluded from historical kAllFeatures
     };
 
     static constexpr uint64_t kAllFeatures =

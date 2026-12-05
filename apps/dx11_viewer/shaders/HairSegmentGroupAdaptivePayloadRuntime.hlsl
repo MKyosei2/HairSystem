@@ -140,6 +140,7 @@ static const uint N01_FEATURE_TRANSITION_BUDGET = 1u << 20u;
 static const uint N01_FEATURE_HARD_SOFT_DESCRIPTOR = 1u << 21u;
 static const uint N01_FEATURE_BYTE_TELEMETRY = 1u << 22u;
 static const uint N01_FEATURE_FORMAL_TELEMETRY = 1u << 23u;
+static const uint N01_FEATURE_GENERATION_LOCAL_PAYLOAD = 1u << 24u;
 
 struct SegmentGroupCore
 {
@@ -786,6 +787,77 @@ void N01InitializeCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     N01Flags[groupIndex] = uint4(1u, 0u, 0u, 0u);
 }
 
+void N01InvalidateBlock(inout BlockDescriptor block)
+{
+    uint dirty = 0u;
+    if ((gRuntimeFlags & 0xffu) != 0u) dirty |= N01_DIRTY_AGE;
+
+    if ((block.validFlags & (2u | 4u)) != 0u)
+    {
+        dirty |= N01_DIRTY_AGE;
+    }
+
+    if ((gRuntimeFlags & (1u << 0u)) != 0u)
+    {
+        const bool sweptRootValid =
+            all(gSweptRootBoundsMax >= gSweptRootBoundsMin);
+        if (!N01FeatureEnabled(N01_FEATURE_SWEPT_SPATIAL) ||
+            !sweptRootValid ||
+            N01AabbIntersects(
+                block.boundsMin,
+                block.boundsMax,
+                gSweptRootBoundsMin,
+                gSweptRootBoundsMax))
+        {
+            dirty |= N01_DIRTY_ROOT;
+        }
+    }
+    if ((gRuntimeFlags & (1u << 1u)) != 0u) dirty |= N01_DIRTY_FORCE;
+    if ((gRuntimeFlags & (1u << 3u)) != 0u) dirty |= N01_DIRTY_TOPOLOGY;
+    if ((gRuntimeFlags & (1u << 4u)) != 0u) dirty |= N01_DIRTY_EDIT;
+    if ((gRuntimeFlags & (1u << 5u)) != 0u) dirty |= N01_DIRTY_DEPENDENCY;
+    if ((gRuntimeFlags & (1u << 6u)) != 0u)
+    {
+        dirty |= N01_DIRTY_TOPOLOGY | N01_DIRTY_AGE;
+    }
+
+    if (block.descriptorVersion != gTopologyVersion)
+    {
+        dirty |= N01_DIRTY_TOPOLOGY;
+    }
+
+    if (gEditVersion != 0u &&
+        (block.dirtyFlags & N01_DIRTY_EDIT) != 0u)
+    {
+        dirty |= N01_DIRTY_EDIT;
+    }
+
+    const bool sweptColliderValid =
+        all(gSweptColliderBoundsMax >= gSweptColliderBoundsMin);
+    if ((gRuntimeFlags & (1u << 2u)) != 0u)
+    {
+        if (!sweptColliderValid ||
+            N01AabbIntersects(
+                block.boundsMin,
+                block.boundsMax,
+                gSweptColliderBoundsMin,
+                gSweptColliderBoundsMax))
+        {
+            dirty |= N01_DIRTY_COLLIDER;
+        }
+    }
+
+    if (block.lastUpdatedFrame > gFrameIndex ||
+        gFrameIndex - block.lastUpdatedFrame > gDescriptorMaximumAge)
+    {
+        dirty |= N01_DIRTY_AGE;
+    }
+
+    block.dirtyFlags |= dirty;
+    if (dirty != 0u)
+        N01CounterAdd(N01_COUNTER_DIRTY_BLOCKS, 1u);
+}
+
 [numthreads(64, 1, 1)]
 void N01BuildBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
@@ -796,11 +868,12 @@ void N01BuildBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     BlockDescriptor block = N01Blocks[blockIndex];
+    N01InvalidateBlock(block);
     if (N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) &&
-        block.validFlags != 0u && block.dirtyFlags == 0u)
+        block.validFlags == 1u && block.dirtyFlags == 0u)
     {
         N01CounterAdd(N01_COUNTER_BLOCK_SKIPPED, 1u);
-        return;
+        return; // clean descriptor unchanged; no UAV store needed
     }
 
     float3 boundsMin = float3(1.0e9f, 1.0e9f, 1.0e9f);
@@ -867,85 +940,15 @@ void N01BuildBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     N01Blocks[blockIndex] = block;
 }
 
+// Standalone entry point retained for shader/diagnostic compatibility.
 [numthreads(64, 1, 1)]
 void N01InvalidateBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     const uint blockIndex = dispatchThreadId.x;
-    if (blockIndex >= gBlockCount)
-    {
-        return;
-    }
-
+    if (blockIndex >= gBlockCount) return;
     BlockDescriptor block = N01Blocks[blockIndex];
-    uint dirty = 0u;
-
-    if ((block.validFlags & (2u | 4u)) != 0u)
-    {
-        dirty |= N01_DIRTY_AGE;
-    }
-
-    if ((gRuntimeFlags & (1u << 0u)) != 0u)
-    {
-        const bool sweptRootValid =
-            all(gSweptRootBoundsMax >= gSweptRootBoundsMin);
-        if (!N01FeatureEnabled(N01_FEATURE_SWEPT_SPATIAL) ||
-            !sweptRootValid ||
-            N01AabbIntersects(
-                block.boundsMin,
-                block.boundsMax,
-                gSweptRootBoundsMin,
-                gSweptRootBoundsMax))
-        {
-            dirty |= N01_DIRTY_ROOT;
-        }
-    }
-    if ((gRuntimeFlags & (1u << 1u)) != 0u) dirty |= N01_DIRTY_FORCE;
-    if ((gRuntimeFlags & (1u << 3u)) != 0u) dirty |= N01_DIRTY_TOPOLOGY;
-    if ((gRuntimeFlags & (1u << 4u)) != 0u) dirty |= N01_DIRTY_EDIT;
-    if ((gRuntimeFlags & (1u << 5u)) != 0u) dirty |= N01_DIRTY_DEPENDENCY;
-    if ((gRuntimeFlags & (1u << 6u)) != 0u)
-    {
-        dirty |= N01_DIRTY_TOPOLOGY | N01_DIRTY_AGE;
-    }
-
-    if (block.descriptorVersion != gTopologyVersion)
-    {
-        dirty |= N01_DIRTY_TOPOLOGY;
-    }
-
-    if (gEditVersion != 0u &&
-        (block.dirtyFlags & N01_DIRTY_EDIT) != 0u)
-    {
-        dirty |= N01_DIRTY_EDIT;
-    }
-
-    const bool sweptColliderValid =
-        all(gSweptColliderBoundsMax >= gSweptColliderBoundsMin);
-    if ((gRuntimeFlags & (1u << 2u)) != 0u)
-    {
-        if (!sweptColliderValid ||
-            N01AabbIntersects(
-                block.boundsMin,
-                block.boundsMax,
-                gSweptColliderBoundsMin,
-                gSweptColliderBoundsMax))
-        {
-            dirty |= N01_DIRTY_COLLIDER;
-        }
-    }
-
-    if (block.lastUpdatedFrame + gDescriptorMaximumAge < gFrameIndex)
-    {
-        dirty |= N01_DIRTY_AGE;
-    }
-
-    block.dirtyFlags |= dirty;
+    N01InvalidateBlock(block);
     N01Blocks[blockIndex] = block;
-
-    if (dirty != 0u)
-    {
-        N01CounterAdd(N01_COUNTER_DIRTY_BLOCKS, 1u);
-    }
 }
 
 [numthreads(64, 1, 1)]
@@ -964,27 +967,61 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const BlockDescriptor block = N01Blocks[core.blockIndex];
 
     const bool forcedDynamicFloor = (gScenarioFlags & 256u) != 0u && groupIndex < gScenarioTargetGroup;
-    if (!forcedDynamicFloor && N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) &&
-        block.validFlags != 0u && block.dirtyFlags == 0u)
+    // A clean block is only a hint. A reuse certificate must still match
+    // the individual group's versions and must not have expired.
+    // Cheap metadata checks first; avoid loading four position records
+    // for groups that cannot take the clean-block shortcut anyway.
+    const bool shortcutEligible = !forcedDynamicFloor &&
+        (gRuntimeFlags & (1u << 7u)) == 0u &&
+        N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) &&
+        block.validFlags == 1u && block.dirtyFlags == 0u && core.dirtyFlags == 0u;
+    if (shortcutEligible)
     {
-        uint4 cachedFlags = uint4(0u, 0u, 0u, 0u);
-        if (core.state == N01_STATE_REPAIR ||
-            core.state == N01_STATE_INVALID)
+        const bool cachedCertificateCurrent =
+            core.state == N01_STATE_STATIC_REUSE &&
+            N01FeatureEnabled(N01_FEATURE_STATIC_CACHE) &&
+            cache.valid != 0u && (core.flags & N01_CORE_CACHE_VALID) != 0u &&
+            cache.topologyVersion == gTopologyVersion &&
+            cache.rootTransformVersion == gRootTransformVersion &&
+            extension.rootTransformVersion == gRootTransformVersion &&
+            extension.topologyVersion == gTopologyVersion &&
+            extension.forceVersion == gForceVersion &&
+            extension.colliderVersion == gColliderVersion &&
+            extension.editVersion == gEditVersion &&
+            extension.dependencyVersion == gDependencyVersion &&
+            cache.sourceFrame <= gFrameIndex &&
+            gFrameIndex - cache.sourceFrame <= gDescriptorMaximumAge &&
+            extension.lastValidatedFrame <= gFrameIndex &&
+            gFrameIndex - extension.lastValidatedFrame <= gDescriptorMaximumAge &&
+            N01Finite3(cache.rootLocalEnd) &&
+            N01Finite3(cache.previousRootLocalEnd) &&
+            N01Finite3(N01CurrentPositions[core.startPointIndex].xyz) &&
+            N01Finite3(N01CurrentPositions[core.endPointIndex].xyz) &&
+            N01Finite3(N01PreviousPositions[core.startPointIndex].xyz) &&
+            N01Finite3(N01PreviousPositions[core.endPointIndex].xyz);
+        if (cachedCertificateCurrent)
         {
-            cachedFlags.z = 1u;
-            cachedFlags.w = core.state == N01_STATE_INVALID ? 1u : 0u;
+            uint4 cachedFlags = uint4(0u, 0u, 0u, 0u);
+            if (core.state == N01_STATE_REPAIR ||
+                core.state == N01_STATE_INVALID)
+            {
+                cachedFlags.z = 1u;
+                cachedFlags.w = core.state == N01_STATE_INVALID ? 1u : 0u;
+            }
+            else if (core.state <= N01_STATE_STATIC_TRANSFORM)
+            {
+                cachedFlags.y = 1u;
+                N01CounterAdd(N01_COUNTER_CACHE_HITS, 1u);
+            }
+            else
+            {
+                cachedFlags.x = 1u;
+            }
+            descriptor.candidateState = core.state;
+            N01Descriptors[groupIndex] = descriptor;
+            N01Flags[groupIndex] = cachedFlags;
+            return;
         }
-        else if (core.state <= N01_STATE_STATIC_TRANSFORM)
-        {
-            cachedFlags.y = 1u;
-            N01CounterAdd(N01_COUNTER_CACHE_HITS, 1u);
-        }
-        else
-        {
-            cachedFlags.x = 1u;
-        }
-        N01Flags[groupIndex] = cachedFlags;
-        return;
     }
 
     const float3 start = N01CurrentPositions[core.startPointIndex].xyz;
@@ -1008,11 +1045,12 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01SafeNormalize(segment, core.restDirection);
     const float3 previousDirection =
         N01SafeNormalize(previousEnd - previousStart, core.restDirection);
-    const float rootRotationRadians = acos(clamp(
-        dot(currentDirection, previousDirection), -1.0f, 1.0f));
+    // sin(acos(d)/2) = sqrt((1-d)/2). Preserve the displacement
+    // model while avoiding inverse-trig and trig per classified group.
+    const float directionCosine = clamp(dot(currentDirection, previousDirection), -1.0f, 1.0f);
     const float rootRotationDisplacementMm =
         2.0f * max(core.restLength, 0.0f) *
-        sin(rootRotationRadians * 0.5f) * 1000.0f;
+        sqrt(max((1.0f - directionCosine) * 0.5f, 0.0f)) * 1000.0f;
     const float forceDisplacementMm =
         0.5f * abs(gWindStrength) * gDeltaTime * gDeltaTime * 1000.0f;
 
@@ -1044,10 +1082,11 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         ? gFrameIndex - extension.lastValidatedFrame
         : gDescriptorMaximumAge + 1u;
 
-    uint hardFlags = 0u;
+    uint hardFlags = core.dirtyFlags & (N01_DIRTY_WATCHDOG | N01_DIRTY_PAYLOAD | N01_DIRTY_NONFINITE);
     const bool finite =
         N01Finite3(start) &&
         N01Finite3(end) &&
+        N01Finite3(previousStart) &&
         N01Finite3(previousEnd);
 
     if (!finite)
@@ -1123,7 +1162,12 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const bool cacheValid =
         N01FeatureEnabled(N01_FEATURE_STATIC_CACHE) &&
         cache.valid != 0u &&
-        (core.flags & N01_CORE_CACHE_VALID) != 0u;
+        (core.flags & N01_CORE_CACHE_VALID) != 0u &&
+        cache.topologyVersion == gTopologyVersion &&
+        cache.sourceFrame <= gFrameIndex &&
+        gFrameIndex - cache.sourceFrame <= gDescriptorMaximumAge &&
+        N01Finite3(cache.rootLocalEnd) &&
+        N01Finite3(cache.previousRootLocalEnd);
 
     const bool stablePreconditions =
         positionErrorMm <= gStaticPositionThresholdMm &&
@@ -1167,7 +1211,7 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         candidateState = N01_STATE_FORCED_DYNAMIC;
     }
     else if ((gRuntimeFlags & (1u << 8u)) != 0u &&
-             cacheValid &&
+             stableEnough && cacheValid &&
              !repairRequired &&
              !immediateDynamic)
     {
@@ -1204,7 +1248,7 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         !repairRequired &&
         !immediateDynamic &&
         !dynamicThresholdExceeded &&
-        cacheValid)
+        stablePreconditions && cacheValid)
     {
         candidateState =
             extension.rootTransformVersion != gRootTransformVersion
@@ -1272,18 +1316,17 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     {
         flags.z = 1u;
         flags.w = candidateState == N01_STATE_INVALID ? 1u : 0u;
-        N01CounterAdd(N01_COUNTER_CANDIDATE_REPAIR, 1u);
     }
     else if (candidateState <= N01_STATE_STATIC_TRANSFORM)
     {
         flags.y = 1u;
-        N01CounterAdd(N01_COUNTER_CANDIDATE_STATIC, 1u);
     }
     else
     {
         flags.x = 1u;
-        N01CounterAdd(N01_COUNTER_CANDIDATE_DYNAMIC, 1u);
     }
+    // The mandatory candidate scan publishes the exact totals, including
+    // cached shortcuts. Do not atomically accumulate values it overwrites.
     N01Flags[groupIndex] = flags;
 
     if (core.dirtyFlags != 0u)
@@ -1305,8 +1348,22 @@ void N01FinalizeBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     BlockDescriptor block = N01Blocks[blockIndex];
-    block.dirtyFlags = 0u;
-    block.validFlags |= 1u;
+    uint stateFlags = 1u;
+    uint nextDirty = 0u;
+    [loop]
+    for (uint local = 0u; local < block.groupCount; ++local)
+    {
+        const uint index = block.firstGroupIndex + local;
+        if (index >= gGroupCount) break;
+        const SegmentGroupCore finalCore = N01Cores[index];
+        const uint state = finalCore.state;
+        if (state == N01_STATE_REPAIR || state == N01_STATE_INVALID) stateFlags |= 4u;
+        else if (state > N01_STATE_STATIC_TRANSFORM) stateFlags |= 2u;
+        nextDirty |= finalCore.dirtyFlags;
+        if (state == N01_STATE_STATIC_TRANSFORM) nextDirty |= N01_DIRTY_ROOT;
+    }
+    block.dirtyFlags = nextDirty;
+    block.validFlags = stateFlags;
     N01Blocks[blockIndex] = block;
 }
 
@@ -1374,9 +1431,12 @@ void N01ApplyTransitionsFinalFlagsCS(
 
     if (newState <= N01_STATE_STATIC_TRANSFORM)
     {
-        extension.payloadIndex = N01_INVALID;
-        extension.lastPayloadRetireFrame = gFrameIndex;
-        core.flags &= ~N01_CORE_PAYLOAD_VALID;
+        if (N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD))
+        {
+            extension.payloadIndex = N01_INVALID;
+            extension.lastPayloadRetireFrame = gFrameIndex;
+            core.flags &= ~N01_CORE_PAYLOAD_VALID;
+        }
         if (cache.valid != 0u)
         {
             core.flags |= N01_CORE_CACHE_VALID;
@@ -1481,16 +1541,37 @@ void N01ScanLocalCS(
     }
 }
 
-[numthreads(1, 1, 1)]
-void N01ScanBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
+[numthreads(256, 1, 1)]
+void N01ScanBlocksCS(uint lane : SV_GroupIndex)
 {
-    uint4 running = uint4(0u, 0u, 0u, 0u);
-    [loop]
-    for (uint block = 0u; block < gScanBlockCount; ++block)
+    // Each lane owns a contiguous tile. Scan tile totals, then emit
+    // exclusive offsets within each tile. Integer ordering is identical
+    // to the serial scan, including a short final tile.
+    const uint tileSize = (gScanBlockCount + 255u) / 256u;
+    const uint begin = lane * tileSize;
+    const uint end = min(begin + tileSize, gScanBlockCount);
+    uint4 subtotal = 0u;
+    for (uint block = begin; block < end; ++block)
+        subtotal += N01BlockCounts[block];
+    N01ScanValues[lane] = subtotal;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll]
+    for (uint offset = 1u; offset < 256u; offset <<= 1u)
+    {
+        uint4 addValue = 0u;
+        if (lane >= offset) addValue = N01ScanValues[lane - offset];
+        GroupMemoryBarrierWithGroupSync();
+        N01ScanValues[lane] += addValue;
+        GroupMemoryBarrierWithGroupSync();
+    }
+    uint4 running = N01ScanValues[lane] - subtotal;
+    for (uint block = begin; block < end; ++block)
     {
         N01BlockOffsets[block] = running;
         running += N01BlockCounts[block];
     }
+    if (lane != 255u) return;
+    running = N01ScanValues[255u];
 
     if (gPassKind == 0u)
     {
@@ -1510,14 +1591,10 @@ void N01ScanBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01Counters[N01_COUNTER_STATIC_REUSE] = running.y;
         N01Counters[N01_COUNTER_REPAIR] = running.z;
         N01Counters[N01_COUNTER_INVALID] = running.w;
-        N01Counters[N01_COUNTER_PAYLOAD_ACTIVE] =
-            min(running.x, gPayloadCapacity);
-        N01Counters[N01_COUNTER_PAYLOAD_OVERFLOW] =
-            running.x > gPayloadCapacity
-            ? running.x - gPayloadCapacity
-            : 0u;
-        N01Counters[N01_COUNTER_FULL_DYNAMIC] =
-            running.x > gPayloadCapacity ? 1u : 0u;
+        const bool dense = N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD);
+        N01Counters[N01_COUNTER_PAYLOAD_ACTIVE] = dense ? 0u : min(running.x, gPayloadCapacity);
+        N01Counters[N01_COUNTER_PAYLOAD_OVERFLOW] = !dense && running.x > gPayloadCapacity ? running.x - gPayloadCapacity : 0u;
+        N01Counters[N01_COUNTER_FULL_DYNAMIC] = running.x > gPayloadCapacity ? 1u : 0u;
     }
 
     N01Counters[N01_COUNTER_SCAN_BLOCKS] = gScanBlockCount;
@@ -1609,6 +1686,7 @@ void N01BuildSleepingIdentityListCS(uint3 dispatchThreadId : SV_DispatchThreadID
 StructuredBuffer<uint> N01DynamicListIn : register(t0);
 StructuredBuffer<uint> N01StaticListIn : register(t1);
 StructuredBuffer<uint> N01RepairListIn : register(t2);
+StructuredBuffer<float4> N01GuideRootFrames : register(t3);
 StructuredBuffer<float4> N01RestPositions : register(t4);
 StructuredBuffer<float4> N01RestScalp : register(t5);
 StructuredBuffer<float4> N01CurrentScalp : register(t6);
@@ -1641,28 +1719,11 @@ void N01GetRootFrame(
     out float3 bitangent,
     out float3 normal)
 {
-    const RootBindingData binding = N01RootBindings[strandIndex];
-    const TriangleData triIndices =
-        N01ScalpTriangles[binding.triangleIndex];
-
-    const float3 a =
-        previousFrame
-        ? N01PreviousScalp[triIndices.a].xyz
-        : N01CurrentScalp[triIndices.a].xyz;
-    const float3 b =
-        previousFrame
-        ? N01PreviousScalp[triIndices.b].xyz
-        : N01CurrentScalp[triIndices.b].xyz;
-    const float3 c =
-        previousFrame
-        ? N01PreviousScalp[triIndices.c].xyz
-        : N01CurrentScalp[triIndices.c].xyz;
-
-    root =
-        a * binding.barycentric.x +
-        b * binding.barycentric.y +
-        c * binding.barycentric.z;
-    N01BuildFrame(a, b, c, tangent, bitangent, normal);
+    const uint base = strandIndex * 8u + (previousFrame ? 4u : 0u);
+    root = N01GuideRootFrames[base].xyz;
+    tangent = N01GuideRootFrames[base + 1u].xyz;
+    bitangent = N01GuideRootFrames[base + 2u].xyz;
+    normal = N01GuideRootFrames[base + 3u].xyz;
 }
 
 [numthreads(64, 1, 1)]
@@ -1679,13 +1740,23 @@ void N01CarryNonOptionalPayloadsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     SegmentGroupCore core = N01Cores[groupIndex];
     CoreExtension extension = N01Extensions[groupIndex];
     DynamicPayload payload = (DynamicPayload)0;
+    const PayloadOwner owner = N01OldPayloadOwnersForRemap[groupIndex];
     const bool oldPayloadValid =
-        extension.payloadIndex != N01_INVALID &&
-        extension.payloadIndex < gPayloadCapacity;
+        extension.payloadIndex == groupIndex &&
+        (core.flags & N01_CORE_PAYLOAD_VALID) != 0u &&
+        (!N01FeatureEnabled(N01_FEATURE_PAYLOAD_OWNER) ||
+         (owner.state == 1u && owner.groupIndex == groupIndex &&
+          owner.generation == extension.payloadGeneration &&
+          owner.payloadVersion == extension.payloadVersion));
+    const bool dense = N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD);
     if (oldPayloadValid)
     {
-        payload = N01OldPayloads[extension.payloadIndex];
-        N01CounterAdd(N01_COUNTER_PAYLOAD_READ_BYTES, 64u);
+        if (dense)
+        {
+            payload = N01OldPayloads[extension.payloadIndex];
+            N01CounterAdd(N01_COUNTER_PAYLOAD_READ_BYTES, 64u);
+        }
+        // Fixed slot is already resident; no data transfer required.
     }
     else
     {
@@ -1698,13 +1769,16 @@ void N01CarryNonOptionalPayloadsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         extension.payloadVersion += 1u;
     }
 
-    N01NewPayloads[groupIndex] = payload;
+    if (!oldPayloadValid || dense)
+    {
+        N01NewPayloads[groupIndex] = payload;
+        N01CounterAdd(N01_COUNTER_PAYLOAD_WRITE_BYTES, 64u);
+    }
     extension.payloadIndex = groupIndex;
     extension.payloadGeneration = gPayloadGeneration;
     core.flags |= N01_CORE_PAYLOAD_VALID;
     N01Cores[groupIndex] = core;
     N01Extensions[groupIndex] = extension;
-    N01CounterAdd(N01_COUNTER_PAYLOAD_WRITE_BYTES, 64u);
 }
 
 [numthreads(64, 1, 1)]
@@ -1713,14 +1787,79 @@ void N01RemapPayloadCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const uint compactedIndex = dispatchThreadId.x;
     const uint dynamicCount =
         N01Counters[N01_COUNTER_DYNAMIC];
-    if (compactedIndex >= dynamicCount)
+    if (compactedIndex >= min(dynamicCount, gGroupCount))
     {
         return;
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     SegmentGroupCore core = N01Cores[groupIndex];
     CoreExtension extension = N01Extensions[groupIndex];
+    // The non-optional ablation already carried every fixed slot in a
+    // separate dispatch; remapping it again would read a new-generation
+    // extension against old-generation owners.
+    if (!N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD))
+        return;
+
+    // Generation-local dense slots: rank is only a destination in a distinct
+    // write buffer. The previous payload is read through the old group mapping.
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
+    {
+        if (compactedIndex >= gPayloadCapacity)
+        {
+            extension.payloadIndex = N01_INVALID;
+            core.flags = (core.flags & ~N01_CORE_PAYLOAD_VALID) | N01_CORE_BASELINE_FALLBACK;
+            N01Cores[groupIndex] = core;
+            N01Extensions[groupIndex] = extension;
+            N01CounterAdd(N01_COUNTER_PAYLOAD_OVERFLOW, 1u);
+            N01CounterAdd(N01_COUNTER_FALLBACK, 1u);
+            uint ignored;
+            InterlockedOr(N01Counters[N01_COUNTER_FULL_DYNAMIC], 1u, ignored);
+            return;
+        }
+        DynamicPayload densePayload = (DynamicPayload)0;
+        bool reuse = false;
+        if (extension.payloadIndex < gPayloadCapacity &&
+            (core.flags & N01_CORE_PAYLOAD_VALID) != 0u)
+        {
+            const PayloadOwner previousOwner = N01OldPayloadOwnersForRemap[extension.payloadIndex];
+            reuse = previousOwner.state == 1u &&
+                previousOwner.groupIndex == groupIndex &&
+                previousOwner.generation == extension.payloadGeneration &&
+                previousOwner.payloadVersion == extension.payloadVersion;
+            if (reuse)
+            {
+                densePayload = N01OldPayloads[extension.payloadIndex];
+                N01CounterAdd(N01_COUNTER_PAYLOAD_READ_BYTES, 64u);
+            }
+        }
+        if (!reuse)
+        {
+            const float3 currentEnd = N01Positions[core.endPointIndex].xyz;
+            const float3 previousEnd = N01PreviousPositions[core.endPointIndex].xyz;
+            densePayload.previousEndPosition = N01Finite3(previousEnd) ? previousEnd : currentEnd;
+            densePayload.velocity = (currentEnd - densePayload.previousEndPosition) / max(gDeltaTime, 1.0e-6f);
+            densePayload.allocationEpoch = gFrameIndex;
+            extension.payloadVersion += 1u;
+        }
+        densePayload.retireEpoch = 0u;
+        N01NewPayloads[compactedIndex] = densePayload;
+        N01CounterAdd(N01_COUNTER_PAYLOAD_WRITE_BYTES, 64u);
+        N01CounterAdd(N01_COUNTER_PAYLOAD_ACTIVE, 1u);
+        N01CounterAdd(reuse ? N01_COUNTER_PAYLOAD_REUSED : N01_COUNTER_PAYLOAD_ALLOCATED, 1u);
+        extension.payloadIndex = compactedIndex;
+        extension.payloadGeneration = gPayloadGeneration;
+        core.flags = (core.flags | N01_CORE_PAYLOAD_VALID) & ~N01_CORE_BASELINE_FALLBACK;
+        N01Cores[groupIndex] = core;
+        N01Extensions[groupIndex] = extension;
+        return;
+    }
+
     // The compaction rank changes whenever another group enters or leaves
     // the dynamic list. It therefore cannot be used as a persistent payload
     // identity. A payload slot is permanently associated with the same
@@ -1729,6 +1868,9 @@ void N01RemapPayloadCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     if (targetPayloadIndex >= gPayloadCapacity)
     {
+        N01CounterAdd(N01_COUNTER_PAYLOAD_OVERFLOW, 1u);
+        uint ignored;
+        InterlockedOr(N01Counters[N01_COUNTER_FULL_DYNAMIC], 1u, ignored);
         extension.payloadIndex = N01_INVALID;
         core.flags &=
             ~N01_CORE_PAYLOAD_VALID;
@@ -1786,22 +1928,14 @@ void N01RemapPayloadCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     DynamicPayload payload = (DynamicPayload)0;
     const bool oldPayloadValid =
-        extension.payloadIndex != N01_INVALID &&
-        extension.payloadIndex < gPayloadCapacity &&
-        (core.flags & N01_CORE_PAYLOAD_VALID) != 0u;
+        extension.payloadIndex == targetPayloadIndex &&
+        (core.flags & N01_CORE_PAYLOAD_VALID) != 0u &&
+        sameActiveOwner;
 
-    const float3 currentEnd =
-        N01Positions[core.endPointIndex].xyz;
-    const float3 previousEnd =
-        N01PreviousPositions[core.endPointIndex].xyz;
-
-    if (oldPayloadValid)
+    if (!oldPayloadValid)
     {
-        payload = N01OldPayloads[extension.payloadIndex];
-        N01CounterAdd(N01_COUNTER_PAYLOAD_READ_BYTES, 64u);
-    }
-    else
-    {
+        const float3 currentEnd = N01Positions[core.endPointIndex].xyz;
+        const float3 previousEnd = N01PreviousPositions[core.endPointIndex].xyz;
         payload.previousEndPosition =
             N01Finite3(previousEnd) ? previousEnd : currentEnd;
         payload.velocity =
@@ -1811,11 +1945,12 @@ void N01RemapPayloadCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         payload.bendLambda = 0.0f;
         payload.allocationEpoch = gFrameIndex;
         extension.payloadVersion += 1u;
+        payload.retireEpoch = 0u;
+        N01NewPayloads[targetPayloadIndex] = payload;
+        N01CounterAdd(N01_COUNTER_PAYLOAD_WRITE_BYTES, 64u);
     }
-
-    payload.retireEpoch = 0u;
-    N01NewPayloads[targetPayloadIndex] = payload;
-    N01CounterAdd(N01_COUNTER_PAYLOAD_WRITE_BYTES, 64u);
+    // Valid fixed-slot payload remains in the same physical storage.
+    // Only its owner metadata advances to the new logical generation.
     extension.payloadIndex = targetPayloadIndex;
     extension.payloadGeneration = gPayloadGeneration;
     core.flags |= N01_CORE_PAYLOAD_VALID;
@@ -1836,6 +1971,11 @@ void N01ApplyStaticCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01StaticListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     SegmentGroupCore core = N01Cores[groupIndex];
     CoreExtension extension = N01Extensions[groupIndex];
     const StaticCache cache = N01Caches[groupIndex];
@@ -1907,10 +2047,9 @@ void N01ApplyStaticCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     N01PreviousPositions[core.endPointIndex] =
         float4(previousEnd, 1.0f);
 
-    core.state =
-        extension.rootTransformVersion != gRootTransformVersion
-        ? N01_STATE_STATIC_TRANSFORM
-        : N01_STATE_STATIC_REUSE;
+    // Transition application already stamped extension.rootTransformVersion.
+    // Preserve the classifier's static-transform state so downstream dirty
+    // propagation sees transformed guides instead of falsely clean reuse.
     core.dirtyFlags = 0u;
     extension.lastValidatedFrame = gFrameIndex;
     extension.rootTransformVersion = gRootTransformVersion;
@@ -1931,7 +2070,16 @@ void N01RepairCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01RepairListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     SegmentGroupCore core = N01Cores[groupIndex];
+    // Even/odd segments run in distinct dispatches so a repaired endpoint
+    // cannot race with the next segment reading it as its start.
+    if ((core.localGroupIndex & 1u) != (gSolverPhase & 1u))
+        return;
     CoreExtension extension = N01Extensions[groupIndex];
     const StaticCache cache = N01Caches[groupIndex];
 
@@ -1996,11 +2144,144 @@ void N01UpdateCacheCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     StaticCache cache = N01Caches[groupIndex];
     ReuseDescriptor descriptor = N01Descriptors[groupIndex];
 
+    if (gPassKind == 3u)
+    {
+        // Full-dynamic recovery: rebuild the certificate from the actual
+        // baseline output. Keep consecutive history only for consecutive,
+        // version-compatible baseline frames; never retain payload ownership.
+        const float3 a = N01Positions[core.startPointIndex].xyz;
+        const float3 b = N01Positions[core.endPointIndex].xyz;
+        const float3 pa = N01PreviousPositions[core.startPointIndex].xyz;
+        const float3 pb = N01PreviousPositions[core.endPointIndex].xyz;
+        const bool finite = N01Finite3(a) && N01Finite3(b) &&
+                            N01Finite3(pa) && N01Finite3(pb);
+        const float motionMm = max(length(a-pa), length(b-pb)) * 1000.0f;
+        const float lengthError = abs(length(b-a) - core.restLength) / max(core.restLength, 1.0e-6f);
+        const float margin = min(N01CollisionMarginMm(a), N01CollisionMarginMm(b));
+        const bool compatible = gSolverPhase != 0u && cache.valid != 0u &&
+            cache.sourceFrame + 1u == gFrameIndex &&
+            extension.topologyVersion == gTopologyVersion &&
+            extension.editVersion == gEditVersion &&
+            extension.dependencyVersion == gDependencyVersion &&
+            extension.forceVersion == gForceVersion &&
+            extension.colliderVersion == gColliderVersion &&
+            extension.rootTransformVersion == gRootTransformVersion;
+        const bool stable = finite && motionMm <= gStaticPositionThresholdMm &&
+            motionMm <= gStaticVelocityThresholdMm &&
+            lengthError <= gLengthErrorThresholdRatio &&
+            margin > gCollisionSafetyPaddingMm + motionMm &&
+            (gRuntimeFlags & ((1u << 0u) | (1u << 1u) | (1u << 2u) |
+                              (1u << 3u) | (1u << 4u) | (1u << 5u) |
+                              (1u << 7u))) == 0u;
+        const uint priorStable = compatible ? extension.stableCandidateFrames : 0u;
+        const uint priorResidence = compatible ? extension.minimumResidenceEndFrame :
+            gFrameIndex + gMinimumResidenceFrames;
+        const uint priorVersion = extension.payloadVersion;
+        extension = (CoreExtension)0;
+        extension.payloadIndex = N01_INVALID;
+        extension.payloadVersion = priorVersion;
+        extension.rootTransformVersion = gRootTransformVersion;
+        extension.forceVersion = gForceVersion;
+        extension.colliderVersion = gColliderVersion;
+        extension.topologyVersion = gTopologyVersion;
+        extension.editVersion = gEditVersion;
+        extension.dependencyVersion = gDependencyVersion;
+        extension.lastSolvedFrame = gFrameIndex;
+        extension.lastValidatedFrame = gFrameIndex;
+        extension.minimumResidenceEndFrame = priorResidence;
+        extension.stableCandidateFrames = stable ? min(priorStable + 1u, 0xfffffffeu) : 0u;
+        extension.minimumObservedCollisionMarginMm = margin;
+        cache = (StaticCache)0;
+        cache.restLength = core.restLength;
+        cache.localDirection = core.restDirection;
+        cache.sourceFrame = gFrameIndex;
+        cache.rootTransformVersion = gRootTransformVersion;
+        cache.topologyVersion = gTopologyVersion;
+        descriptor = (ReuseDescriptor)0;
+        descriptor.candidateState = N01_STATE_DYNAMIC;
+        descriptor.positionErrorMm = finite ? motionMm : 0.0f;
+        descriptor.lengthErrorRatio = finite ? lengthError : 0.0f;
+        descriptor.collisionMarginMm = finite ? margin : 0.0f;
+        core.previousState = N01_STATE_DYNAMIC;
+        core.state = N01_STATE_DYNAMIC;
+        core.flags &= ~(N01_CORE_CACHE_VALID | N01_CORE_PAYLOAD_VALID |
+                        N01_CORE_FORCED_DYNAMIC | N01_CORE_SHADOW_SAMPLE |
+                        N01_CORE_GROUND_TRUTH_SAMPLE);
+        core.flags |= N01_CORE_BASELINE_FALLBACK;
+        core.dirtyFlags = N01_DIRTY_AGE;
+        if (finite)
+        {
+            float3 root, tangent, bitangent, normal;
+            N01GetRootFrame(core.strandId, false, root, tangent, bitangent, normal);
+            cache.rootLocalEnd = N01ToFrameLocal(b-root, tangent, bitangent, normal);
+            float3 oldRoot, oldTangent, oldBitangent, oldNormal;
+            N01GetRootFrame(core.strandId, true, oldRoot, oldTangent, oldBitangent, oldNormal);
+            cache.previousRootLocalEnd = N01ToFrameLocal(pb-oldRoot, oldTangent, oldBitangent, oldNormal);
+            cache.localDirection = N01SafeNormalize(b-a, core.restDirection);
+            cache.valid = N01Finite3(cache.rootLocalEnd) && N01Finite3(cache.previousRootLocalEnd) ? 1u : 0u;
+            if (cache.valid != 0u) core.flags |= N01_CORE_CACHE_VALID;
+        }
+        else
+        {
+            core.dirtyFlags |= N01_DIRTY_NONFINITE;
+            N01CounterAdd(N01_COUNTER_NAN, 1u);
+        }
+        N01Cores[groupIndex] = core;
+        N01Extensions[groupIndex] = extension;
+        N01Caches[groupIndex] = cache;
+        N01Descriptors[groupIndex] = descriptor;
+        return;
+    }
+
+    const float3 start = N01Positions[core.startPointIndex].xyz;
+    const float3 end = N01Positions[core.endPointIndex].xyz;
+    const bool endpointsFinite = N01Finite3(start) && N01Finite3(end);
+    if (N01FeatureEnabled(N01_FEATURE_WATCHDOG))
+    {
+        // Every group is checked by this full dispatch. Count once, not
+        // with a contended global atomic from each group.
+        if (groupIndex == 0u) N01CounterAdd(N01_COUNTER_WATCHDOG, gGroupCount);
+        const float lengthError = abs(length(end - start) - core.restLength) /
+            max(core.restLength, 1.0e-6f);
+        if (!endpointsFinite || lengthError > gLengthErrorThresholdRatio * 2.0f)
+        {
+            core.previousState = core.state;
+            core.state = N01_STATE_REPAIR;
+            core.dirtyFlags |= !endpointsFinite ? N01_DIRTY_NONFINITE : N01_DIRTY_WATCHDOG;
+            core.flags |= N01_CORE_FORCED_DYNAMIC;
+            extension.minimumResidenceEndFrame = gFrameIndex + gMinimumResidenceFrames;
+            // Preserve watchdog's metadata even if cache processing exits.
+            N01Cores[groupIndex] = core;
+            N01Extensions[groupIndex] = extension;
+        }
+    }
+
     if ((core.state == N01_STATE_STATIC_REUSE ||
          core.state == N01_STATE_STATIC_TRANSFORM) &&
         cache.valid != 0u &&
         core.dirtyFlags == 0u)
     {
+        // Neighboring dynamic constraints can move a static endpoint after
+        // ApplyStatic. Compare the final position with its reused cache.
+        float3 root, tangent, bitangent, normal;
+        N01GetRootFrame(core.strandId, false, root, tangent, bitangent, normal);
+        const float3 expected = root + N01FromFrameLocal(
+            cache.rootLocalEnd, tangent, bitangent, normal);
+        const float3 actual = end;
+        const float boundaryDriftMm = length(actual - expected) * 1000.0f;
+        if (N01Finite3(expected) && N01Finite3(actual) &&
+            boundaryDriftMm <= gStaticPositionThresholdMm)
+            return;
+
+        // Do not bless a moved endpoint by refreshing its old certificate.
+        cache.valid = 0u;
+        core.flags &= ~N01_CORE_CACHE_VALID;
+        core.dirtyFlags |= N01_DIRTY_WATCHDOG;
+        extension.stableCandidateFrames = 0u;
+        N01Caches[groupIndex] = cache;
+        N01Cores[groupIndex] = core;
+        N01Extensions[groupIndex] = extension;
+        N01CounterAdd(N01_COUNTER_CACHE_INVALIDATIONS, 1u);
         return;
     }
 
@@ -2013,11 +2294,7 @@ void N01UpdateCacheCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
 
-    const float3 start =
-        N01Positions[core.startPointIndex].xyz;
-    const float3 end =
-        N01Positions[core.endPointIndex].xyz;
-    if (!N01Finite3(start) || !N01Finite3(end))
+    if (!endpointsFinite)
     {
         cache.valid = 0u;
         core.flags &= ~N01_CORE_CACHE_VALID;
@@ -2050,7 +2327,8 @@ void N01UpdateCacheCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01SafeNormalize(end - start, core.restDirection);
 
     cache.previousRootLocalEnd =
-        cache.valid != 0u
+        cache.valid != 0u && cache.topologyVersion == gTopologyVersion &&
+        N01Finite3(cache.rootLocalEnd)
         ? cache.rootLocalEnd
         : localEnd;
     cache.rootLocalEnd = localEnd;
@@ -2062,9 +2340,19 @@ void N01UpdateCacheCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         descriptor.positionErrorMm);
     cache.sourceFrame = gFrameIndex;
     cache.rootTransformVersion = gRootTransformVersion;
-    cache.valid = 1u;
+    cache.topologyVersion = gTopologyVersion;
+    cache.valid = N01Finite3(cache.rootLocalEnd) &&
+        N01Finite3(cache.previousRootLocalEnd) ? 1u : 0u;
 
-    core.flags |= N01_CORE_CACHE_VALID;
+    if (cache.valid != 0u)
+        core.flags |= N01_CORE_CACHE_VALID;
+    else
+    {
+        core.flags &= ~N01_CORE_CACHE_VALID;
+        core.state = N01_STATE_REPAIR;
+        core.dirtyFlags |= N01_DIRTY_NONFINITE;
+        N01CounterAdd(N01_COUNTER_NAN, 1u);
+    }
     extension.lastSolvedFrame = gFrameIndex;
     extension.lastValidatedFrame = gFrameIndex;
     extension.maximumObservedPositionErrorMm = max(
@@ -2094,6 +2382,11 @@ void N01ShadowValidateCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01StaticListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     if ((groupIndex & 63u) != (gFrameIndex & 63u))
     {
         return;
@@ -2146,7 +2439,9 @@ void N01ShadowValidateCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     core.flags |= N01_CORE_SHADOW_SAMPLE;
     N01CounterAdd(N01_COUNTER_SHADOW_SAMPLES, 1u);
 
-    if (shadowErrorMm > gShadowErrorThresholdMm)
+    if (!N01Finite3(predicted) || !N01Finite3(current) ||
+        !N01Finite3(previous) || !N01Finite3(start) ||
+        !(shadowErrorMm <= gShadowErrorThresholdMm))
     {
         core.previousState = core.state;
         core.state = N01_STATE_DYNAMIC;
@@ -2258,7 +2553,11 @@ float N01SampleSdfNearest(int x, int y, int z)
     x = clamp(x, 0, int(gSdfResolution.x) - 1);
     y = clamp(y, 0, int(gSdfResolution.y) - 1);
     z = clamp(z, 0, int(gSdfResolution.z) - 1);
-    return N01SdfValues[N01SdfIndex((uint)x, (uint)y, (uint)z)];
+    const uint index = N01SdfIndex((uint)x, (uint)y, (uint)z);
+    uint count, stride;
+    N01SdfValues.GetDimensions(count, stride);
+    if (index >= min(count, gSdfValueCount)) return 1.0e9f;
+    return N01SdfValues[index];
 }
 
 float N01SampleSdfTrilinear(float3 p)
@@ -2735,6 +3034,11 @@ void N01IntegrateDynamicCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     SegmentGroupCore core = N01Cores[groupIndex];
     if (core.state != N01_STATE_DYNAMIC &&
         core.state != N01_STATE_FORCED_DYNAMIC &&
@@ -2830,6 +3134,11 @@ void N01DistanceConstraintCS(
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     SegmentGroupCore core = N01Cores[groupIndex];
     if (core.state != N01_STATE_DYNAMIC &&
         core.state != N01_STATE_FORCED_DYNAMIC &&
@@ -2900,6 +3209,11 @@ void N01BendConstraintCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     const SegmentGroupCore core = N01Cores[groupIndex];
     if (core.state != N01_STATE_DYNAMIC &&
         core.state != N01_STATE_FORCED_DYNAMIC &&
@@ -2910,6 +3224,7 @@ void N01BendConstraintCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const CoreExtension extension = N01Extensions[groupIndex];
     const uint payloadIndex = extension.payloadIndex;
     if (core.childGroupIndex == N01_INVALID ||
+        core.childGroupIndex >= gGroupCount ||
         (core.localGroupIndex % 3u) != (gSolverPhase % 3u))
     {
         return;
@@ -2985,6 +3300,11 @@ void N01CollisionCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     const SegmentGroupCore core = N01Cores[groupIndex];
     if (core.state != N01_STATE_DYNAMIC &&
         core.state != N01_STATE_FORCED_DYNAMIC &&
@@ -3087,6 +3407,11 @@ void N01SelfCollisionCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     const SegmentGroupCore core = N01Cores[groupIndex];
     if (core.state != N01_STATE_DYNAMIC &&
         core.state != N01_STATE_FORCED_DYNAMIC &&
@@ -3129,6 +3454,11 @@ void N01SelfCollisionCS(uint3 dispatchThreadId : SV_DispatchThreadID)
                 [loop]
                 while (other != N01_INVALID && guard < 128u)
                 {
+                    if (other >= gGuideCount * gParticlesPerStrand)
+                    {
+                        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+                        break;
+                    }
                     const uint otherStrand =
                         other / gParticlesPerStrand;
                     const uint otherLocal =
@@ -3187,6 +3517,11 @@ void N01VelocityRecoveryCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const uint groupIndex = N01DynamicListIn[compactedIndex];
+    if (groupIndex >= gGroupCount)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return;
+    }
     const SegmentGroupCore core = N01Cores[groupIndex];
     if (core.state != N01_STATE_DYNAMIC &&
         core.state != N01_STATE_FORCED_DYNAMIC &&
@@ -3416,6 +3751,7 @@ bool N01UpdateFollowerPoint(uint pointDispatchIndex)
         const uint totalPointCount = followerDirtyCount * gParticlesPerStrand;
         if (pointDispatchIndex >= totalPointCount) return false;
         const uint dirtyFollowerIndex = pointDispatchIndex / gParticlesPerStrand;
+        if (dirtyFollowerIndex >= gFollowerCount) return false;
         localPointIndex = pointDispatchIndex % gParticlesPerStrand;
         strandIndex = N01FollowerList[dirtyFollowerIndex];
     }
@@ -3453,6 +3789,17 @@ bool N01UpdateFollowerPoint(uint pointDispatchIndex)
         strandStart + localPointIndex;
     const uint guidePointIndex =
         guideStart + localPointIndex;
+    uint currentCount, currentStride, previousCount, previousStride, restCount, restStride;
+    N01Positions.GetDimensions(currentCount, currentStride);
+    N01PreviousPositions.GetDimensions(previousCount, previousStride);
+    N01RestPositions.GetDimensions(restCount, restStride);
+    const uint limit = min(currentCount, min(previousCount, restCount));
+    if (pointIndex >= limit || guidePointIndex >= limit ||
+        strandStart >= limit || guideStart >= limit)
+    {
+        N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+        return false;
+    }
 
     const float3 followerRoot =
         N01Positions[strandStart].xyz;
@@ -3833,6 +4180,35 @@ void N01ResolveSharedPointsCS(
     }
 
     const SegmentGroupCore core = N01CoresIn[groupIndex];
+    if (gPassKind == 1u)
+    {
+        // The validated topology assigns one writer per end point.
+        // Parent.end and child.start are literally the same position
+        // record, so ranking two copies cannot change the result.
+        const uint segments = max(gParticlesPerStrand, 2u) - 1u;
+        const uint guide = groupIndex / segments;
+        const uint local = groupIndex % segments;
+        const uint endpoint = guide * gParticlesPerStrand + local + 1u;
+        uint positionsCount, positionsStride, previousCount, previousStride;
+        N01Positions.GetDimensions(positionsCount, positionsStride);
+        N01PreviousPositions.GetDimensions(previousCount, previousStride);
+        if (guide >= gGuideCount || core.strandId != guide ||
+            core.localGroupIndex != local || core.endPointIndex != endpoint ||
+            core.startPointIndex != endpoint - 1u ||
+            endpoint >= min(positionsCount, previousCount))
+        {
+            N01CounterAdd(N01_COUNTER_DISPATCH_MISMATCH, 1u);
+            return;
+        }
+        const float3 position = N01Positions[endpoint].xyz;
+        if (N01Finite3(position))
+        {
+            N01Positions[endpoint] = float4(position, 1.0f);
+            if (!N01Finite3(N01PreviousPositions[endpoint].xyz))
+                N01PreviousPositions[endpoint] = float4(position, 1.0f);
+        }
+        return;
+    }
     SharedPointCandidate owner =
         N01Candidates[groupIndex * 2u + 0u];
     SharedPointCandidate child = (SharedPointCandidate)0;
@@ -3860,6 +4236,7 @@ void N01ResolveSharedPointsCS(
 
     if (winner.valid != 0u &&
         winner.finite != 0u &&
+        winner.targetPointIndex == core.endPointIndex &&
         winner.targetPointIndex != N01_INVALID)
     {
         const float4 previous =
@@ -3908,6 +4285,7 @@ void N01ValidatePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     SegmentGroupCore core = N01LifecycleCoresOut[groupIndex];
     CoreExtension extension = N01LifecycleExtensionsOut[groupIndex];
     const bool expectsPayload =
+        !N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD) ||
         core.state == N01_STATE_DYNAMIC ||
         core.state == N01_STATE_FORCED_DYNAMIC;
 
@@ -3939,10 +4317,11 @@ void N01ValidatePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
                     N01_COUNTER_DESCRIPTOR_VIOLATION,
                     1u);
             }
+            N01LifecycleCoresOut[groupIndex] = core;
+            N01LifecycleExtensionsOut[groupIndex] = extension;
         }
-
-        N01LifecycleCoresOut[groupIndex] = core;
-        N01LifecycleExtensionsOut[groupIndex] = extension;
+        // Clean static groups have no references to clear; do not write
+        // identical core/extension records back to global memory.
         return;
     }
 
@@ -3969,6 +4348,9 @@ void N01ValidatePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const bool ownerMismatch =
         owner.groupIndex != groupIndex ||
         owner.generation != extension.payloadGeneration ||
+        extension.payloadGeneration != gPayloadGeneration ||
+        (!N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) &&
+         extension.payloadIndex != groupIndex) ||
         owner.state != 1u;
     const bool versionMismatch =
         owner.payloadVersion != extension.payloadVersion;
@@ -3995,9 +4377,15 @@ void N01ValidatePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 [numthreads(64, 1, 1)]
 void N01WritePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    const uint groupIndex = dispatchThreadId.x;
+    const uint rank = dispatchThreadId.x;
+    const bool optionalPayload = N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD);
+    const uint count = optionalPayload
+        ? min(N01LifecycleCounters[N01_COUNTER_DYNAMIC], gGroupCount) : gGroupCount;
+    if (rank >= count) return;
+    const uint groupIndex = optionalPayload ? N01LifecycleDynamicList[rank] : rank;
     if (groupIndex >= gGroupCount)
     {
+        N01LifecycleCounter(N01_COUNTER_DISPATCH_MISMATCH, 1u);
         return;
     }
 
@@ -4013,12 +4401,25 @@ void N01WritePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         extension.payloadIndex != N01_INVALID &&
         extension.payloadIndex < gPayloadCapacity;
 
-    if (!dynamicState || !payloadValid)
+    if ((!dynamicState && N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD)) || !payloadValid)
     {
         return;
     }
 
     const uint targetPayloadIndex = extension.payloadIndex;
+    if (extension.payloadGeneration != gPayloadGeneration ||
+        (!N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) &&
+         targetPayloadIndex != groupIndex))
+    {
+        core.flags = (core.flags & ~N01_CORE_PAYLOAD_VALID) | N01_CORE_BASELINE_FALLBACK;
+        core.dirtyFlags |= N01_DIRTY_PAYLOAD;
+        extension.payloadIndex = N01_INVALID;
+        N01LifecycleCoresOut[groupIndex] = core;
+        N01LifecycleExtensionsOut[groupIndex] = extension;
+        N01LifecycleCounter(N01_COUNTER_PAYLOAD_OWNER_MISMATCH, 1u);
+        N01LifecycleCounter(N01_COUNTER_FALLBACK, 1u);
+        return;
+    }
 
     PayloadOwner newOwner = (PayloadOwner)0;
     newOwner.groupIndex = groupIndex;
@@ -4032,6 +4433,13 @@ void N01WritePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         : gFrameIndex;
     newOwner.state = 1u;
 
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) ||
+        !N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD))
+    {
+        // Dense ranks and non-optional fixed group slots are unique.
+        N01NewPayloadOwners[targetPayloadIndex] = newOwner;
+        return;
+    }
     const PayloadOwner oldSlot =
         N01OldPayloadOwners[targetPayloadIndex];
     if (oldSlot.state == 1u &&
@@ -4049,7 +4457,12 @@ void N01WritePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
     else
     {
-        if (oldSlot.state == 3u ||
+        const bool retainedOwner = oldSlot.state == 1u &&
+            oldSlot.groupIndex == groupIndex &&
+            oldSlot.payloadVersion == extension.payloadVersion;
+        if (retainedOwner)
+            newOwner.allocationEpoch = oldSlot.allocationEpoch;
+        if (retainedOwner || oldSlot.state == 3u ||
             (oldSlot.state == 2u &&
              gFrameIndex >= oldSlot.safeReuseEpoch))
         {
@@ -4083,21 +4496,28 @@ void N01RetirePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     PayloadOwner owner = N01OldPayloadOwners[payloadIndex];
-    if (!N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD) &&
-        owner.groupIndex < gGroupCount)
+    if (N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD))
     {
-        SegmentGroupCore core = N01LifecycleCoresOut[owner.groupIndex];
-        CoreExtension extension = N01LifecycleExtensionsOut[owner.groupIndex];
-        owner.generation = gPayloadGeneration;
-        owner.state = 1u;
-        owner.retireEpoch = 0u;
-        owner.safeReuseEpoch = gFrameIndex + gPayloadRetireDelayFrames;
-        extension.payloadIndex = payloadIndex;
-        extension.payloadGeneration = gPayloadGeneration;
-        core.flags |= N01_CORE_PAYLOAD_VALID;
-        N01LifecycleCoresOut[owner.groupIndex] = core;
-        N01LifecycleExtensionsOut[owner.groupIndex] = extension;
-        N01NewPayloadOwners[payloadIndex] = owner;
+        // This is the destination generation, not the old owner's storage.
+        // Retirement/clear completes before the owner-write dispatch.
+        if (owner.state == 1u && owner.groupIndex < gGroupCount)
+        {
+            const CoreExtension current = N01LifecycleExtensionsOut[owner.groupIndex];
+            const SegmentGroupCore currentCore = N01LifecycleCoresOut[owner.groupIndex];
+            if (current.payloadGeneration != gPayloadGeneration ||
+                current.payloadIndex >= gPayloadCapacity ||
+                (currentCore.flags & N01_CORE_PAYLOAD_VALID) == 0u)
+                N01LifecycleCounter(N01_COUNTER_PAYLOAD_RETIRED, 1u);
+        }
+        N01NewPayloadOwners[payloadIndex] = (PayloadOwner)0;
+        return;
+    }
+    if (!N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD))
+    {
+        // Carry already updated the group extension. Never scatter old
+        // owners back into extensions; the following owner-write pass
+        // publishes the unique fixed slots of this generation.
+        N01NewPayloadOwners[payloadIndex] = (PayloadOwner)0;
         return;
     }
     if (owner.state == 0u)
@@ -4116,7 +4536,10 @@ void N01RetirePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         remainsActive =
             (core.flags & N01_CORE_PAYLOAD_VALID) != 0u &&
             extension.payloadIndex == payloadIndex &&
-            extension.payloadGeneration == owner.generation &&
+            // Remap already advanced continuing fixed-slot metadata to
+            // this generation. Comparing to the old generation falsely
+            // counted all retained owners as retired every frame.
+            extension.payloadGeneration == gPayloadGeneration &&
             extension.payloadVersion == owner.payloadVersion &&
             core.state == N01_STATE_DYNAMIC;
     }
@@ -4178,6 +4601,20 @@ void N01ClearGuideDirtyRangesCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     N01GuideRangesOut[guideIndex] = range;
 }
 
+bool N01GuideGroupChanged(SegmentGroupCore core)
+{
+    const bool changed =
+        !N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) ||
+        core.state == N01_STATE_DYNAMIC ||
+        core.state == N01_STATE_REPAIR ||
+        core.state == N01_STATE_FORCED_DYNAMIC ||
+        core.state == N01_STATE_INVALID ||
+        core.state == N01_STATE_STATIC_TRANSFORM ||
+        (core.flags & N01_CORE_BASELINE_FALLBACK) != 0u ||
+        core.dirtyFlags != 0u;
+    return changed;
+}
+
 [numthreads(64, 1, 1)]
 void N01BuildGuideDirtyRangesCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
@@ -4188,14 +4625,7 @@ void N01BuildGuideDirtyRangesCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     const SegmentGroupCore core = N01RangeCores[groupIndex];
-    const bool changed =
-        !N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) ||
-        core.state == N01_STATE_DYNAMIC ||
-        core.state == N01_STATE_REPAIR ||
-        core.state == N01_STATE_FORCED_DYNAMIC ||
-        core.state == N01_STATE_INVALID ||
-        core.state == N01_STATE_STATIC_TRANSFORM ||
-        core.dirtyFlags != 0u;
+    const bool changed = N01GuideGroupChanged(core);
 
     if (!changed || core.strandId >= gGuideCount)
     {
@@ -4215,6 +4645,67 @@ void N01BuildGuideDirtyRangesCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01GuideRangesOut[core.strandId].flags,
         core.dirtyFlags | 1u,
         ignored);
+}
+
+// One workgroup owns one contiguous Guide. Reduce locally rather than
+// clearing globally and issuing three global atomics for every dirty segment.
+groupshared uint N01GuideMin[64];
+groupshared uint N01GuideMax[64];
+groupshared uint N01GuideFlags[64];
+
+[numthreads(64, 1, 1)]
+void N01ReduceGuideDirtyRangesCS(uint3 groupId : SV_GroupID, uint lane : SV_GroupIndex)
+{
+    const uint guide = groupId.x;
+    if (guide >= gGuideCount) return; // uniform for the whole workgroup
+    const uint segments = gParticlesPerStrand - 1u;
+    uint begin = N01_INVALID, end = 0u, flags = 0u;
+    for (uint local = lane; local < segments; local += 64u)
+    {
+        const uint index = guide * segments + local;
+        if (index >= gGroupCount)
+        {
+            begin = 0u; end = segments - 1u; flags |= N01_DIRTY_TOPOLOGY | 1u;
+            continue;
+        }
+        const SegmentGroupCore core = N01RangeCores[index];
+        if (core.strandId != guide || core.localGroupIndex != local)
+        {
+            begin = 0u; end = segments - 1u; flags |= N01_DIRTY_TOPOLOGY | 1u;
+        }
+        else if (N01GuideGroupChanged(core))
+        {
+            begin = min(begin, local);
+            end = max(end, local);
+            flags |= core.dirtyFlags | 1u;
+        }
+    }
+    N01GuideMin[lane] = begin;
+    N01GuideMax[lane] = end;
+    N01GuideFlags[lane] = flags;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll]
+    for (uint stride = 32u; stride > 0u; stride >>= 1u)
+    {
+        if (lane < stride)
+        {
+            N01GuideMin[lane] = min(N01GuideMin[lane], N01GuideMin[lane + stride]);
+            N01GuideMax[lane] = max(N01GuideMax[lane], N01GuideMax[lane + stride]);
+            N01GuideFlags[lane] |= N01GuideFlags[lane + stride];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (lane == 0u)
+    {
+        GuideDirtyRange range;
+        range.segmentBegin = N01GuideMin[0];
+        range.segmentEnd = N01GuideMax[0];
+        range.flags = N01GuideFlags[0];
+        range.dependencyVersion = gDependencyVersion;
+        N01GuideRangesOut[guide] = range;
+        if (gPassKind == 1u && range.segmentBegin != N01_INVALID)
+            N01RangeCounter(N01_COUNTER_GUIDE_DIRTY_RANGE, 1u);
+    }
 }
 
 [numthreads(64, 1, 1)]
@@ -4241,7 +4732,9 @@ void N01PropagateFollowerRenderRangesCS(
     followerRange.segmentBegin = N01_INVALID;
     followerRange.segmentEnd = 0u;
     followerRange.dependencyVersion = gDependencyVersion;
-    followerRange.guardBand = 1u;
+    // Bend constraints can modify endpoints beyond the active segment.
+    // Include two neighboring segments for follower reconstruction.
+    followerRange.guardBand = 2u;
 
     renderRange.strandIndex = strandIndex;
     renderRange.pointBegin = N01_INVALID;
@@ -4254,11 +4747,28 @@ void N01PropagateFollowerRenderRangesCS(
         follow.parentGuide >= 0 &&
         uint(follow.parentGuide) < gGuideCount;
 
-    if (!dependencyValid)
+    // The independently executed all-update reference must reconstruct
+    // every follower even if a parent happened to produce a clean range.
+    const bool allUpdateReference = (gScenarioFlags & 256u) != 0u &&
+                                    gScenarioTargetGroup == gGroupCount;
+    // A stale or malformed range is not evidence of a clean guide.
+    // Do not read a parent range until the parent index is validated.
+    bool rangeRequiresFallback = false;
+    GuideDirtyRange candidate = (GuideDirtyRange)0;
+    if (dependencyValid && !allUpdateReference)
+    {
+        candidate = N01GuideRangesIn[uint(follow.parentGuide)];
+        rangeRequiresFallback = candidate.dependencyVersion != gDependencyVersion ||
+            (candidate.segmentBegin != N01_INVALID &&
+             (candidate.segmentBegin > candidate.segmentEnd ||
+              candidate.segmentEnd >= max(gParticlesPerStrand, 2u) - 1u)) ||
+            (candidate.segmentBegin == N01_INVALID && candidate.flags != 0u);
+    }
+    if (!dependencyValid || allUpdateReference || rangeRequiresFallback)
     {
         followerRange.segmentBegin = 0u;
         followerRange.segmentEnd =
-            max(gParticlesPerStrand, 1u) - 2u;
+            max(gParticlesPerStrand, 2u) - 2u;
         followerRange.flags = N01_DIRTY_DEPENDENCY;
         renderRange.pointBegin = 0u;
         renderRange.pointEnd =
@@ -4269,8 +4779,7 @@ void N01PropagateFollowerRenderRangesCS(
     }
     else
     {
-        const GuideDirtyRange guideRange =
-            N01GuideRangesIn[uint(follow.parentGuide)];
+        const GuideDirtyRange guideRange = candidate;
         if (guideRange.segmentBegin != N01_INVALID &&
             guideRange.dependencyVersion == gDependencyVersion)
         {
@@ -4364,6 +4873,21 @@ void N01CompareGroundTruthCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     SegmentGroupCore core = N01FormalCoresOut[groupIndex];
+    uint proposalSize, proposalStride, truthSize, truthStride, restSize, restStride;
+    N01ProposalPositions.GetDimensions(proposalSize, proposalStride);
+    N01GroundTruthPositions.GetDimensions(truthSize, truthStride);
+    N01FormalRestPositions.GetDimensions(restSize, restStride);
+    const uint pointLimit = min(proposalSize, min(truthSize, restSize));
+    if (core.startPointIndex >= pointLimit || core.endPointIndex >= pointLimit)
+    {
+        GroundTruthMetric invalidMetric = (GroundTruthMetric)0;
+        invalidMetric.squaredPositionErrorMm2 = -1.0f;
+        invalidMetric.maximumPositionErrorMm = -1.0f;
+        invalidMetric.followerPositionErrorMm = -1.0f;
+        N01GroundTruthMetrics[groupIndex] = invalidMetric;
+        N01FormalCounter(N01_COUNTER_GROUND_TRUTH_VIOLATIONS, 1u);
+        return;
+    }
     const float3 proposalStart =
         N01ProposalPositions[core.startPointIndex].xyz;
     const float3 proposalEnd =
@@ -4378,6 +4902,25 @@ void N01CompareGroundTruthCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01FormalRestPositions[core.endPointIndex].xyz;
 
     GroundTruthMetric metric = (GroundTruthMetric)0;
+    // Invalid reference data must never turn into a zero-error sample.
+    const bool proposalFinite = N01Finite3(proposalStart) && N01Finite3(proposalEnd);
+    if (!proposalFinite || !N01Finite3(truthStart) || !N01Finite3(truthEnd) ||
+        !N01Finite3(restStart) || !N01Finite3(restEnd))
+    {
+        metric.squaredPositionErrorMm2 = -1.0f;
+        metric.maximumPositionErrorMm = -1.0f;
+        metric.followerPositionErrorMm = -1.0f;
+        N01GroundTruthMetrics[groupIndex] = metric;
+        N01FormalCounter(N01_COUNTER_GROUND_TRUTH_VIOLATIONS, 1u);
+        if (!proposalFinite && gSolverPhase != 2u)
+        {
+            core.state = N01_STATE_INVALID;
+            core.dirtyFlags |= N01_DIRTY_NONFINITE;
+            N01FormalCoresOut[groupIndex] = core;
+            N01FormalCounter(N01_COUNTER_NAN, 1u);
+        }
+        return;
+    }
     const float positionErrorMm =
         length(proposalEnd - truthEnd) * 1000.0f;
     metric.squaredPositionErrorMm2 =
@@ -4400,9 +4943,6 @@ void N01CompareGroundTruthCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     // The root is not included; it is bound by a separate pass.
     uint mapSize, mapStride;
     N01FormalFollowerMap.GetDimensions(mapSize, mapStride);
-    uint proposalSize, proposalStride, truthSize, truthStride;
-    N01ProposalPositions.GetDimensions(proposalSize, proposalStride);
-    N01GroundTruthPositions.GetDimensions(truthSize, truthStride);
     float followerMax = 0.0f;
     bool followerValid = core.strandId < gGuideCount &&
         mapSize >= gGuideCount + 1u &&
@@ -4510,18 +5050,21 @@ void N01VerifyInvariantsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         core.state == N01_STATE_DYNAMIC ||
         core.state == N01_STATE_FORCED_DYNAMIC;
 
-    if (isStatic &&
+    if (isStatic && N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD) &&
         ((core.flags & N01_CORE_PAYLOAD_VALID) != 0u ||
          extension.payloadIndex != N01_INVALID))
     {
         violation = true;
     }
 
-    if (isDynamic &&
+    if ((isDynamic || !N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD)) &&
         (core.flags & N01_CORE_BASELINE_FALLBACK) == 0u)
     {
         if ((core.flags & N01_CORE_PAYLOAD_VALID) == 0u ||
-            extension.payloadIndex >= gPayloadCapacity)
+            extension.payloadIndex >= gPayloadCapacity ||
+            extension.payloadGeneration != gPayloadGeneration ||
+            (!N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD) &&
+             extension.payloadIndex != groupIndex))
         {
             violation = true;
             N01FormalCounter(N01_COUNTER_INVALID_PAYLOAD_INDEX, 1u);
@@ -4577,13 +5120,13 @@ void N01BuildIndirectArgumentsCS(
     uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     const uint dynamicCount =
-        N01ArgumentCounters[N01_COUNTER_DYNAMIC];
+        min(N01ArgumentCounters[N01_COUNTER_DYNAMIC], gGroupCount);
     const uint staticCount =
-        N01ArgumentCounters[N01_COUNTER_STATIC_REUSE];
+        min(N01ArgumentCounters[N01_COUNTER_STATIC_REUSE], gGroupCount);
     const uint repairCount =
-        N01ArgumentCounters[N01_COUNTER_REPAIR];
+        min(N01ArgumentCounters[N01_COUNTER_REPAIR], gGroupCount);
     const uint followerCount =
-        N01ArgumentCounters[N01_COUNTER_DIRTY_FOLLOWERS];
+        min(N01ArgumentCounters[N01_COUNTER_DIRTY_FOLLOWERS], gFollowerCount);
 
     N01DispatchArguments.Store3(
         0u,
@@ -4602,7 +5145,7 @@ void N01BuildIndirectArgumentsCS(
         uint3(
             N01DispatchGroupCount(
                 gSolverPhase == 1u
-                    ? N01ArgumentCounters[N01_COUNTER_DIRTY_RENDER_POINTS]
+                    ? min(N01ArgumentCounters[N01_COUNTER_DIRTY_RENDER_POINTS], gFollowerCount * gParticlesPerStrand)
                     : followerCount * gParticlesPerStrand,
                 256u),
             1u,
@@ -4616,25 +5159,27 @@ void N01BuildIndirectArgumentsCS(
 void N01MigrateCoreBuffersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     const uint index = dispatchThreadId.x;
+    // The migration pass writes telemetry through u3; read its count
+    // fields through the same UAV, never alias this resource at t0.
     const uint dynamicCount =
-        N01ArgumentCounters[N01_COUNTER_DYNAMIC];
+        min(N01ArgumentCountersOut[N01_COUNTER_DYNAMIC], gGroupCount);
     const uint staticCount =
-        N01ArgumentCounters[N01_COUNTER_STATIC_REUSE];
+        min(N01ArgumentCountersOut[N01_COUNTER_STATIC_REUSE], gGroupCount);
 
     if (index < dynamicCount)
     {
         const uint groupIndex =
             N01MigrationDynamicList[index];
-        N01MigratingDynamicCores[index] =
-            N01MigrationCores[groupIndex];
+        if (groupIndex < gGroupCount)
+            N01MigratingDynamicCores[index] = N01MigrationCores[groupIndex];
     }
 
     if (index < staticCount)
     {
         const uint groupIndex =
             N01MigrationStaticList[index];
-        N01MigratingStaticCores[index] =
-            N01MigrationCores[groupIndex];
+        if (groupIndex < gGroupCount)
+            N01MigratingStaticCores[index] = N01MigrationCores[groupIndex];
     }
 
     if (index == 0u)
@@ -4862,3 +5407,36 @@ void N01InjectDesignScenarioCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 }
 
 #endif // mode 12
+
+
+#if N01_BINDING_MODE == 13
+StructuredBuffer<float4> N01FrameCurrentScalp : register(t0);
+StructuredBuffer<float4> N01FramePreviousScalp : register(t1);
+StructuredBuffer<TriangleData> N01FrameTriangles : register(t2);
+StructuredBuffer<RootBindingData> N01FrameBindings : register(t3);
+RWStructuredBuffer<float4> N01FrameOut : register(u0);
+
+[numthreads(64, 1, 1)]
+void N01BuildRootFramesCS(uint3 id : SV_DispatchThreadID)
+{
+    const uint guide = id.x;
+    if (guide >= gGuideCount) return;
+    const RootBindingData binding = N01FrameBindings[guide];
+    const TriangleData tri = N01FrameTriangles[binding.triangleIndex];
+    [unroll]
+    for (uint previous = 0u; previous < 2u; ++previous)
+    {
+        const float3 a = previous != 0u ? N01FramePreviousScalp[tri.a].xyz : N01FrameCurrentScalp[tri.a].xyz;
+        const float3 b = previous != 0u ? N01FramePreviousScalp[tri.b].xyz : N01FrameCurrentScalp[tri.b].xyz;
+        const float3 c = previous != 0u ? N01FramePreviousScalp[tri.c].xyz : N01FrameCurrentScalp[tri.c].xyz;
+        float3 tangent, bitangent, normal;
+        N01BuildFrame(a, b, c, tangent, bitangent, normal);
+        const float3 root = a * binding.barycentric.x + b * binding.barycentric.y + c * binding.barycentric.z;
+        const uint base = guide * 8u + previous * 4u;
+        N01FrameOut[base] = float4(root, 1.0f);
+        N01FrameOut[base + 1u] = float4(tangent, 0.0f);
+        N01FrameOut[base + 2u] = float4(bitangent, 0.0f);
+        N01FrameOut[base + 3u] = float4(normal, 0.0f);
+    }
+}
+#endif // mode 13

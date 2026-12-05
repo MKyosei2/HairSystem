@@ -25,7 +25,9 @@ class Novelty01CompleteContractTests(unittest.TestCase):
             ROOT / "tools/final_stage/hairgpu_novelty01_preflight.py",
         )
         self.assertGreaterEqual(len(module.CHECKLIST), 47)
-        self.assertEqual(len(module.ENTRY_POINTS), 50)
+        self.assertEqual(len(module.ENTRY_POINTS), 52)
+        self.assertEqual(module.ENTRY_POINTS["N01ReduceGuideDirtyRangesCS"], 8)
+        self.assertEqual(module.ENTRY_POINTS["N01BuildRootFramesCS"], 13)
         self.assertEqual(
             set(module.RENDER_CACHE_ENTRY_POINTS),
             {"N01CopyGuideRenderCacheCS", "N01CopyFollowerRenderCacheCS", "N01ValidateRenderCacheCS"},

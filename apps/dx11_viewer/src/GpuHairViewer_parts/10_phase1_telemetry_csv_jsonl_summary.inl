@@ -1094,11 +1094,29 @@ return true;
         m_experimentCase.requestedDisplayStrandCount = envUInt(L"HAIRGPU_DISPLAY_STRAND_COUNT", root.UInt({ "display_strand_count" }, 100000u));
         m_experimentCase.requestedParticlesPerGuide = envUInt(L"HAIRGPU_PARTICLES_PER_GUIDE", root.UInt({ "particles_per_guide", "particles_per_strand" }, 128u));
         m_experimentCase.requestedSolverIterations = envUInt(L"HAIRGPU_SOLVER_ITERATIONS", root.UInt({ "solver_iterations" }, 12u));
+        m_experimentCase.requestedRenderLodStride = envUInt(L"HAIRGPU_N01_RENDER_LOD_STRIDE", 0u);
+        m_experimentCase.requestedRenderLodCycle = envBool(L"HAIRGPU_N01_RENDER_LOD_CYCLE", false);
+        const uint32_t lodStride = m_experimentCase.requestedRenderLodStride;
+        if ((lodStride != 0u && lodStride != 1u && lodStride != 2u && lodStride != 4u) ||
+            (m_experimentCase.requestedRenderLodCycle && lodStride == 0u))
+        {
+            m_experimentFailureMessage = L"Invalid exploratory ribbon LOD stride.";
+            return false;
+        }
 
         // Formal 100k contract: all guides must own the same follower count.
         // The canonical layout is 4,000 guides + 96,000 followers
         // (24 followers per guide) = exactly 100,000 displayed strands.
-        if (m_experimentCase.requestedDisplayStrandCount != 100000u)
+        const bool exploratory = GetEnvironmentVariableString(L"HAIRGPU_EXPLORATORY_WORKLOAD") == L"1";
+        if (exploratory && (m_experimentCase.requestedGuideCount > 4000u ||
+            m_experimentCase.requestedDisplayStrandCount > 100000u ||
+            m_experimentCase.requestedParticlesPerGuide < 8u || m_experimentCase.requestedParticlesPerGuide > 128u ||
+            static_cast<uint64_t>(m_experimentCase.requestedDisplayStrandCount) * m_experimentCase.requestedParticlesPerGuide > 12800000u))
+        {
+            m_experimentFailureMessage = L"Exploratory workload exceeds supported bounds.";
+            return false;
+        }
+        if (!exploratory && m_experimentCase.requestedDisplayStrandCount != 100000u)
         {
             m_experimentFailureMessage = L"Formal evaluation requires exactly 100,000 displayed strands.";
             return false;
