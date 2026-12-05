@@ -334,6 +334,7 @@ jobs:
                   db.execute("create table runtime_runs(run_id integer primary key, run_name text,method_code text, scenario_code text, requested_method_code text,applied_method_code text,observed_method_code text,validation_status text,is_valid integer,created_at text,"+",".join(f+" real" for f in fields)+")")
                   db.execute("insert into runtime_runs(run_name,method_code,scenario_code,requested_method_code,applied_method_code,observed_method_code,validation_status,is_valid,p95_frame_ms) values('a','B0','S01','B0','B0','B0','complete_valid',1,20)")
                   db.execute("insert into runtime_runs(run_name,method_code,scenario_code,requested_method_code,applied_method_code,observed_method_code,validation_status,is_valid,p95_frame_ms) values('p','P','S01','P','P','P','complete_valid',1,12)")
+              db.close()
               subprocess.run([str(exe),"--final-workbook",str(d/"formal.sqlite"),str(d/"formal.xlsx")],check=True)
               ns={"s":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
               with zipfile.ZipFile(d/"formal.xlsx") as z:
