@@ -936,7 +936,8 @@ void N01InvalidateBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         }
     }
 
-    if (block.lastUpdatedFrame + gDescriptorMaximumAge < gFrameIndex)
+    if (block.lastUpdatedFrame > gFrameIndex ||
+        gFrameIndex - block.lastUpdatedFrame > gDescriptorMaximumAge)
     {
         dirty |= N01_DIRTY_AGE;
     }
@@ -966,8 +967,34 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const BlockDescriptor block = N01Blocks[core.blockIndex];
 
     const bool forcedDynamicFloor = (gScenarioFlags & 256u) != 0u && groupIndex < gScenarioTargetGroup;
-    if (!forcedDynamicFloor && N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) &&
-        block.validFlags == 1u && block.dirtyFlags == 0u && core.dirtyFlags == 0u)
+    // A clean block is only a hint. A reuse certificate must still match
+    // the individual group's versions and must not have expired.
+    const bool cachedCertificateCurrent =
+        core.state == N01_STATE_STATIC_REUSE &&
+        N01FeatureEnabled(N01_FEATURE_STATIC_CACHE) &&
+        cache.valid != 0u && (core.flags & N01_CORE_CACHE_VALID) != 0u &&
+        cache.topologyVersion == gTopologyVersion &&
+        cache.rootTransformVersion == gRootTransformVersion &&
+        extension.rootTransformVersion == gRootTransformVersion &&
+        extension.topologyVersion == gTopologyVersion &&
+        extension.forceVersion == gForceVersion &&
+        extension.colliderVersion == gColliderVersion &&
+        extension.editVersion == gEditVersion &&
+        extension.dependencyVersion == gDependencyVersion &&
+        cache.sourceFrame <= gFrameIndex &&
+        gFrameIndex - cache.sourceFrame <= gDescriptorMaximumAge &&
+        extension.lastValidatedFrame <= gFrameIndex &&
+        gFrameIndex - extension.lastValidatedFrame <= gDescriptorMaximumAge &&
+        N01Finite3(cache.rootLocalEnd) &&
+        N01Finite3(cache.previousRootLocalEnd) &&
+        N01Finite3(N01CurrentPositions[core.startPointIndex].xyz) &&
+        N01Finite3(N01CurrentPositions[core.endPointIndex].xyz) &&
+        N01Finite3(N01PreviousPositions[core.startPointIndex].xyz) &&
+        N01Finite3(N01PreviousPositions[core.endPointIndex].xyz);
+    if (!forcedDynamicFloor && (gRuntimeFlags & (1u << 7u)) == 0u &&
+        N01FeatureEnabled(N01_FEATURE_INCREMENTAL_BLOCKS) &&
+        block.validFlags == 1u && block.dirtyFlags == 0u && core.dirtyFlags == 0u &&
+        cachedCertificateCurrent)
     {
         uint4 cachedFlags = uint4(0u, 0u, 0u, 0u);
         if (core.state == N01_STATE_REPAIR ||
@@ -1052,6 +1079,7 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const bool finite =
         N01Finite3(start) &&
         N01Finite3(end) &&
+        N01Finite3(previousStart) &&
         N01Finite3(previousEnd);
 
     if (!finite)
@@ -1127,7 +1155,11 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const bool cacheValid =
         N01FeatureEnabled(N01_FEATURE_STATIC_CACHE) &&
         cache.valid != 0u &&
-        (core.flags & N01_CORE_CACHE_VALID) != 0u;
+        (core.flags & N01_CORE_CACHE_VALID) != 0u &&
+        cache.topologyVersion == gTopologyVersion &&
+        cache.sourceFrame <= gFrameIndex &&
+        N01Finite3(cache.rootLocalEnd) &&
+        N01Finite3(cache.previousRootLocalEnd);
 
     const bool stablePreconditions =
         positionErrorMm <= gStaticPositionThresholdMm &&
@@ -4437,11 +4469,23 @@ void N01PropagateFollowerRenderRangesCS(
     // every follower even if a parent happened to produce a clean range.
     const bool allUpdateReference = (gScenarioFlags & 256u) != 0u &&
                                     gScenarioTargetGroup == gGroupCount;
-    if (!dependencyValid || allUpdateReference)
+    // A stale or malformed range is not evidence of a clean guide.
+    // Do not read a parent range until the parent index is validated.
+    bool rangeRequiresFallback = false;
+    if (dependencyValid && !allUpdateReference)
+    {
+        const GuideDirtyRange candidate = N01GuideRangesIn[uint(follow.parentGuide)];
+        rangeRequiresFallback = candidate.dependencyVersion != gDependencyVersion ||
+            (candidate.segmentBegin != N01_INVALID &&
+             (candidate.segmentBegin > candidate.segmentEnd ||
+              candidate.segmentEnd >= max(gParticlesPerStrand, 2u) - 1u)) ||
+            (candidate.segmentBegin == N01_INVALID && candidate.flags != 0u);
+    }
+    if (!dependencyValid || allUpdateReference || rangeRequiresFallback)
     {
         followerRange.segmentBegin = 0u;
         followerRange.segmentEnd =
-            max(gParticlesPerStrand, 1u) - 2u;
+            max(gParticlesPerStrand, 2u) - 2u;
         followerRange.flags = N01_DIRTY_DEPENDENCY;
         renderRange.pointBegin = 0u;
         renderRange.pointEnd =
@@ -4547,6 +4591,21 @@ void N01CompareGroundTruthCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     SegmentGroupCore core = N01FormalCoresOut[groupIndex];
+    uint proposalSize, proposalStride, truthSize, truthStride, restSize, restStride;
+    N01ProposalPositions.GetDimensions(proposalSize, proposalStride);
+    N01GroundTruthPositions.GetDimensions(truthSize, truthStride);
+    N01FormalRestPositions.GetDimensions(restSize, restStride);
+    const uint pointLimit = min(proposalSize, min(truthSize, restSize));
+    if (core.startPointIndex >= pointLimit || core.endPointIndex >= pointLimit)
+    {
+        GroundTruthMetric invalidMetric = (GroundTruthMetric)0;
+        invalidMetric.squaredPositionErrorMm2 = -1.0f;
+        invalidMetric.maximumPositionErrorMm = -1.0f;
+        invalidMetric.followerPositionErrorMm = -1.0f;
+        N01GroundTruthMetrics[groupIndex] = invalidMetric;
+        N01FormalCounter(N01_COUNTER_GROUND_TRUTH_VIOLATIONS, 1u);
+        return;
+    }
     const float3 proposalStart =
         N01ProposalPositions[core.startPointIndex].xyz;
     const float3 proposalEnd =
@@ -4561,6 +4620,25 @@ void N01CompareGroundTruthCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01FormalRestPositions[core.endPointIndex].xyz;
 
     GroundTruthMetric metric = (GroundTruthMetric)0;
+    // Invalid reference data must never turn into a zero-error sample.
+    const bool proposalFinite = N01Finite3(proposalStart) && N01Finite3(proposalEnd);
+    if (!proposalFinite || !N01Finite3(truthStart) || !N01Finite3(truthEnd) ||
+        !N01Finite3(restStart) || !N01Finite3(restEnd))
+    {
+        metric.squaredPositionErrorMm2 = -1.0f;
+        metric.maximumPositionErrorMm = -1.0f;
+        metric.followerPositionErrorMm = -1.0f;
+        N01GroundTruthMetrics[groupIndex] = metric;
+        N01FormalCounter(N01_COUNTER_GROUND_TRUTH_VIOLATIONS, 1u);
+        if (!proposalFinite && gSolverPhase != 2u)
+        {
+            core.state = N01_STATE_INVALID;
+            core.dirtyFlags |= N01_DIRTY_NONFINITE;
+            N01FormalCoresOut[groupIndex] = core;
+            N01FormalCounter(N01_COUNTER_NAN, 1u);
+        }
+        return;
+    }
     const float positionErrorMm =
         length(proposalEnd - truthEnd) * 1000.0f;
     metric.squaredPositionErrorMm2 =
@@ -4583,9 +4661,6 @@ void N01CompareGroundTruthCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     // The root is not included; it is bound by a separate pass.
     uint mapSize, mapStride;
     N01FormalFollowerMap.GetDimensions(mapSize, mapStride);
-    uint proposalSize, proposalStride, truthSize, truthStride;
-    N01ProposalPositions.GetDimensions(proposalSize, proposalStride);
-    N01GroundTruthPositions.GetDimensions(truthSize, truthStride);
     float followerMax = 0.0f;
     bool followerValid = core.strandId < gGuideCount &&
         mapSize >= gGuideCount + 1u &&

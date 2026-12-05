@@ -91,3 +91,20 @@ python tools/final_stage/hairgpu_final_evidence.py --session out --output out/ex
   calibrated textile, fur or woven-cloth material model.
 - GPU measurement, native asset roundtrip, CI and hypothesis validation are
   separate gates. No synthetic test constitutes experimental evidence.
+
+## SS correctness hardening
+
+The clean-block shortcut now requires a live per-group static certificate
+(cache/extension versions, source/validation age, finite cached and endpoint
+positions). Full classification also rejects non-finite previous start points
+and incompatible cache topology. A stale or malformed guide dirty interval
+requests a full follower range rather than silently declaring it clean.
+Formal comparison checks guide buffer bounds and both reference and proposal
+finiteness before calculating metrics; negative sentinel or non-finite metrics
+are excluded from valid denominators and counted as invalid, including mapped
+follower coverage. These changes preserve buffer layouts and require a fresh
+Release build and new qualification timings; they do not establish zero missed
+updates, GPU race freedom or physical error bounds. The regression tests are
+source-contract tests, not real GPU evidence.
+
+`python -m unittest discover -s tests/final_stage -p test_novelty01_ss_correctness.py -v`

@@ -2115,12 +2115,24 @@
                     {
                         const N01GroundTruthMetric& metric =
                             metrics[groupIndex];
-                        if (!std::isfinite(
-                                metric.squaredPositionErrorMm2) ||
-                            !std::isfinite(
-                                metric.maximumPositionErrorMm))
+                        if (!std::isfinite(metric.squaredPositionErrorMm2) ||
+                            metric.squaredPositionErrorMm2 < 0.0f ||
+                            !std::isfinite(metric.maximumPositionErrorMm) ||
+                            metric.maximumPositionErrorMm < 0.0f ||
+                            !std::isfinite(metric.segmentLengthErrorRatio) ||
+                            metric.segmentLengthErrorRatio < 0.0f ||
+                            !std::isfinite(metric.boundaryErrorMm) ||
+                            metric.boundaryErrorMm < 0.0f)
                         {
                             ++runtime.groundTruthInvalidSamples;
+                            const uint32_t invalidGuide = runtime.cpuCores[groupIndex].strandId;
+                            if (invalidGuide < runtime.followerOffsets.size() &&
+                                invalidGuide + 1u < runtime.followerOffsets.size())
+                            {
+                                runtime.groundTruthInvalidFollowerSamples +=
+                                    runtime.followerOffsets[invalidGuide + 1u] -
+                                    runtime.followerOffsets[invalidGuide];
+                            }
                             continue;
                         }
                         if (!runtime.sameFollowerReference)
