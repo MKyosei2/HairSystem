@@ -14,8 +14,8 @@ if str(FINAL_STAGE_DIR) not in sys.path:
 RUNNER = FINAL_STAGE_DIR / "Run_Thesis_B0_P_Formal_7031.ps1"
 BASE_RUNNER = FINAL_STAGE_DIR / "Run_Thesis_B0_P_Formal_7030.ps1"
 MATRIX = FINAL_STAGE_DIR / "hairgpu_novelty01_matrix_7031.py"
-REPORT = FINAL_STAGE_DIR / "hairgpu_thesis_report_7031.py"
-FINAL_GATE = FINAL_STAGE_DIR / "hairgpu_thesis_final_gate_7031.py"
+REPORT = FINAL_STAGE_DIR / "native/DevelopmentReport.cpp"
+FINAL_GATE = FINAL_STAGE_DIR / "native/FormalFinalGate.cpp"
 CONTRACT = ROOT / "docs" / "experiments" / "NOVELTY01_FORMAL_CONTRACT_7031.json"
 
 
@@ -74,8 +74,8 @@ class ThesisFormalExperiment7031Tests(unittest.TestCase):
         self.assertIn('$source.Replace("7030", "7031")', source)
         for marker in (
             "hairgpu_novelty01_matrix_7031.py",
-            "hairgpu_thesis_report_7031.py",
-            "hairgpu_thesis_final_gate_7031.py",
+            "--formal-report",
+            "--formal-final-gate",
             "NOVELTY01_FORMAL_CONTRACT_7031.json",
             "test_thesis_formal_experiment_contract_7031.py",
             'formalRevision = "70.31"',
@@ -164,21 +164,19 @@ class ThesisFormalExperiment7031Tests(unittest.TestCase):
         self.assertIn("Do not restore the window here", source)
 
     def test_report_requires_all_90_guard_records(self) -> None:
-        source = REPORT.read_text(encoding="utf-8")
-        self.assertIn("EXPECTED_WINDOW_GUARD_RECORDS = 90", source)
-        self.assertIn("formal_window_guard_7031.json", source)
-        self.assertIn('status = "FAIL"', source)
-        self.assertIn('payload["formalWindowGuard"]', source)
+        source = FINAL_GATE.read_text(encoding="utf-8")
+        for marker in ('valid==90&&passed==90&&revisionCount==90', 'formal_window_guard_7031.json', 'ok?"PASS":"FAIL"'):
+            self.assertIn(marker, source)
+        self.assertIn('r["formalWindowGuard"]=audit', REPORT.read_text(encoding="utf-8"))
+
 
     def test_final_gate_checks_guard_before_legacy_integrity_gate(self) -> None:
         source = FINAL_GATE.read_text(encoding="utf-8")
-        audit_index = source.index("collect_window_guard_evidence(session)")
-        legacy_index = source.index("revision7030.legacy.main()")
-        self.assertLess(audit_index, legacy_index)
-        self.assertIn('"status": "FAIL"', source)
-        self.assertIn('payload["formalWindowGuard"]', source)
+        self.assertLess(source.index("if(guarded){auto audit=formalGuardAudit"), source.index('auto m=read(session/L"formal_session.json")'))
+        self.assertIn("E_FORMAL_WINDOW_GUARD", source)
         self.assertIn("expectedTotalRunCount", source)
         self.assertIn("expectedMethodRunCount", source)
+
 
     def test_threshold_outcome_policy_is_not_weakened_or_reclassified(self) -> None:
         policy = json.loads(CONTRACT.read_text(encoding="utf-8"))["resultPolicy"]

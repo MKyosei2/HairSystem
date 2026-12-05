@@ -798,21 +798,10 @@ class ThesisFormalExperimentContractV3Tests(unittest.TestCase):
         self.assertIn('"gpuClockDropRatio"', final_run)
 
     def test_final_gate_requires_exact_profile_run_counts(self) -> None:
-        source = (ROOT / "tools/final_stage/hairgpu_thesis_final_gate.py").read_text(encoding="utf-8")
-        compile(source, "hairgpu_thesis_final_gate.py", "exec")
-        for marker in (
-            "EXPECTED_MATRIX_RUN_COUNTS",
-            '"smoke": 10',
-            '"pilot": 56',
-            '"formal": 540',
-            '"performance": 540',
-            '"determinism": 42',
-            '"soak": 10',
-            '"E_MATRIX_RUN_COUNT"',
-            '"E_MATRIX_METHOD_RUN_COUNT"',
-            '"E_MATRIX_PROFILE_SUMMARY_COUNT"',
-        ):
+        source = (ROOT / "tools/final_stage/native/FormalFinalGate.cpp").read_text(encoding="utf-8")
+        for marker in ('old?100:90', 'expected["smoke"]=10', '"E_MATRIX_RUN_COUNT"', '"E_MATRIX_METHOD_RUN_COUNT"', '"E_MATRIX_PROFILE_SUMMARY_COUNT"'):
             self.assertIn(marker, source)
+
 
     def test_fail_fast_matrix_still_writes_partial_summary(self) -> None:
         matrix = load_matrix_module()
@@ -944,8 +933,8 @@ class ThesisFormalExperimentContractV3Tests(unittest.TestCase):
             "Invoke-StaticContractChecks",
             "Verify frozen asset bytes and manifest",
             "local_branches_before.txt",
-            "hairgpu_thesis_report.py",
-            "hairgpu_thesis_final_gate.py",
+            "--formal-report",
+            "--formal-final-gate",
             "sha256-scenario-physical-input-v2",
         ):
             self.assertIn(marker, source)
@@ -958,15 +947,12 @@ class ThesisFormalExperimentContractV3Tests(unittest.TestCase):
         self.assertNotIn("Refresh thesis statistical report", source)
 
     def test_report_and_final_gate_require_physical_hashes(self) -> None:
-        report_path = ROOT / "tools/final_stage/hairgpu_thesis_report.py"
-        gate_path = ROOT / "tools/final_stage/hairgpu_thesis_final_gate.py"
-        report_source = report_path.read_text(encoding="utf-8")
-        gate_source = gate_path.read_text(encoding="utf-8")
-        compile(report_source, str(report_path), "exec")
-        compile(gate_source, str(gate_path), "exec")
-        self.assertIn("physicalScenarioInputHashMatch", report_source)
-        self.assertIn("physicalScenarioInputSha256", gate_source)
-        self.assertIn("E_VIEWER_HASH", gate_source)
+        report = (ROOT / "tools/final_stage/native/DevelopmentReport.cpp").read_text(encoding="utf-8")
+        gate = (ROOT / "tools/final_stage/native/FormalFinalGate.cpp").read_text(encoding="utf-8")
+        self.assertIn("physicalScenarioInputHashMatch", report)
+        self.assertIn("physicalScenarioInputSha256", gate)
+        self.assertIn("E_VIEWER_HASH", gate)
+
 
     def test_obsolete_patch_artifacts_are_non_authoritative(self) -> None:
         authoritative_paths = (

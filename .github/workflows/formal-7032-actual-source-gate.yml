@@ -39,8 +39,6 @@ jobs:
         run: |
           $targets = @(
             'tools/final_stage/hairgpu_novelty01_matrix_7032.py',
-            'tools/final_stage/hairgpu_thesis_report_7032.py',
-            'tools/final_stage/hairgpu_thesis_final_gate_7032.py',
             'tests/final_stage/test_thesis_formal_experiment_contract_7032.py'
           )
           foreach ($target in $targets) {

@@ -52,16 +52,12 @@ $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 $LegacyRunner = Join-Path $Repo "tools\final_stage\Run_Thesis_B0_P_Formal.ps1"
 $Contract7030 = Join-Path $Repo "docs\experiments\NOVELTY01_FORMAL_CONTRACT_7030.json"
 $Matrix7030 = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_matrix_7030.py"
-$Report7030 = Join-Path $Repo "tools\final_stage\hairgpu_thesis_report_7030.py"
-$FinalGate7030 = Join-Path $Repo "tools\final_stage\hairgpu_thesis_final_gate_7030.py"
 $Test7030 = Join-Path $Repo "tests\final_stage\test_thesis_formal_experiment_contract_7030.py"
 
 foreach ($required in @(
     $LegacyRunner,
     $Contract7030,
     $Matrix7030,
-    $Report7030,
-    $FinalGate7030,
     $Test7030
 )) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
@@ -105,7 +101,7 @@ function Invoke-7030PythonContractChecks {
         $filePath = $python.Source
     }
 
-    foreach ($target in @($Matrix7030, $Report7030, $FinalGate7030, $Test7030)) {
+    foreach ($target in @($Matrix7030, $Test7030)) {
         & $filePath @($prefix + @("-m", "py_compile", $target))
         if ($LASTEXITCODE -ne 0) {
             throw "70.30 Python syntax check failed: $target"
@@ -123,7 +119,7 @@ function Invoke-7030PythonContractChecks {
     }
 }
 
-if ($Stage -eq "Prepare") {
+if ($Stage -eq "Prepare" -and -not $ValidateTransformOnly) {
     Invoke-7030PythonContractChecks
 }
 
@@ -148,12 +144,12 @@ $source = Replace-RegexOnce -Text $source `
     -Replacement '$matrix = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_matrix_7030.py"' `
     -Label "matrix-runtime-path"
 $source = Replace-RegexOnce -Text $source `
-    -Pattern '\$reporter\s*=\s*Join-Path \$Repo "tools\\final_stage\\hairgpu_thesis_report\.py"' `
-    -Replacement '$reporter = Join-Path $Repo "tools\final_stage\hairgpu_thesis_report_7030.py"' `
+    -Pattern '"--formal-report",\s*\$session\.Directory,\s*"70\.29"' `
+    -Replacement '"--formal-report", $session.Directory, "70.30"' `
     -Label "report-runtime-path"
 $source = Replace-RegexOnce -Text $source `
-    -Pattern '\$gate\s*=\s*Join-Path \$Repo "tools\\final_stage\\hairgpu_thesis_final_gate\.py"' `
-    -Replacement '$gate = Join-Path $Repo "tools\final_stage\hairgpu_thesis_final_gate_7030.py"' `
+    -Pattern '"--formal-final-gate",\s*\$session\.Directory,\s*"70\.29"' `
+    -Replacement '"--formal-final-gate", $session.Directory, "70.30"' `
     -Label "final-gate-runtime-path"
 
 # Asset now ends after build/sign/freeze. Qualification is detached.

@@ -16,8 +16,8 @@ if str(FINAL_STAGE_DIR) not in sys.path:
 RUNNER = FINAL_STAGE_DIR / "Run_Thesis_B0_P_Formal_7030.ps1"
 LEGACY_RUNNER = FINAL_STAGE_DIR / "Run_Thesis_B0_P_Formal.ps1"
 MATRIX = FINAL_STAGE_DIR / "hairgpu_novelty01_matrix_7030.py"
-REPORT = FINAL_STAGE_DIR / "hairgpu_thesis_report_7030.py"
-FINAL_GATE = FINAL_STAGE_DIR / "hairgpu_thesis_final_gate_7030.py"
+REPORT = FINAL_STAGE_DIR / "native/DevelopmentReport.cpp"
+FINAL_GATE = FINAL_STAGE_DIR / "native/FormalFinalGate.cpp"
 CONTRACT = ROOT / "docs" / "experiments" / "NOVELTY01_FORMAL_CONTRACT_7030.json"
 
 
@@ -81,8 +81,8 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
             "stage-set": r'"Asset",\s*"Smoke",\s*"Pilot",',
             "sampling-policy": r'\$ReducedSamplingPolicy\s*=\s*"paired-thesis-100-v1"',
             "matrix-runtime-path": r'\$matrix\s*=\s*Join-Path \$Repo "tools\\final_stage\\hairgpu_novelty01_matrix\.py"',
-            "report-runtime-path": r'\$reporter\s*=\s*Join-Path \$Repo "tools\\final_stage\\hairgpu_thesis_report\.py"',
-            "final-gate-runtime-path": r'\$gate\s*=\s*Join-Path \$Repo "tools\\final_stage\\hairgpu_thesis_final_gate\.py"',
+            "report-runtime-path": r'"--formal-report",\s*\$session\.Directory,\s*"70\.29"',
+            "final-gate-runtime-path": r'"--formal-final-gate",\s*\$session\.Directory,\s*"70\.29"',
             "detach-qualification-from-asset": r'(?m)^[ \t]*Invoke-PreFormalQualificationSuite -Session \$session[ \t]*\r?$',
             "smoke-to-qualification": r'(?ms)^[ \t]*"Smoke"\s*\{.*?^[ \t]*"Pilot"\s*\{',
             "pilot-dependency": r'Assert-CompletedStages -Session \$session -Required @\("Smoke"\)',
@@ -107,8 +107,8 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
     def test_7030_runner_uses_7030_matrix_report_and_final_gate(self) -> None:
         source = RUNNER.read_text(encoding="utf-8")
         self.assertIn("hairgpu_novelty01_matrix_7030.py", source)
-        self.assertIn("hairgpu_thesis_report_7030.py", source)
-        self.assertIn("hairgpu_thesis_final_gate_7030.py", source)
+        self.assertIn("--formal-report", source)
+        self.assertIn("--formal-final-gate", source)
         self.assertIn("NOVELTY01_FORMAL_CONTRACT_7030.json", source)
 
     def test_7030_thermal_guard_rejects_idle_p8_and_is_nonfatal(self) -> None:
@@ -235,21 +235,17 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
 
     def test_7030_final_gate_requires_90_45_45_without_smoke(self) -> None:
         source = FINAL_GATE.read_text(encoding="utf-8")
-        self.assertIn('legacy.EXPECTED_TOTAL_RUN_COUNT = 90', source)
-        self.assertIn('legacy.EXPECTED_METHOD_RUN_COUNT = 45', source)
-        self.assertIn('"pilot": 10', source)
-        self.assertNotIn('"smoke": 10', source)
-        self.assertNotIn('\n    "Smoke",\n', source)
-        self.assertIn('legacy.EXPECTED_SAMPLING_POLICY = SAMPLING_POLICY', source)
+        self.assertIn('old?100:90', source)
+        self.assertIn('each=total/2', source)
+        self.assertIn('if(old)expected["smoke"]=10', source)
+        self.assertIn('paired-thesis-90-v1', source)
+
 
     def test_7030_report_exposes_nonfatal_outcomes(self) -> None:
         source = REPORT.read_text(encoding="utf-8")
-        self.assertIn('expectedTotalRunCount"] = 90', source)
-        self.assertIn('expectedMethodRunCount"] = 45', source)
-        self.assertIn('formalSmokeIncluded"] = False', source)
-        self.assertIn('qualityOutcomeIssues', source)
-        self.assertIn('determinismOutcomeIssues', source)
-        self.assertIn('fatalIntegrityIssues', source)
+        for marker in ('r["expectedTotalRunCount"]=Json::number(90)', 'r["expectedMethodRunCount"]=Json::number(45)', 'r["formalSmokeIncluded"]=Json::boolean(false)', 'qualityOutcomeIssues', 'determinismOutcomeIssues', 'fatalIntegrityIssues'):
+            self.assertIn(marker, source)
+
 
 
 if __name__ == "__main__":

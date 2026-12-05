@@ -677,8 +677,6 @@ function Invoke-StaticContractChecks {
     $compileTargets = @(
         "tools/final_stage/freeze_novelty01_asset.py",
         "tools/final_stage/hairgpu_novelty01_matrix.py",
-        "tools/final_stage/hairgpu_thesis_report.py",
-        "tools/final_stage/hairgpu_thesis_final_gate.py",
         "tests/final_stage/test_thesis_formal_experiment_contract.py",
         "tests/final_stage/test_novelty01_performance_readback_stability.py"
     )
@@ -1026,6 +1024,17 @@ function Assert-HardwareProfileReady {
     }
 }
 
+function Assert-NativeFormalTool {
+    param([Parameter(Mandatory = $true)]$Session)
+    $native = Join-Path $Repo "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+    if (-not (Test-Path -LiteralPath $native -PathType Leaf)) { throw "Native formal tool missing; start a new session with Asset." }
+    if (-not $Session.Value.PSObject.Properties["nativeFormalToolSha256"]) { throw "Session has no pinned native formal tool." }
+    if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash.ToLowerInvariant() -cne [string]$Session.Value.nativeFormalToolSha256) { throw "Native formal tool changed after Asset." }
+    $signature = Get-AuthenticodeSignature -LiteralPath $native
+    if ($signature.Status -ne "Valid" -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine [string]$Session.Value.viewerSignatureThumbprint) { throw "Native formal tool signature mismatch." }
+    return $native
+}
+
 function Build-FormalRelease {
     param([Parameter(Mandatory = $true)]$Session)
 
@@ -1088,6 +1097,14 @@ function Build-FormalRelease {
             Unblock-File -LiteralPath $_.FullName -ErrorAction SilentlyContinue
         }
 
+    $nativeProject = Join-Path $Repo "HairSystemExperiment.vcxproj"
+    $nativeRoot = Join-Path $Repo "bin\Release\HairSystemExperiment"
+    $nativeExe = Join-Path $nativeRoot "HairSystemExperiment.exe"
+    Invoke-NativeChecked `
+        -FilePath $msbuild `
+        -Arguments @($nativeProject, "/m", "/t:Rebuild", "/p:Configuration=Release", "/p:Platform=x64") `
+        -Label "Build native formal report and integrity gate"
+    if (-not (Test-Path -LiteralPath $nativeExe -PathType Leaf)) { throw "Native formal executable missing." }
     $signPhase = "SIGN_EXECUTION"
     try {
     Invoke-NativeChecked `
@@ -1187,6 +1204,14 @@ function Build-FormalRelease {
         Get-FileHash -LiteralPath $signingEvidencePath -Algorithm SHA256
     ).Hash.ToLowerInvariant()
 
+    Invoke-NativeChecked `
+        -FilePath "powershell.exe" `
+        -Arguments @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $signing.SignScript, "-BuildRoot", $nativeRoot, "-Thumbprint", $observedThumbprint, "-StoreScope", $SigningStoreScope, "-EvidenceRoot", (Join-Path $Session.Directory "integrity\native_signing_processes")) `
+        -Label "Sign native formal tool" -TimeoutSeconds 900
+    $nativeSignature = Get-AuthenticodeSignature -LiteralPath $nativeExe
+    if ($nativeSignature.Status -ne "Valid" -or $null -eq $nativeSignature.SignerCertificate -or $nativeSignature.SignerCertificate.Thumbprint -ine $observedThumbprint) { throw "Native formal tool signature mismatch." }
+    Invoke-NativeChecked -FilePath $nativeExe -Arguments @("--self-test") -Label "Signed native formal tool self-test" -TimeoutSeconds 300
+    Set-ObjectProperty -Object $Session.Value -Name "nativeFormalToolSha256" -Value ((Get-FileHash -LiteralPath $nativeExe -Algorithm SHA256).Hash.ToLowerInvariant())
     Set-ObjectProperty -Object $Session.Value -Name "viewerPath" -Value $viewer
     Set-ObjectProperty -Object $Session.Value -Name "viewerSha256" -Value $viewerHash
     Set-ObjectProperty -Object $Session.Value -Name "buildLogSha256" -Value $buildLogHash
@@ -2150,14 +2175,10 @@ switch ($Stage) {
             throw "Report already exists. Refusing overwrite: $reportPath"
         }
 
-        $python = Get-PythonCommand
-        $reporter = Join-Path $Repo "tools\final_stage\hairgpu_thesis_report.py"
+        $native = Assert-NativeFormalTool -Session $session
         Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $reporter,
-                "--session", $session.Directory
-            )) `
+            -FilePath $native `
+            -Arguments @("--formal-report", $session.Directory, "70.29") `
             -Label "Generate thesis statistical report"
         Add-CompletedStage -Session $session -Name "Report"
     }
@@ -2187,14 +2208,10 @@ switch ($Stage) {
             throw "Final gate result already exists. Refusing overwrite: $gateResult"
         }
 
-        $python = Get-PythonCommand
-        $gate = Join-Path $Repo "tools\final_stage\hairgpu_thesis_final_gate.py"
+        $native = Assert-NativeFormalTool -Session $session
         Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $gate,
-                "--session", $session.Directory
-            )) `
+            -FilePath $native `
+            -Arguments @("--formal-final-gate", $session.Directory, "70.29") `
             -Label "Thesis final integrity gate"
 
         Set-ObjectProperty `

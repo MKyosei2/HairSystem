@@ -256,3 +256,7 @@ to ensure the historical Python callers still reach the C++ implementations.
 The redundant runtime-suite package facade is removed; imports now resolve
 directly to the single authoritative runtime-suite file. This is a
 consolidation, not a native port of that remaining runtime suite.
+
+## Formal report and final gate retirement
+
+The legacy 70.29–70.32 report and final-gate entry points now call the C++ executable, with explicit revision and original session/output layout. The native executable is built, signed using the same certificate as the Viewer, self-tested and pinned at Asset. Eight Python report/gate files are retired. This does not replace Python freeze, matrix, preflight or other legacy stages; migration-branch development evidence remains nonformal. Existing sessions without a pinned native tool must not be resumed through this changed runner.
