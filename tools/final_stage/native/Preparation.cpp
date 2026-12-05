@@ -43,6 +43,7 @@ std::string execute(const fs::path& exe,const fs::path& cwd,const fs::path& log,
     return readFile(log/L"stdout.log");
 }
 std::string queryNvidia(const fs::path& exe,const fs::path& cwd,const fs::path& log,const std::vector<std::wstring>& args){
+    need(fs::create_directory(log),"NVIDIA query evidence directory already exists");
     std::string error;
     for(unsigned attempt=1;attempt<=3;++attempt){
         try{return execute(exe,cwd,log/wide("attempt_"+std::to_string(attempt)),args,30000);}
