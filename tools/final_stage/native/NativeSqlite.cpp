@@ -19,7 +19,7 @@ Json real(double d){char b[96];auto r=std::to_chars(b,b+sizeof(b),d);need(std::i
 struct NativeSqlite::Impl {
     HMODULE module=nullptr;sqlite3* db=nullptr;
     int(*open)(const char*,sqlite3**,int,const char*)=nullptr;int(*close)(sqlite3*)=nullptr;const char*(*errmsg)(sqlite3*)=nullptr;
-    int(*exec)(sqlite3*,const char*,void*,void*,char**)=nullptr;void(*freeSql)(void*)=nullptr;
+    int(*exec)(sqlite3*,const char*,int(*)(void*,int,char**,char**),void*,char**)=nullptr;void(*freeSql)(void*)=nullptr;
     int(*prepare)(sqlite3*,const char*,int,sqlite3_stmt**,const char**)=nullptr;int(*finalize)(sqlite3_stmt*)=nullptr;int(*step)(sqlite3_stmt*)=nullptr;int(*reset)(sqlite3_stmt*)=nullptr;int(*clear)(sqlite3_stmt*)=nullptr;
     int(*paramCount)(sqlite3_stmt*)=nullptr;int(*bindNull)(sqlite3_stmt*,int)=nullptr;int(*bindInt)(sqlite3_stmt*,int,std::int64_t)=nullptr;int(*bindDouble)(sqlite3_stmt*,int,double)=nullptr;int(*bindText)(sqlite3_stmt*,int,const char*,int,Dtor)=nullptr;
     int(*colCount)(sqlite3_stmt*)=nullptr;const char*(*colName)(sqlite3_stmt*,int)=nullptr;int(*colType)(sqlite3_stmt*,int)=nullptr;std::int64_t(*colInt)(sqlite3_stmt*,int)=nullptr;double(*colDouble)(sqlite3_stmt*,int)=nullptr;const unsigned char*(*colText)(sqlite3_stmt*,int)=nullptr;int(*colBytes)(sqlite3_stmt*,int)=nullptr;std::int64_t(*lastId)(sqlite3*)=nullptr;

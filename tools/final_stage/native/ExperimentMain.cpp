@@ -103,6 +103,7 @@ void selfTest(const fs::path& ownExe) {
     diagnosticSelfTest();
     assetBindingSelfTest();
     localDebugSelfTest(ownExe);
+    proxyResearchSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
 }
@@ -208,6 +209,10 @@ int wmain(int argc,wchar_t** argv) {
             auto n=[](const wchar_t* p){std::wstring s(p);if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid startup test number");auto v=std::stoull(s);if(v==0||v>3600000)throw std::runtime_error("Startup test number out of range");return static_cast<unsigned>(v);};
             return startupTest(argv[2],argv[3],n(argv[4]),n(argv[5]),n(argv[6]),n(argv[7]));
         }
+        if(argc==3&&(std::wstring_view(argv[1])==L"--phase1-run"||std::wstring_view(argv[1])==L"--research-proxy-run"))
+            return proxyPipeline(parseJson(readFile(argv[2])),std::wstring_view(argv[1])==L"--research-proxy-run");
+        if(argc==4&&std::wstring_view(argv[1])==L"--phase-export"){phaseWorkbookExport(argv[2],argv[3]);return 0;}
+        if(argc==4&&std::wstring_view(argv[1])==L"--proxy-database-self-test"){proxyDatabaseSelfTest(argv[2],argv[3]);return 0;}
         if(argc>=2&&std::wstring_view(argv[1])==L"--local-debug-report"){
             std::map<std::wstring,std::wstring> opts;std::vector<std::wstring> flags;
             for(int i=2;i<argc;++i){std::wstring k=argv[i];if(k==L"--recover-partial"||k==L"--auto-commit"||k==L"--push"){if(std::find(flags.begin(),flags.end(),k)!=flags.end())throw std::runtime_error("Duplicate flag");flags.push_back(k);}

@@ -19,7 +19,7 @@ This repository uses a small set of naming rules so new work lands in a predicta
 ### Python scripts
 - Use **snake_case.py**.
 - Start helper scripts with the subsystem name when they belong to a pipeline.
-  - `hairgpu_phase1_cli.py`
+  - `ProxyPipeline.cpp`
 
 ### Documentation
 - Use **UPPER_SNAKE_CASE.md** for process, design, and stage notes.

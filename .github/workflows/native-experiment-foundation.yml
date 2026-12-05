@@ -291,3 +291,30 @@ jobs:
           foreach ($file in @('bin/Release/HairSystem/HairSystem.exe','bin/Release/HairSystemExperiment/HairSystemExperiment.exe')) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
           }
+      - name: Native proxy SQLite and XLSX integration
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $out = Join-Path $env:RUNNER_TEMP ("native_proxy_" + [guid]::NewGuid().ToString("N"))
+          $env:HAIR_NATIVE_PROXY_FIXTURE = $out
+          & $exe --proxy-database-self-test "$PWD" $out
+          if ($LASTEXITCODE -ne 0) { throw "Proxy database fixture failed" }
+          "HAIR_NATIVE_PROXY_FIXTURE=$out" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Independently verify native SQLite and XLSX data
+        shell: python
+        run: |
+          import os, pathlib, sqlite3, zipfile, xml.etree.ElementTree as ET
+          root=pathlib.Path(os.environ["HAIR_NATIVE_PROXY_FIXTURE"])
+          with sqlite3.connect(root/"phase.sqlite") as db:
+              assert db.execute("pragma integrity_check").fetchone()[0]=="ok"
+              assert db.execute("select count(*) from runs").fetchone()[0]==2
+              assert db.execute("select count(*) from metrics_frame").fetchone()[0]==2
+          ns={"s":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+          with zipfile.ZipFile(root/"phase.xlsx") as z:
+              assert z.testzip() is None
+              for name in z.namelist():
+                  if name.endswith(".xml") or name.endswith(".rels"): ET.fromstring(z.read(name))
+              wb=ET.fromstring(z.read("xl/workbook.xml"))
+              assert len(wb.findall("s:sheets/s:sheet",ns))==14
+              ab=ET.fromstring(z.read("xl/worksheets/sheet14.xml"))
+              assert ab.find(".//s:c[@r='E2']/s:v",ns).text=="-8"

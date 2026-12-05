@@ -10,15 +10,15 @@ This stage adds a lightweight experiment-data pipeline around the existing `hair
 - Export comparison workbooks to Excel
 
 ## Entry points
-- `tools/phase1/hairgpu_phase1_app.py` — Streamlit form + launcher
-- `tools/phase1/hairgpu_phase1_cli.py` — command-line workflow
-- `tools/phase1/hairgpu_phase1_db.py` — SQLite schema and helpers
-- `tools/phase1/hairgpu_phase1_excel.py` — Excel exporter
+- `tools/phase1/Start-NativeProxyForm.ps1` — Windows form + launcher
+- `tools/phase1/Run-NativeProxy.ps1` — command-line workflow
+- `tools/final_stage/native/ProxyPipeline.cpp` — native pipeline
+- `tools/final_stage/native/NativeSqlite.cpp` / `NativeWorkbook.cpp` — SQLite and XLSX
 - `tools/phase1/schema.sql` — SQL schema snapshot
 
 ## Minimal workflow
 1. Build `hairgpu_cli`
-2. Start the form: `streamlit run tools/phase1/hairgpu_phase1_app.py`
+2. Build `HairSystemExperiment.vcxproj` Release x64; start the form: `.\tools\phase1\Start-NativeProxyForm.ps1`
 3. Fill experiment name / method / scenario / asset / notes
 4. Choose frame count and target FPS
 5. Click run
@@ -34,7 +34,7 @@ The pipeline now calls three CLI steps:
 - `*_phase1_runtime_summary.json`
 - `*_frame_metrics.csv`
 
-The Python pipeline imports both into SQLite and then regenerates the Excel workbook.
+The C++ pipeline imports both into SQLite and then regenerates the Excel workbook.
 
 ## Stored data
 The SQLite schema tracks:
