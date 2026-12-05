@@ -1992,141 +1992,22 @@ def _validate_hardware_contract(
 
 
 def analyze_visual_bmp(path: Path, maximum_axis_samples: int = 256) -> dict[str, Any]:
-    """Analyze a 24/32-bit uncompressed BMP without third-party dependencies.
-
-    The final back buffer is captured after measured frames.  Sampling is bounded
-    to at most ``maximum_axis_samples`` per axis so a full suite does not spend
-    more time on image validation than on result aggregation.
-    """
-    raw = Path(path).read_bytes()
-    if len(raw) < 54 or raw[:2] != b"BM":
-        raise ValueError("visual capture is not a BMP file")
-    pixel_offset = struct.unpack_from("<I", raw, 10)[0]
-    dib_size = struct.unpack_from("<I", raw, 14)[0]
-    if dib_size < 40:
-        raise ValueError("unsupported BMP DIB header")
-    width = struct.unpack_from("<i", raw, 18)[0]
-    signed_height = struct.unpack_from("<i", raw, 22)[0]
-    planes = struct.unpack_from("<H", raw, 26)[0]
-    bits_per_pixel = struct.unpack_from("<H", raw, 28)[0]
-    compression = struct.unpack_from("<I", raw, 30)[0]
-    if width <= 0 or signed_height == 0 or planes != 1:
-        raise ValueError("invalid BMP geometry")
-    if bits_per_pixel not in {24, 32} or compression != 0:
-        raise ValueError("only uncompressed 24/32-bit BMP captures are supported")
-    height = abs(signed_height)
-    top_down = signed_height < 0
-    bytes_per_pixel = bits_per_pixel // 8
-    row_stride = ((width * bits_per_pixel + 31) // 32) * 4
-    required = pixel_offset + row_stride * height
-    if required > len(raw):
-        raise ValueError("BMP pixel payload is truncated")
-
-    step_x = max(1, width // max(1, maximum_axis_samples))
-    step_y = max(1, height // max(1, maximum_axis_samples))
-
-    def pixel(x: int, y: int) -> tuple[int, int, int, int]:
-        storage_y = y if top_down else (height - 1 - y)
-        offset = pixel_offset + storage_y * row_stride + x * bytes_per_pixel
-        b, g, r = raw[offset], raw[offset + 1], raw[offset + 2]
-        a = raw[offset + 3] if bytes_per_pixel == 4 else 255
-        return r, g, b, a
-
-    corner_extent_x = max(1, width // 16)
-    corner_extent_y = max(1, height // 16)
-    corner_values: list[tuple[int, int, int]] = []
-    corner_origins = (
-        (0, 0),
-        (max(0, width - corner_extent_x), 0),
-        (0, max(0, height - corner_extent_y)),
-        (max(0, width - corner_extent_x), max(0, height - corner_extent_y)),
-    )
-    for origin_x, origin_y in corner_origins:
-        for y in range(origin_y, min(height, origin_y + corner_extent_y), step_y):
-            for x in range(origin_x, min(width, origin_x + corner_extent_x), step_x):
-                r, g, b, _ = pixel(x, y)
-                corner_values.append((r, g, b))
-    if not corner_values:
-        raise ValueError("BMP has no background samples")
-    background = tuple(
-        sorted(value[channel] for value in corner_values)[len(corner_values) // 2]
-        for channel in range(3)
-    )
-
-    sample_count = 0
-    foreground_count = 0
-    min_x, min_y = width, height
-    max_x, max_y = -1, -1
-    luminance_sum = 0.0
-    luminance_squared_sum = 0.0
-    foreground_threshold = 18
-    for y in range(0, height, step_y):
-        for x in range(0, width, step_x):
-            r, g, b, a = pixel(x, y)
-            luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-            luminance_sum += luminance
-            luminance_squared_sum += luminance * luminance
-            sample_count += 1
-            difference = max(
-                abs(r - background[0]),
-                abs(g - background[1]),
-                abs(b - background[2]),
-            )
-            if a > 8 and difference >= foreground_threshold:
-                foreground_count += 1
-                min_x = min(min_x, x); max_x = max(max_x, x)
-                min_y = min(min_y, y); max_y = max(max_y, y)
-    mean_luminance = luminance_sum / max(sample_count, 1)
-    variance = max(
-        0.0,
-        luminance_squared_sum / max(sample_count, 1) - mean_luminance * mean_luminance,
-    )
-    non_background_ratio = foreground_count / max(sample_count, 1)
-    if foreground_count:
-        bounding_box_ratio = (
-            ((max_x - min_x + step_x) / width) *
-            ((max_y - min_y + step_y) / height)
-        )
-        bounding_box = {
-            "minX": min_x / width,
-            "minY": min_y / height,
-            "maxX": min(1.0, (max_x + step_x) / width),
-            "maxY": min(1.0, (max_y + step_y) / height),
-        }
-    else:
-        bounding_box_ratio = 0.0
-        bounding_box = None
-
-    hash_bits: list[int] = []
-    hash_luminance: list[float] = []
-    hash_axis = 16
-    for cell_y in range(hash_axis):
-        y = min(height - 1, int((cell_y + 0.5) * height / hash_axis))
-        for cell_x in range(hash_axis):
-            x = min(width - 1, int((cell_x + 0.5) * width / hash_axis))
-            r, g, b, _ = pixel(x, y)
-            hash_luminance.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
-    hash_mean = sum(hash_luminance) / len(hash_luminance)
-    hash_bits = [1 if value >= hash_mean else 0 for value in hash_luminance]
-    hash_value = 0
-    for bit in hash_bits:
-        hash_value = (hash_value << 1) | bit
-
-    return {
-        "schemaVersion": "hairgpu-visual-metrics-v1",
-        "width": width,
-        "height": height,
-        "bitsPerPixel": bits_per_pixel,
-        "sampleCount": sample_count,
-        "backgroundRgb": list(background),
-        "nonBackgroundRatio": non_background_ratio,
-        "foregroundBoundingBoxRatio": min(1.0, bounding_box_ratio),
-        "foregroundBoundingBox": bounding_box,
-        "meanLuminance": mean_luminance,
-        "luminanceStdDev": math.sqrt(variance),
-        "averageHash256": f"{hash_value:064x}",
-        "sha256": sha256_file(path),
-    }
+    """Compatibility adapter; all BMP parsing and metrics are calculated in C++."""
+    exe = Path(__file__).resolve().parents[2] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not exe.is_file():
+        raise OSError("Build HairSystemExperiment Release x64 before visual validation")
+    axis = max(1, min(32768, int(maximum_axis_samples)))
+    try:
+        cp = subprocess.run([str(exe), "--visual-metrics", str(Path(path).resolve()), str(axis)],
+                            capture_output=True, encoding="utf-8", timeout=120)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Native visual analysis timed out") from exc
+    if cp.returncode != 0:
+        raise ValueError(f"Native visual analysis failed: {cp.stderr.strip()}")
+    result = json.loads(cp.stdout)
+    if not isinstance(result, dict) or result.get("schemaVersion") != "hairgpu-visual-metrics-v1":
+        raise ValueError("Native visual metrics schema mismatch")
+    return result
 
 
 def _validate_visual_capture(

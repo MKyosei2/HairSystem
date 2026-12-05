@@ -490,38 +490,6 @@ def _canonical_json_bytes(payload: Any) -> bytes:
     ).encode("utf-8")
 
 
-def _seed_unit(seed: int, scenario: str, salt: str) -> float:
-    digest = hashlib.sha256(
-        f"{SEED_INPUT_ALGORITHM}|{seed}|{scenario}|{salt}".encode("utf-8")
-    ).digest()
-    integer = int.from_bytes(digest[:8], "big", signed=False)
-    return integer / float((1 << 64) - 1)
-
-
-def _seed_signed(seed: int, scenario: str, salt: str) -> float:
-    return _seed_unit(seed, scenario, salt) * 2.0 - 1.0
-
-
-def _event(
-    event_id: str,
-    frame: int,
-    event_type: str,
-    value: float | Sequence[float] | None = None,
-    *,
-    target_index: int | None = None,
-) -> dict[str, Any]:
-    row: dict[str, Any] = {
-        "id": event_id,
-        "frame": int(frame),
-        "type": event_type,
-    }
-    if value is not None:
-        row["value"] = list(value) if isinstance(value, (list, tuple)) else value
-    if target_index is not None:
-        row["targetIndex"] = int(target_index)
-    return row
-
-
 def build_seeded_events(
     *,
     scenario: str,
@@ -530,132 +498,21 @@ def build_seeded_events(
     measurement_frames: int,
     duration_frames: int,
 ) -> list[dict[str, Any]]:
-    """Create deterministic external inputs shared byte-for-byte by B0 and P.
-
-    Repetitions deliberately reuse the same input for a given scenario/seed.
-    Only execution noise changes across repetitions. Method identity never enters
-    this function, so the before/after pair receives the exact same stimulus.
-    """
-    first_measurement = max(int(warmup_frames), 1)
-    final_frame = max(first_measurement, min(
-        int(duration_frames) - 2,
-        first_measurement + max(int(measurement_frames) - 2, 1),
-    ))
-    span = max(final_frame - first_measurement, 1)
-
-    # Use a deterministic bijective seed slot for the common formal seed set.
-    # Hash-only frame jitter can collide and make two nominal seeds exercise the
-    # same physical stimulus.  The coprime step guarantees distinct offsets for
-    # seeds 1..N while the scenario bias keeps schedules decorrelated.
-    slot_count = max(1, min(span + 1, 257))
-    step = next(
-        candidate
-        for candidate in (97, 89, 83, 79, 73, 71, 67, 61, 59, 53, 47, 43, 41, 37, 31, 29, 23, 19, 17, 13, 11, 7, 5, 3, 1)
-        if math.gcd(candidate, slot_count) == 1
+    """Compatibility adapter; C++ is the sole physical input algorithm owner."""
+    exe = SCRIPT_DIR.parents[1] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not exe.is_file():
+        raise RuntimeError("Build HairSystemExperiment Release x64 before generating seeded events")
+    cp = subprocess.run(
+        [str(exe), "--seeded-events", scenario, str(int(seed)),
+         str(int(warmup_frames)), str(int(measurement_frames)), str(int(duration_frames))],
+        capture_output=True, encoding="utf-8", timeout=60,
     )
-    scenario_bias = int.from_bytes(
-        hashlib.sha256(f"{scenario}|seed-frame-bias".encode("utf-8")).digest()[:4],
-        "big",
-        signed=False,
-    ) % slot_count
-    jitter = (scenario_bias + (int(seed) - 1) * step) % slot_count
-    start = min(first_measurement + jitter, final_frame)
-    quarter = min(first_measurement + span // 4 + jitter // 2, final_frame)
-    middle = min(first_measurement + span // 2 + jitter // 3, final_frame)
-    three_quarter = min(first_measurement + (span * 3) // 4, final_frame)
-
-    amp = _seed_signed(seed, scenario, "amplitude")
-    phase = _seed_signed(seed, scenario, "phase")
-    x = 0.10 + 0.025 * amp
-    y = 0.02 + 0.010 * phase
-    collider_y = 1.62 + 0.010 * phase
-    z = 0.06 * _seed_signed(seed, scenario, "z")
-    wind = 1.05 + 0.20 * _seed_unit(seed, scenario, "wind")
-    camera_near = 0.32 + 0.06 * _seed_unit(seed, scenario, "camera-near")
-    camera_far = 3.80 + 0.45 * _seed_unit(seed, scenario, "camera-far")
-
-    events: list[dict[str, Any]]
-    if scenario == "S01":
-        events = [_event("seed-static", start, "force_all_static")]
-    elif scenario == "S02":
-        events = [
-            _event("seed-breathe-a", start, "set_root_translation", [x * 0.25, y, 0.0]),
-            _event("seed-breathe-b", middle, "set_root_translation", [-x * 0.20, -y, 0.0]),
-        ]
-    elif scenario == "S03":
-        events = [
-            _event("seed-walk-a", start, "set_root_rotation", [0.0, 14.0 + 4.0 * amp, 0.0]),
-            _event("seed-walk-b", middle, "set_root_rotation", [0.0, -12.0 + 3.0 * phase, 0.0]),
-        ]
-    elif scenario == "S04":
-        events = [
-            _event("seed-stop-move", start, "set_root_translation", [x, 0.0, z]),
-            _event("seed-stop", middle, "set_root_translation", [0.0, 0.0, 0.0]),
-        ]
-    elif scenario == "S05":
-        events = [
-            _event("seed-head-left", start, "set_root_rotation", [0.0, 24.0 + 5.0 * amp, 0.0]),
-            _event("seed-head-right", middle, "set_root_rotation", [0.0, -24.0 + 5.0 * phase, 0.0]),
-        ]
-    elif scenario == "S06":
-        events = [_event("seed-teleport", start, "teleport_root", [0.28 + 0.08 * amp, y, z])]
-    elif scenario == "S07":
-        events = [
-            _event("seed-collider-near", start, "set_collider_transform", [x, collider_y, z], target_index=0),
-            _event("seed-collider-closer", middle, "set_collider_transform", [x * 0.55, collider_y, z * 0.40], target_index=0),
-        ]
-    elif scenario == "S08":
-        events = [
-            _event("seed-boundary-collider", start, "set_collider_transform", [x * 0.80, collider_y, z], target_index=0),
-            _event("seed-boundary-edit", middle, "inject_local_edit"),
-        ]
-    elif scenario == "S09":
-        events = [_event("seed-strong-wind", start, "set_wind", wind)]
-    elif scenario == "S10":
-        events = [
-            _event("seed-wind-on", start, "set_wind", wind),
-            _event("seed-wind-off", middle, "set_wind", 0.0),
-        ]
-    elif scenario == "S11":
-        events = [
-            _event("seed-edit-a", start, "inject_local_edit"),
-            _event("seed-edit-b", three_quarter, "inject_local_edit"),
-        ]
-    elif scenario == "S12":
-        events = [
-            _event("seed-trap-collider", start, "set_collider_transform", [x * 0.70, collider_y, z], target_index=0),
-            _event("seed-trap-wind", quarter, "set_wind", 0.18 + 0.04 * amp),
-            _event("seed-trap-stop", middle, "set_wind", 0.0),
-        ]
-    elif scenario == "S13":
-        events = [
-            _event("seed-repair-a", start, "inject_repair_storm"),
-            _event("seed-repair-b", middle, "inject_repair_storm"),
-            _event("seed-repair-c", three_quarter, "inject_repair_storm"),
-        ]
-    elif scenario == "S14":
-        events = [_event("seed-all-dynamic", start, "force_all_dynamic")]
-    elif scenario == "S15":
-        events = [_event("seed-all-static", start, "force_all_static")]
-    elif scenario == "S16":
-        events = [
-            _event("seed-thrash-d1", start, "force_all_dynamic"),
-            _event("seed-thrash-s1", quarter, "force_all_static"),
-            _event("seed-thrash-d2", middle, "force_all_dynamic"),
-            _event("seed-thrash-s2", three_quarter, "force_all_static"),
-        ]
-    elif scenario == "S17":
-        events = [
-            _event("seed-camera-near", start, "set_camera_distance", camera_near),
-            _event("seed-pool-dynamic", quarter, "force_all_dynamic"),
-        ]
-    elif scenario == "S18":
-        events = [_event("seed-camera-far", start, "set_camera_distance", camera_far)]
-    else:
-        raise ValueError(f"Unknown Novelty01 scenario: {scenario}")
-
-    events.sort(key=lambda row: (int(row["frame"]), str(row["id"])))
-    return events
+    if cp.returncode != 0:
+        raise RuntimeError(f"Native seeded-event generation failed: {cp.stderr}")
+    result = json.loads(cp.stdout)
+    if not isinstance(result, list) or not result or not all(isinstance(row, dict) for row in result):
+        raise RuntimeError("Native seeded-event response is invalid")
+    return result
 
 
 def materialize_seeded_timeline(

@@ -27,7 +27,8 @@ std::uint32_t le(std::string_view b,std::size_t pos,unsigned n){
     std::uint32_t v=0;for(unsigned i=0;i<n;++i)v|=static_cast<std::uint32_t>(static_cast<unsigned char>(b[pos+i]))<<(8*i);return v;
 }
 std::int64_t signed32(std::uint32_t x){return x<=0x7fffffffU?static_cast<std::int64_t>(x):static_cast<std::int64_t>(x)-4294967296LL;}
-Json analyze(std::string_view b){
+Json analyze(std::string_view b,unsigned maximumAxisSamples=256){
+    need(maximumAxisSamples>=1&&maximumAxisSamples<=32768,"Invalid visual sample limit");
     need(b.size()>=54&&b.substr(0,2)=="BM","Not a BMP file");
     const auto offset=le(b,10,4),dib=le(b,14,4),bits=le(b,28,2);
     need(dib>=40&&static_cast<std::uint64_t>(offset)>=14ull+dib,"Unsupported BMP header");
@@ -37,7 +38,8 @@ Json analyze(std::string_view b){
     const int w=static_cast<int>(w64),h=static_cast<int>(h64);
     const std::uint64_t stride=((static_cast<std::uint64_t>(w)*bits+31)/32)*4;
     need(static_cast<std::uint64_t>(offset)+stride*h<=b.size(),"Truncated BMP pixels");
-    const int sx=std::max(1,w/256),sy=std::max(1,h/256),ex=std::max(1,w/16),ey=std::max(1,h/16);
+    const int axis=static_cast<int>(maximumAxisSamples);
+    const int sx=std::max(1,w/axis),sy=std::max(1,h/axis),ex=std::max(1,w/16),ey=std::max(1,h/16);
     auto pixel=[&](int x,int y){
         auto p=static_cast<std::size_t>(offset+stride*(sh<0?y:h-1-y)+static_cast<std::uint64_t>(x)*(bits/8));
         auto u=[&](std::size_t i){return static_cast<int>(static_cast<unsigned char>(b[p+i]));};
@@ -76,7 +78,7 @@ Json analyze(std::string_view b){
         {"averageHash256",Json::string(hash)},{"sha256",Json::string(sha256Bytes(b))}});
 }
 }
-Json analyzeVisualBmp(const fs::path& path){return analyze(readFile(path));}
+Json analyzeVisualBmp(const fs::path& path,unsigned maximumAxisSamples){return analyze(readFile(path),maximumAxisSamples);}
 Json auditVisualBmp(const fs::path& path,const Json& config){
     auto m=analyzeVisualBmp(path);
     bool ok=number(m.object.at("width"))==get(config,"width",1920)&&number(m.object.at("height"))==get(config,"height",1080);
@@ -94,6 +96,7 @@ void visualSelfTest(){
     put(2,static_cast<unsigned>(b.size()),4);put(10,54,4);put(14,40,4);put(18,32,4);put(22,32,4);put(26,1,2);put(28,24,2);
     for(int y=8;y<24;++y)for(int x=8;x<24;++x)for(int c=0;c<3;++c)b[54+(y*32+x)*3+c]=static_cast<char>(255);
     auto m=analyze(b);
+    need(number(analyze(b,8).object.at("sampleCount"))==64,"Visual custom sample limit");
     need(number(m.object.at("nonBackgroundRatio"))==0.25&&number(m.object.at("foregroundBoundingBoxRatio"))==0.25,"Visual metrics self-test");
     bool rejected=false;try{(void)analyze(std::string_view(b).substr(0,100));}catch(...){rejected=true;}need(rejected,"Truncated BMP accepted");
 }

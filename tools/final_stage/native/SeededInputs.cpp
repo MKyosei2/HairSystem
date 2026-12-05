@@ -112,6 +112,9 @@ Json events(const std::string& s,unsigned seed,unsigned warmup,unsigned measure,
 }
 std::string bytes(const Json& j){return dumpJson(j)+"\n";}
 }
+Json seededEvents(const std::string& scenario,unsigned seed,unsigned warmup,unsigned measurement,unsigned duration){
+    return events(scenario,seed,warmup,measurement,duration);
+}
 Json seededTimeline(const fs::path& repo,const std::string& scenario,unsigned seed,unsigned warmup,unsigned measurement){
     (void)scenarioNumber(scenario);
     need(warmup<=1000000&&measurement>=1&&measurement<=1000000,"Invalid frame range");
@@ -185,6 +188,13 @@ void seededInputSelfTest(){
         auto s=std::string("S")+(n<10?"0":"")+std::to_string(n);
         auto a=events(s,1,600,6000,7200),b=events(s,1,600,6000,7200),c=events(s,2,600,6000,7200);
         need(a.array.size()==expected[n-1]&&bytes(a)==bytes(b)&&bytes(a)!=bytes(c),"Seed event count or determinism");
+        std::set<std::string> hashes;
+        for(unsigned k=1;k<=5;++k){
+            auto first=seededEvents(s,k,120,360,7200);
+            need(bytes(first)==bytes(seededEvents(s,k,120,360,7200)),"Seed repeatability");
+            hashes.insert(sha256Bytes(bytes(first)));
+        }
+        need(hashes.size()==5,"Five-seed input uniqueness");
     }
 }
 }

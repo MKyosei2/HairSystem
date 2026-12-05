@@ -89,6 +89,7 @@ function Replace-RegexOnce {
 }
 
 function Invoke-7030PythonContractChecks {
+    & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo
     . (Join-Path $Repo "tools\final_stage\Resolve-LegacyPython.ps1")
     $resolvedPython = Resolve-HairSystemLegacyPython
     $filePath = $resolvedPython.FilePath

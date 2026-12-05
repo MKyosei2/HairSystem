@@ -164,6 +164,11 @@ int wmain(int argc,wchar_t** argv) {
             if(!rejected||sha256File(manifest)!=original)throw std::runtime_error("Duplicate session test failed");
             std::cout<<"DUPLICATE_SESSION_REJECTION: PASS\n";return 0;
         }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--seeded-events"){
+            if(argc!=7)throw std::runtime_error("seeded-events expects SCENARIO SEED WARMUP MEASUREMENT DURATION");
+            auto n=[](const wchar_t* p){std::wstring s(p);if(s.empty()||s.size()>7||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid seed/frame argument");return static_cast<unsigned>(std::stoul(s));};
+            std::cout<<dumpJson(seededEvents(utf8(argv[2]),n(argv[3]),n(argv[4]),n(argv[5]),n(argv[6])))<<"\n";return 0;
+        }
         if(argc>=2&&std::wstring_view(argv[1])==L"--seeded-timeline"){
             if(argc!=8)throw std::runtime_error("seeded-timeline expects REPO SCENARIO SEED WARMUP MEASUREMENT OUTPUT");
             auto uintArg=[](const wchar_t* p){
@@ -332,8 +337,10 @@ int wmain(int argc,wchar_t** argv) {
             archiveDevelopmentSession(argv[2],argv[3],argv[4]);return 0;
         }
         if(argc>=2&&std::wstring_view(argv[1])==L"--visual-metrics"){
-            if(argc!=3)throw std::runtime_error("visual-metrics expects BMP");
-            std::cout<<dumpJson(analyzeVisualBmp(argv[2]))<<"\n";return 0;
+            if(argc!=3&&argc!=4)throw std::runtime_error("visual-metrics expects BMP [MAX_AXIS_SAMPLES]");
+            unsigned axis=256;
+            if(argc==4){std::wstring s=argv[3];if(s.empty()||s.size()>5||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid sample limit");axis=static_cast<unsigned>(std::stoul(s));}
+            std::cout<<dumpJson(analyzeVisualBmp(argv[2],axis))<<"\n";return 0;
         }
         if(argc>=2&&std::wstring_view(argv[1])==L"--capture-development-qualification"){
             if(argc!=6)throw std::runtime_error("capture-development-qualification expects REPO SESSION GIT_EXE NVIDIA_SMI_EXE");

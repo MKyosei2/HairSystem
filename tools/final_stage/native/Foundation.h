@@ -118,6 +118,7 @@ Json materializeBranchContext(const fs::path& repo,const fs::path& git,const fs:
 void branchContextSelfTest(const fs::path& git);
 Json experimentRunPlan(const fs::path& repo, bool qualification, unsigned thermalCycles = 3);
 void matrixSelfTest();
+Json seededEvents(const std::string& scenario,unsigned seed,unsigned warmup,unsigned measurement,unsigned duration);
 Json seededTimeline(const fs::path& repo,const std::string& scenario,unsigned seed,unsigned warmup,unsigned measurement);
 void materializeDevelopmentInputs(const fs::path& repo,const fs::path& output,bool qualification,unsigned cycles);
 void seededInputSelfTest();
@@ -127,7 +128,7 @@ Json auditDevelopmentTelemetry(const fs::path& frames,const fs::path& jsonl,cons
 void runDevelopmentCase(const fs::path& repo,const fs::path& session,const fs::path& git,
                         bool qualification,unsigned cycles,const std::string& runKey);
 void runtimeSelfTest();
-Json analyzeVisualBmp(const fs::path& path);
+Json analyzeVisualBmp(const fs::path& path,unsigned maximumAxisSamples=256);
 Json auditVisualBmp(const fs::path& path,const Json& config);
 void visualSelfTest();
 Json auditDecisionLog(const fs::path& path,std::uint64_t start,std::uint64_t stop,bool bounded);

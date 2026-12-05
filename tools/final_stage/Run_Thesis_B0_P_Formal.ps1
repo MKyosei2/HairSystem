@@ -669,6 +669,7 @@ function Assert-CompletedStages {
 }
 
 function Invoke-StaticContractChecks {
+    & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo
     $python = Get-PythonCommand
     $compileTargets = @(
         "tools/final_stage/hairgpu_novelty01_matrix.py",
