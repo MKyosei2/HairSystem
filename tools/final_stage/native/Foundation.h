@@ -67,6 +67,9 @@ Json qualificationPlan();
 void preparationSelfTest();
 Json experimentRunPlan(const fs::path& repo, bool qualification, unsigned thermalCycles = 3);
 void matrixSelfTest();
+Json seededTimeline(const fs::path& repo,const std::string& scenario,unsigned seed,unsigned warmup,unsigned measurement);
+void materializeDevelopmentInputs(const fs::path& repo,const fs::path& output,bool qualification,unsigned cycles);
+void seededInputSelfTest();
 struct WindowGuard {
     explicit WindowGuard(std::uint32_t pid);
     // observe() is called while the process is alive; finish() only after exit.

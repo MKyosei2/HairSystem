@@ -40,17 +40,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Development session failed" }
           $manifest = Get-Content -LiteralPath (Join-Path $out "ci_check\session.json") -Raw | ConvertFrom-Json
           if ($manifest.formalEvidence -ne $false -or $manifest.commit -ne $sha -or $manifest.status -ne "DEVELOPMENT_SESSION_CREATED") { throw "Invalid session evidence" }
-          $manifestPath = Join-Path $out "ci_check\session.json"
-          $before = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
-          # Start-Process does not leave the expected native failure in LASTEXITCODE.
-          $quoted = @($sessionArgs | ForEach-Object { '"' + $_ + '"' })
-          $stderr = Join-Path $out 'duplicate.stderr.txt'
-          $stdout = Join-Path $out 'duplicate.stdout.txt'
-          $duplicate = Start-Process -FilePath $exe -ArgumentList $quoted -Wait -PassThru -NoNewWindow -RedirectStandardError $stderr -RedirectStandardOutput $stdout
-          if ($duplicate.ExitCode -ne 1 -or (Get-Content -LiteralPath $stderr -Raw) -notmatch 'Session already exists') { throw "Expected duplicate rejection missing" }
-          if ((Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash -ne $before) { throw "Duplicate attempt changed evidence" }
-          $global:LASTEXITCODE = 0
-          Write-Host 'DUPLICATE_SESSION_REJECTION: PASS'
+          & $exe --test-session-duplicate $out ci_check $repo $git $sha
+          if ($LASTEXITCODE -ne 0) { throw "Native duplicate rejection test failed: $LASTEXITCODE" }
       - name: Verify qualification plan (no GPU measurement)
         shell: powershell
         run: |
@@ -77,3 +68,45 @@ jobs:
             $plan = $raw | ConvertFrom-Json
             if ($plan.formalEvidence -ne $false -or $plan.runs.Count -ne (30 + 2*$cycles)) { throw "Qualification count" }
           }
+      - name: Materialize paired inputs without Python in PATH
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $out = Join-Path $env:RUNNER_TEMP ("native_inputs_" + [guid]::NewGuid().ToString("N"))
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $exe --materialize-inputs "$PWD" $out formal
+          if ($LASTEXITCODE -ne 0) { throw "Materialization failed" }
+          $result = Get-Content -LiteralPath (Join-Path $out 'input_result.json') -Raw | ConvertFrom-Json
+          if ($result.formalEvidence -ne $false -or $result.runCount -ne 90 -or $result.status -ne 'MATERIALIZED_NOT_EXECUTED') { throw "Input result mismatch" }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare C++ inputs byte for byte with legacy Python oracle
+        shell: python
+        run: |
+          import json, hashlib, pathlib, subprocess, sys, tempfile
+          repo = pathlib.Path.cwd()
+          sys.path.insert(0, str(repo / "tools/final_stage"))
+          import hairgpu_novelty01_matrix as legacy
+          exe = repo / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+          timeline_root = repo / "benchmarks/novelty01/sgapt_scenarios"
+          count = 0
+          with tempfile.TemporaryDirectory() as td:
+              base = pathlib.Path(td)
+              for n in range(1, 19):
+                  scenario = f"S{n:02d}"
+                  for seed in (1, 2, 5):
+                      for warmup, measurement in ((300, 1800), (600, 6000), (600, 108000)):
+                          folder = base / f"{scenario}_{seed}_{measurement}"
+                          folder.mkdir()
+                          case = {"warmup_frames": warmup, "measurement_frames": measurement, "assertions": {}}
+                          legacy.materialize_seeded_timeline(case, timeline_root, scenario, seed, folder)
+                          expected = pathlib.Path(case["scenario_timeline"]).read_bytes()
+                          actual = folder / "native.json"
+                          subprocess.run([str(exe), "--seeded-timeline", str(repo), scenario, str(seed), str(warmup), str(measurement), str(actual)], check=True)
+                          observed = actual.read_bytes()
+                          if observed != expected:
+                              raise AssertionError(f"{scenario} seed={seed} frames={measurement}: expected {hashlib.sha256(expected).hexdigest()} actual {hashlib.sha256(observed).hexdigest()}\nExpected {expected!r}\nActual {observed!r}")
+                          count += 1
+          assert count == 162
+          print(f"SEED_INPUT_BYTE_PARITY: {count}/162 PASS")

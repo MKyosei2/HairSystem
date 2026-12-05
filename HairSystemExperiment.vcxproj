@@ -25,7 +25,7 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <LanguageStandard>stdcpp17</LanguageStandard><WarningLevel>Level4</WarningLevel>
-      <ConformanceMode>true</ConformanceMode><ExceptionHandling>Sync</ExceptionHandling>
+      <ConformanceMode>true</ConformanceMode><ExceptionHandling>Sync</ExceptionHandling><FloatingPointModel>Strict</FloatingPointModel>
       <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
       <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
@@ -40,6 +40,7 @@
     <ClCompile Include="tools\final_stage\native\Preparation.cpp" />
     <ClCompile Include="tools\final_stage\native\ExperimentMatrix.cpp" />
     <ClCompile Include="tools\final_stage\native\WindowGuard.cpp" />
+    <ClCompile Include="tools\final_stage\native\SeededInputs.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

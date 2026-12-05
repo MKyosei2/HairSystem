@@ -82,3 +82,22 @@ schema is explicitly nonformal. Self-tests cover a child without a window and
 native 92; actual visible-window acquisition, DPI and resize testing on the
 target GPU host remain required. No Qualification or formal runs are executed
 by the new plan commands.
+
+## Seeded physical inputs
+
+The native seeded timeline implementation ports all 18 event definitions,
+SHA-256-derived seed amplitudes and frame offsets, stable sorting, and
+newline-terminated canonical JSON used by the existing Python matrix.
+Numeric emission uses shortest round-trip scientific conversion with Python's
+fixed/scientific exponent thresholds; strict floating-point compilation
+prevents fused arithmetic changing seed values. CI compares the actual
+complete timeline bytes with the existing Python oracle for 18 scenarios,
+three seeds, and three frame profiles (162 cases). Python is retained only
+as the migration reference in this comparison, not invoked by the native
+materialization command. Equality is not claimed before this gate passes.
+
+--materialize-inputs produces per-run timeline and development case drafts,
+and checks pair/repetition parity. Drafts are deliberately marked nonformal
+and non-executable; runtime controls, hardware contract binding, asset and
+shader identity, settings hashes, and telemetry validation remain required.
+Neither this command nor --seeded-timeline starts the Viewer.

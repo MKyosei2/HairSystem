@@ -80,6 +80,7 @@ void selfTest(const fs::path& ownExe) {
     auto native92=runProcess(guarded);
     check(native92.nativeExitCode==92&&native92.exitCode==92,"Guard must preserve native failure");
     matrixSelfTest();
+    seededInputSelfTest();
     preparationSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
@@ -117,6 +118,40 @@ int wmain(int argc,wchar_t** argv) {
             prepareDevelopment(spec);
             std::cout<<"DEVELOPMENT_ASSET_READY (Qualification NOT RUN, formalEvidence=false)\n";return 0;
         }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--test-session-duplicate"){
+            if(argc!=7)throw std::runtime_error("test-session-duplicate expects OUTPUT ID REPO GIT_EXE EXPECTED_COMMIT");
+            const fs::path manifest=fs::path(argv[2])/argv[3]/L"session.json";
+            const auto original=sha256File(manifest);
+            bool rejected=false;
+            try{createDevelopmentSession(argv[2],argv[3],argv[4],argv[5],utf8(argv[6]));}
+            catch(const std::exception& e){
+                if(std::string(e.what())!="Session already exists")throw;
+                rejected=true;
+            }
+            if(!rejected||sha256File(manifest)!=original)throw std::runtime_error("Duplicate session test failed");
+            std::cout<<"DUPLICATE_SESSION_REJECTION: PASS\n";return 0;
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--seeded-timeline"){
+            if(argc!=8)throw std::runtime_error("seeded-timeline expects REPO SCENARIO SEED WARMUP MEASUREMENT OUTPUT");
+            auto uintArg=[](const wchar_t* p){
+                std::wstring s(p);if(s.empty()||s.size()>7||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid unsigned integer argument");
+                return static_cast<unsigned>(std::stoul(s));
+            };
+            auto timeline=seededTimeline(argv[2],utf8(argv[3]),uintArg(argv[4]),uintArg(argv[5]),uintArg(argv[6]));
+            writeNewFile(argv[7],dumpJson(timeline)+"\n");return 0;
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--materialize-inputs"){
+            if(argc!=5&&argc!=6)throw std::runtime_error("materialize-inputs expects REPO OUTPUT formal|qualification [thermalCycles]");
+            const std::wstring_view mode=argv[4];
+            if(mode!=L"formal"&&mode!=L"qualification")throw std::runtime_error("Invalid input plan mode");
+            unsigned cycles=3;
+            if(argc==6){
+                if(mode!=L"qualification"||std::wstring_view(argv[5]).size()!=1||argv[5][0]<L'1'||argv[5][0]>L'3')throw std::runtime_error("thermalCycles must be 1..3 for qualification");
+                cycles=static_cast<unsigned>(argv[5][0]-L'0');
+            }
+            materializeDevelopmentInputs(argv[2],argv[3],mode==L"qualification",cycles);
+            std::cout<<"DEVELOPMENT_INPUTS_MATERIALIZED (execution disabled)\n";return 0;
+        }
         if(argc>=2&&std::wstring_view(argv[1])==L"--matrix-plan"){
             if(argc!=4&&argc!=5)throw std::runtime_error("matrix-plan expects REPO formal|qualification [thermalCycles]");
             const std::wstring_view mode=argv[3];
@@ -141,6 +176,8 @@ int wmain(int argc,wchar_t** argv) {
                  <<"  --new-development-session OUTPUT ID REPO GIT_EXE EXPECTED_COMMIT\n"
                  <<"  --prepare-development OUTPUT ID REPO GIT_EXE MSBUILD_EXE NVIDIA_SMI_EXE POWERSHELL_EXE CERT_THUMBPRINT EXPECTED_COMMIT\n"
                  <<"  --qualification-plan\n  --matrix-plan REPO formal|qualification [thermalCycles]\n"
+                 <<"  --seeded-timeline REPO SCENARIO SEED WARMUP MEASUREMENT OUTPUT\n"
+                 <<"  --materialize-inputs REPO OUTPUT formal|qualification [thermalCycles]\n"
                  <<"Formal measurement and Qualification execution are NOT implemented yet.\n";
         return argc==1?0:64;
     }catch(const std::exception& e){std::cerr<<"FOUNDATION_ERROR: "<<e.what()<<"\n";return 1;}
