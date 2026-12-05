@@ -25,6 +25,10 @@ try{
     [IO.File]::WriteAllText((Join-Path $session 'measurement.txt'),'preserve measurement')
     Reset-InterruptedFormalPostprocessing -SessionDirectory $session -OutputRoot $root -SessionId fixture
     if((Test-Path -LiteralPath (Join-Path $session 'report')) -or -not(Test-Path -LiteralPath (Join-Path $session 'measurement.txt'))){throw 'Postprocessing recovery touched measurements or failed to preserve report'}
+    $recovered=Get-Content -LiteralPath $manifest -Raw -Encoding UTF8|ConvertFrom-Json
+    if($recovered.status -ne 'ASSET_FROZEN' -or @($recovered.completedStages).Count -ne 7){throw 'Recovered manifest invalid'}
+    $backup=@(Get-ChildItem -LiteralPath (Join-Path $root 'postprocessing_attempts') -Recurse -File -Filter 'replaced_formal_session.json')
+    if($backup.Count -ne 1){throw 'Atomic manifest backup missing'}
     Write-Host 'FORMAL_RECOVERY_CONTRACTS_PASS'
 }finally{Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
 exit 0

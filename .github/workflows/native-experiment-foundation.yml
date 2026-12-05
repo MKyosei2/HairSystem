@@ -138,6 +138,7 @@ jobs:
           & $ps51 -NoProfile -NonInteractive -File .\tests\final_stage\Test-FormalRecovery.ps1 -Repo "$PWD"
           if ($LASTEXITCODE -ne 0) { throw "Recovery fixture failed (exit $LASTEXITCODE)" }
       - name: Formal storage and verified archive fixture
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
         shell: powershell
         run: |
           $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'

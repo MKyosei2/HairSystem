@@ -71,6 +71,8 @@ function Reset-InterruptedFormalPostprocessing {
     foreach($property in @('archivePath','archiveSha256')){if($state.PSObject.Properties.Name -contains $property){$state.PSObject.Properties.Remove($property)}}
     $tmp=$manifest+'.recovery.'+[guid]::NewGuid().ToString('N')
     [IO.File]::WriteAllText($tmp,($state|ConvertTo-Json -Depth 100),(New-Object Text.UTF8Encoding($false)))
-    [IO.File]::Replace($tmp,$manifest,$null)
+    # PowerShell 5.1 binds $null to an empty System.String here. Use a real backup path.
+    $backup=Join-Path $archive 'replaced_formal_session.json'
+    [IO.File]::Replace($tmp,$manifest,$backup)
     Write-Host "Postprocessing artifacts retained: $archive. No measurement was moved."
 }
