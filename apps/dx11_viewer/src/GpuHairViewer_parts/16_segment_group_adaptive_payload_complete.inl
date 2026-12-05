@@ -586,6 +586,19 @@
         StructuredBuffer repairList;
         StructuredBuffer invalidList;
         StructuredBuffer payloads[hairgpu::novelty01::kPayloadGenerationCount];
+
+        // Fixed-index slots have a permanent Group identity. D3D11 ordered
+        // dispatches serialize their readers/writers, while owner metadata
+        // continues to rotate independently. Dense ranks can move and need
+        // physically distinct source/destination buffers.
+        bool UsesDensePayloadStorage() const
+        {
+            return (featureMask & hairgpu::novelty01::Feature_GenerationLocalPayload) != 0u;
+        }
+        uint32_t PayloadStorageIndex(uint32_t generation) const
+        {
+            return UsesDensePayloadStorage() ? generation : 0u;
+        }
         StructuredBuffer payloadOwners[hairgpu::novelty01::kPayloadGenerationCount];
         StructuredBuffer counters;
         StructuredBuffer sharedCandidates;
@@ -1532,9 +1545,10 @@
                  hairgpu::novelty01::kPayloadGenerationCount;
              ++payloadGeneration)
         {
-            runtime->payloads[payloadGeneration] = CreateStructuredBuffer(
-                sizeof(N01Payload), runtime->payloadCapacity,
-                zeroPayloads.data(), true);
+            if (payloadGeneration == 0u || runtime->UsesDensePayloadStorage())
+                runtime->payloads[payloadGeneration] = CreateStructuredBuffer(
+                    sizeof(N01Payload), runtime->payloadCapacity,
+                    zeroPayloads.data(), true);
             runtime->payloadOwners[payloadGeneration] =
                 CreateStructuredBuffer(
                     sizeof(N01PayloadOwner),
@@ -1702,8 +1716,9 @@
             runtime->dynamicList.buffer &&
             runtime->staticList.buffer && runtime->repairList.buffer &&
             runtime->invalidList.buffer && runtime->payloads[0].buffer &&
-            runtime->payloads[1].buffer && runtime->payloads[2].buffer &&
-            runtime->payloads[3].buffer &&
+            (!runtime->UsesDensePayloadStorage() ||
+             (runtime->payloads[1].buffer && runtime->payloads[2].buffer &&
+              runtime->payloads[3].buffer)) &&
             runtime->payloadOwners[0].buffer &&
             runtime->payloadOwners[1].buffer &&
             runtime->payloadOwners[2].buffer &&
@@ -3055,7 +3070,7 @@
             ID3D11ShaderResourceView* srvs[10] = {};
             srvs[0] = m_positions[m_currentBufferIndex].srv.Get();
             srvs[1] = m_previousPositions[m_currentBufferIndex].srv.Get();
-            srvs[2] = runtime.payloads[runtime.payloadReadIndex].srv.Get();
+            srvs[2] = runtime.payloads[runtime.PayloadStorageIndex(runtime.payloadReadIndex)].srv.Get();
             srvs[8] = runtime.prefix.srv.Get();
             srvs[9] = runtime.scanBlockOffsets.srv.Get();
             ID3D11UnorderedAccessView* uavs[8] =
@@ -3322,7 +3337,7 @@
                 runtime.previousScalp.srv.Get(),
                 m_scalpTrianglesBuffer.srv.Get(),
                 m_rootBindingsBuffer.srv.Get(),
-                runtime.payloads[oldPayloadIndex].srv.Get(),
+                runtime.UsesDensePayloadStorage() ? runtime.payloads[oldPayloadIndex].srv.Get() : nullptr,
                 runtime.payloadOwners[oldPayloadIndex].srv.Get()
             };
             ID3D11UnorderedAccessView* uavs[8] =
@@ -3331,7 +3346,7 @@
                 runtime.extensions.uav.Get(),
                 runtime.caches.uav.Get(),
                 runtime.descriptors.uav.Get(),
-                runtime.payloads[newPayloadIndex].uav.Get(),
+                runtime.payloads[runtime.PayloadStorageIndex(newPayloadIndex)].uav.Get(),
                 m_positions[m_currentBufferIndex].uav.Get(),
                 m_previousPositions[m_currentBufferIndex].uav.Get(),
                 runtime.counters.uav.Get()
@@ -3491,7 +3506,7 @@
                 m_previousPositions[m_currentBufferIndex].uav.Get(),
                 runtime.cores.uav.Get(),
                 runtime.extensions.uav.Get(),
-                runtime.payloads[nextPayloadIndex].uav.Get(),
+                runtime.payloads[runtime.PayloadStorageIndex(nextPayloadIndex)].uav.Get(),
                 runtime.hashHeads.uav.Get(),
                 runtime.particleNext.uav.Get(),
                 runtime.counters.uav.Get()

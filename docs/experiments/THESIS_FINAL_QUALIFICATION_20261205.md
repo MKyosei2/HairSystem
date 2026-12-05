@@ -261,3 +261,19 @@ transcendentals; floating-point rounding may differ near a threshold, so
 rerun classification/trajectory quality validation. The full classifier,
 watchdog, cache check, shared-point passes and safety invariants still run;
 their elimination would need independent correctness evidence.
+
+## Persistent fixed-slot storage
+
+Fixed-index payload slots now keep a single physical data buffer; the four
+owner tables and their generation/version/retire checks are retained. The
+old data SRV is unbound when writing fixed slots. Existing valid payloads
+stay in place, and only newly admitted slots are initialized. Classification
+reads the persistent buffer before remap; the solver writes it afterwards
+on the ordered immediate context. Dense rank storage still uses distinct
+source and destination buffers because ranks can change. This optimization
+also applies to nonoptional fixed-slot comparisons so that their copy cost
+is not artificially inflated. The allocation audit reports actual buffers.
+Counter bytes now exclude nonexistent fixed-slot copies. Fault/rebase and
+quality comparisons must be rerun; no numerical equivalence is claimed yet.
+The owner-list regression checks were updated to require current compacted
+list binding and bounded indices instead of the old unconditional scan.

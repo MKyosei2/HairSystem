@@ -175,7 +175,7 @@ class Novelty01RuntimeContractTests(unittest.TestCase):
         writer = shader[writer_begin:writer_end]
 
         self.assertIn(
-            "const uint groupIndex = dispatchThreadId.x;",
+            "const uint groupIndex = optionalPayload ? N01LifecycleDynamicList[rank] : rank;",
             writer,
         )
         self.assertIn(
@@ -188,7 +188,12 @@ class Novelty01RuntimeContractTests(unittest.TestCase):
             "N01LifecycleCountersIn[N01_COUNTER_DYNAMIC]",
             writer,
         )
-        self.assertNotIn("N01LifecycleDynamicList[", writer)
+        self.assertIn("if (rank >= count) return;", writer)
+        self.assertIn("if (groupIndex >= gGroupCount)", writer)
+        self.assertIn("min(N01LifecycleCounters[N01_COUNTER_DYNAMIC], gGroupCount)", writer)
+        self.assertIn("publish ? runtime.dynamicList.srv.Get() : nullptr", post_body)
+        self.assertIn("bindLifecycle(true);", post_body)
+        self.assertIn("DispatchIndirect(runtime.indirectArguments.Get(), 0u)", post_body)
 
     def test_optional_payload_uses_stable_slots_and_checks_owner_before_write(
         self,

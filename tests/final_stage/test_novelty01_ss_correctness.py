@@ -146,6 +146,21 @@ class SSCorrectness(unittest.TestCase):
         self.assertNotIn("extension.rootTransformVersion != gRootTransformVersion",body)
         self.assertIn("core.dirtyFlags = 0u",body)
 
+    def test_fixed_slot_payload_persists_without_srv_uav_alias(self):
+        self.assertIn("return UsesDensePayloadStorage() ? generation : 0u;", HOST)
+        self.assertIn("runtime.UsesDensePayloadStorage() ? runtime.payloads[oldPayloadIndex].srv.Get() : nullptr", HOST)
+        self.assertIn("runtime.PayloadStorageIndex(newPayloadIndex)", HOST)
+        self.assertIn("runtime.PayloadStorageIndex(nextPayloadIndex)", HOST)
+        body = section("N01RemapPayloadCS", "N01ApplyStaticCS")
+        fixed = body.split("const uint targetPayloadIndex = groupIndex;", 1)[1]
+        self.assertNotIn("N01OldPayloads[", fixed)
+        self.assertIn("if (!oldPayloadValid)", fixed)
+        self.assertIn("N01NewPayloads[targetPayloadIndex] = payload", fixed)
+        self.assertIn("extension.payloadGeneration = gPayloadGeneration", fixed)
+        dense = body.split("const uint targetPayloadIndex = groupIndex;", 1)[0]
+        self.assertIn("N01OldPayloads[extension.payloadIndex]", dense)
+        self.assertIn("N01NewPayloads[compactedIndex]", dense)
+
     def test_generation_reset_and_fixed_slot_ablation(self):
         self.assertGreaterEqual(HOST.count("runtime.zeroPayloadOwners.data(), 0u, 0u"), 2)
         self.assertIn("constants.payloadGeneration = nextPayloadIndex", HOST)

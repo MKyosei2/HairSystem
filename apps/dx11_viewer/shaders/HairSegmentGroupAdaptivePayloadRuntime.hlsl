@@ -1749,10 +1749,15 @@ void N01CarryNonOptionalPayloadsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
          (owner.state == 1u && owner.groupIndex == groupIndex &&
           owner.generation == extension.payloadGeneration &&
           owner.payloadVersion == extension.payloadVersion));
+    const bool dense = N01FeatureEnabled(N01_FEATURE_GENERATION_LOCAL_PAYLOAD);
     if (oldPayloadValid)
     {
-        payload = N01OldPayloads[extension.payloadIndex];
-        N01CounterAdd(N01_COUNTER_PAYLOAD_READ_BYTES, 64u);
+        if (dense)
+        {
+            payload = N01OldPayloads[extension.payloadIndex];
+            N01CounterAdd(N01_COUNTER_PAYLOAD_READ_BYTES, 64u);
+        }
+        // Fixed slot is already resident; no data transfer required.
     }
     else
     {
@@ -1765,13 +1770,16 @@ void N01CarryNonOptionalPayloadsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         extension.payloadVersion += 1u;
     }
 
-    N01NewPayloads[groupIndex] = payload;
+    if (!oldPayloadValid || dense)
+    {
+        N01NewPayloads[groupIndex] = payload;
+        N01CounterAdd(N01_COUNTER_PAYLOAD_WRITE_BYTES, 64u);
+    }
     extension.payloadIndex = groupIndex;
     extension.payloadGeneration = gPayloadGeneration;
     core.flags |= N01_CORE_PAYLOAD_VALID;
     N01Cores[groupIndex] = core;
     N01Extensions[groupIndex] = extension;
-    N01CounterAdd(N01_COUNTER_PAYLOAD_WRITE_BYTES, 64u);
 }
 
 [numthreads(64, 1, 1)]
@@ -1925,18 +1933,10 @@ void N01RemapPayloadCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         (core.flags & N01_CORE_PAYLOAD_VALID) != 0u &&
         sameActiveOwner;
 
-    const float3 currentEnd =
-        N01Positions[core.endPointIndex].xyz;
-    const float3 previousEnd =
-        N01PreviousPositions[core.endPointIndex].xyz;
-
-    if (oldPayloadValid)
+    if (!oldPayloadValid)
     {
-        payload = N01OldPayloads[extension.payloadIndex];
-        N01CounterAdd(N01_COUNTER_PAYLOAD_READ_BYTES, 64u);
-    }
-    else
-    {
+        const float3 currentEnd = N01Positions[core.endPointIndex].xyz;
+        const float3 previousEnd = N01PreviousPositions[core.endPointIndex].xyz;
         payload.previousEndPosition =
             N01Finite3(previousEnd) ? previousEnd : currentEnd;
         payload.velocity =
@@ -1946,11 +1946,12 @@ void N01RemapPayloadCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         payload.bendLambda = 0.0f;
         payload.allocationEpoch = gFrameIndex;
         extension.payloadVersion += 1u;
+        payload.retireEpoch = 0u;
+        N01NewPayloads[targetPayloadIndex] = payload;
+        N01CounterAdd(N01_COUNTER_PAYLOAD_WRITE_BYTES, 64u);
     }
-
-    payload.retireEpoch = 0u;
-    N01NewPayloads[targetPayloadIndex] = payload;
-    N01CounterAdd(N01_COUNTER_PAYLOAD_WRITE_BYTES, 64u);
+    // Valid fixed-slot payload remains in the same physical storage.
+    // Only its owner metadata advances to the new logical generation.
     extension.payloadIndex = targetPayloadIndex;
     extension.payloadGeneration = gPayloadGeneration;
     core.flags |= N01_CORE_PAYLOAD_VALID;
