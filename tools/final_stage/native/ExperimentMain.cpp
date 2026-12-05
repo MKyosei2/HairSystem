@@ -86,6 +86,7 @@ void selfTest(const fs::path& ownExe) {
     reportingSelfTest();
     trajectorySelfTest();
     extendedAnalysisSelfTest();
+    legacyUtilitiesSelfTest();
     bundleLockSelfTest();
     preparationSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
@@ -157,6 +158,17 @@ int wmain(int argc,wchar_t** argv) {
             }
             materializeDevelopmentInputs(argv[2],argv[3],mode==L"qualification",cycles);
             std::cout<<"DEVELOPMENT_INPUTS_MATERIALIZED (execution disabled)\n";return 0;
+        }
+        if(argc==3&&(std::wstring_view(argv[1])==L"--generate-650-config"||std::wstring_view(argv[1])==L"--generate-final5"||std::wstring_view(argv[1])==L"--core-eval-config")){
+            auto input=parseJson(readFile(argv[2]));auto op=std::wstring_view(argv[1]);
+            if(op==L"--core-eval-config")coreEvaluation(input);else writeLegacyMatrix(op==L"--generate-final5",input);
+            return 0;
+        }
+        if(argc==5&&std::wstring_view(argv[1])==L"--generate-650"){
+            writeLegacyMatrix(false,Json::record({{"out_jsonl",Json::string(utf8(argv[2]))},{"out_suite",Json::string(utf8(argv[3]))},{"viewer_exe",Json::string(utf8(argv[4]))}}));return 0;
+        }
+        if(argc==7&&std::wstring_view(argv[1])==L"--core-eval"){
+            coreEvaluation(Json::record({{"cli",Json::string(utf8(argv[2]))},{"input",Json::string(utf8(argv[3]))},{"teacher_dir",Json::string(utf8(argv[4]))},{"bundle_dir",Json::string(utf8(argv[5]))},{"output_dir",Json::string(utf8(argv[6]))}}));return 0;
         }
         if(argc==4&&(std::wstring_view(argv[1])==L"--extended-analysis"||std::wstring_view(argv[1])==L"--exploratory-asset")){
             auto input=parseJson(readFile(argv[3]));auto operation=utf8(argv[2]);

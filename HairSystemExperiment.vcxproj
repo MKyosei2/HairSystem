@@ -57,6 +57,7 @@
     <ClCompile Include="tools\final_stage\native\ExtendedSourceContracts.cpp" />
     <ClCompile Include="tools\final_stage\native\ExtendedAnalysis.cpp" />
     <ClCompile Include="tools\final_stage\native\ExploratoryAsset.cpp" />
+    <ClCompile Include="tools\final_stage\native\LegacyUtilities.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

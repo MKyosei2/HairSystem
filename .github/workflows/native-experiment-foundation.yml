@@ -188,3 +188,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Extended analysis regression failed" }
           python -m unittest discover -s tests/final_stage -p test_novelty01_exploratory_asset.py -v
           if ($LASTEXITCODE -ne 0) { throw "Exploratory analysis regression failed" }
+      - name: Verify native legacy matrix generators
+        shell: python
+        run: |
+          import tempfile, pathlib, json, subprocess, hashlib
+          exe = pathlib.Path("bin/Release/HairSystemExperiment/HairSystemExperiment.exe").resolve()
+          with tempfile.TemporaryDirectory() as td:
+              d = pathlib.Path(td)
+              for mode, expected in (("650-config", 650), ("final5", 20)):
+                  cfg = {"out_jsonl":str(d / (mode+".jsonl")), "out_suite":str(d / (mode+".json"))}
+                  inp = d / "options.json"
+                  inp.write_text(json.dumps(cfg), encoding="utf-8")
+                  subprocess.run([str(exe), "--generate-"+mode, str(inp)], check=True)
+                  suite = json.loads(pathlib.Path(cfg["out_suite"]).read_text(encoding="utf-8"))
+                  rows = [json.loads(line) for line in pathlib.Path(cfg["out_jsonl"]).read_text(encoding="utf-8").splitlines()]
+                  assert len(rows)==expected and rows==suite["runs"]
+                  for row in rows:
+                      if mode=="650-config":
+                          keys=("method","variant","scenario","seed","warmup_frames","measurement_frames","enableNoNoveltyBaseline","enableMicrotype","enableCBMA","enablePhysicsIslands","enableRodRepair","enableGpuResident")
+                          stable={k:row[k] for k in keys}
+                          length=64
+                      else:
+                          stable={k:v for k,v in row.items() if k!="settings_hash"}
+                          length=16
+                      assert row["settings_hash"]==hashlib.sha256(json.dumps(stable,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()[:length]

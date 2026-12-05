@@ -234,3 +234,14 @@ patch generator is retired, since it would restore removed scripts.
 ## Native detailed analysis and exploratory assets
 
 Power, fault recovery, crossover, LOD and sampled soak analysis now run in ExtendedAnalysis.cpp. Exploratory generation validation and native export run in ExploratoryAsset.cpp. The remaining historical Python runners use a JSON subprocess bridge; their regression tests are retained and run against the C++ implementation. This is not yet removal of the entire legacy runner or formal gate.
+
+
+## Legacy matrix and core evaluation utilities
+
+Legacy 650 and final5 matrix generation uses native C++ with the original
+method-bit order, baseline distinction, run counts and settings hash. The
+new commands accept JSON settings (snake_case equivalent of the old options):
+--generate-650-config FILE, --generate-final5 FILE. Core evaluation uses
+--core-eval-config FILE or --core-eval CLI INPUT TEACHER BUNDLE OUTPUT.
+The legacy batch still uses Python for the runtime suite itself. Native
+generators refuse to overwrite previous files.
