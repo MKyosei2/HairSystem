@@ -156,3 +156,15 @@ This is sampled accumulated trajectory disagreement, not causal false-negative
 rate, and cannot establish all-frame zero missed updates. Additional list,
 child, SDF, linked-list and follower point bounds checks were added to the
 SG-APT shader. Other shaders and GPU synchronization still require validation.
+
+## Remaining qualification gates
+
+Determinism now requires three distinct repetitions and all three recorded
+hashes, with equality within the same seed/variant/scenario; missing hashes
+are failures, not successful equality. The final report rechecks the matrix.
+Soak adds a provisional 108000-frame, 90% telemetry coverage and <=1 MiB/min
+memory growth criterion; missing evidence is inconclusive. Fault recovery
+adds a provisional 120-frame deadline and detects observed subsequent relapse;
+post-confirmation support requires five or more observed partial samples and
+90% coverage. These new criteria are proposals fixed before confirmation,
+not historical results or proof of leak-free/geometry-correct execution.

@@ -17,7 +17,8 @@ COUNTERS = {"dynamic": 0, "static_reuse": 1, "dirty_blocks": 8,
             "follower_written": 43, "render_written": 44,
             "owner_mismatch": 35, "owner_duplicate": 37, "invalid_payload": 38,
             "version_mismatch": 36, "descriptor_violation": 62, "nan": 59, "inf": 60,
-            "repair_failure": 22, "dirty_render_points": 19, "full_dynamic_requested": 23}
+            "repair_failure": 22, "dirty_render_points": 19, "full_dynamic_requested": 23,
+            "dispatch_mismatch": 48}
 GPU_PASSES = ("gpuHairMilliseconds", "blockClassificationGpuMilliseconds",
               "groupClassificationGpuMilliseconds", "compactionGpuMilliseconds",
               "dynamicSolveGpuMilliseconds", "followerReconstructionGpuMilliseconds",
@@ -315,6 +316,11 @@ def analyze(root):
         summary = load(summary_path)
         if summary.get("dryRun"):
             continue
+        if summary.get("profile") == "determinism":
+            from hairgpu_novelty01_matrix import validate_determinism
+            issues = validate_determinism(summary.get("results", []))
+            if issues or summary.get("passed") is not True:
+                errors.append(str(summary_path.relative_to(root)) + ": determinism qualification failed or incomplete: " + json.dumps(issues))
         group = {}
         for result in summary.get("results", []):
             case_id = str(result.get("caseId", ""))
@@ -360,7 +366,9 @@ def analyze(root):
                 process = payload.get("processMemory") or {}
                 record["memory"] = {k: number(process.get(k)) for k in (
                     "peakProcessPrivateMiB", "peakDxgiLocalUsageMiB")}
-                from hairgpu_extended_analysis import power_summary
+                from hairgpu_extended_analysis import power_summary, soak_qualification
+                if record["profile"] == "soak":
+                    record["soak_qualification"] = soak_qualification(record, process)
                 record["board_power"] = power_summary(case_dir / (case_id + "_process_memory.jsonl"))
                 controls=case.get("n01_runtime_controls") or {}
                 lod_stride=int(controls.get("HAIRGPU_N01_RENDER_LOD_STRIDE",0))

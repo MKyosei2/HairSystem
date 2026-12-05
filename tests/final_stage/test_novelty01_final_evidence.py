@@ -86,6 +86,16 @@ class FinalEvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 guide.compare(a,b,120,121)
 
+    def test_determinism_requires_hashes_and_three_repetitions(self):
+        matrix = module("hairgpu_novelty01_matrix")
+        rows = [dict(ok=True,variant="P",scenario="S14",seed=1,repetition=i,
+                     result={"aggregate":{k:"abc" for k in matrix.DETERMINISM_FIELDS}})
+                for i in range(3)]
+        self.assertEqual(matrix.validate_determinism(rows), [])
+        self.assertTrue(matrix.validate_determinism(rows[:1]))
+        rows[1]["result"]["aggregate"].pop("finalPositionHash")
+        self.assertTrue(matrix.validate_determinism(rows))
+
     def test_independent_static_classification_audit(self):
         import struct
         guide = module("hairgpu_guide_trajectory")

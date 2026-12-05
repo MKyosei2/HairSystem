@@ -937,14 +937,23 @@ def validate_determinism(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         )
         grouped.setdefault(key, []).append(row)
     for key, rows in grouped.items():
+        repetitions = [row.get("repetition") for row in rows]
+        if (len(rows) < 3 or any(type(rep) is not int for rep in repetitions) or
+                len(set(repetitions)) != len(repetitions)):
+            issues.append({"variant":key[0],"scenario":key[1],"seed":key[2],
+                           "issue":"insufficientOrDuplicateDeterminismRepetitions"})
         for field in DETERMINISM_FIELDS:
             values: list[Any] = []
             for row in rows:
                 result = row.get("result") or {}
                 aggregate = result.get("aggregate") if isinstance(result, dict) else {}
                 value = aggregate.get(field) if isinstance(aggregate, dict) else None
-                if value is not None:
+                if isinstance(value, (str, int)) and not isinstance(value, bool) and str(value).strip() not in ("", "0", "0x0"):
                     values.append(value)
+            if len(values) != len(rows):
+                issues.append({"variant":key[0],"scenario":key[1],"seed":key[2],
+                               "field":field,"issue":"missingDeterminismHash",
+                               "observed":len(values),"expected":len(rows)})
             if len(values) > 1 and len({str(value) for value in values}) != 1:
                 issues.append(
                     {
@@ -1097,7 +1106,7 @@ def build_matrix_summary(
     abort_reason: str = "",
 ) -> dict[str, Any]:
     determinism_issues = (
-        validate_determinism(results) if profile == "determinism" else []
+        validate_determinism(results) if profile == "determinism" and not dry_run else []
     )
     input_parity_issues = validate_scenario_input_parity(results, variants)
     expected_runs = len(variants) * len(scenarios) * len(seeds) * repetitions

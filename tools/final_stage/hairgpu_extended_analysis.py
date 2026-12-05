@@ -46,9 +46,22 @@ def fault_recovery(current,sources,submitted,detected,required=3):
             streak+=1
             previous=frame
             if streak>=required:
+                # Recovery is not durable if a later observed partial frame
+                # reports a hard error. Missing frames do not prove stability.
+                later = [k for k in current if k > frame and current[k].get("used_full_dynamic") is False]
+                valid_later = [k for k in later if isinstance(sources.get(k),list) and
+                               len(sources[k])>max(hard) and
+                               all(type(sources[k][i]) is int and sources[k][i]>=0 for i in hard)]
+                relapse = [k for k in valid_later if any(sources[k][i]>0 for i in hard)]
+                coverage = len(valid_later)/len(later) if later else None
                 return {"status":"OBSERVED","first_clean_frame":frame-required+1,
                         "confirmed_frame":frame,"frames_to_confirmation":frame-submitted,
-                        "scope":"consecutive observed clean partial-route counters; not proof of geometry recovery"}
+                        "post_confirmation_partial_frames":len(later),
+                        "post_confirmation_counter_coverage":coverage,
+                        "observed_relapse_frames":relapse,
+                        "qualification_status":("NOT_SUPPORTED" if relapse or frame-submitted>120 else
+                                                "SUPPORTED" if len(valid_later)>=5 and coverage>=.9 else "INCONCLUSIVE"),
+                        "scope":"sampled counter recovery; provisional 120-frame deadline and 90% post-recovery coverage; not proof of geometry recovery"}
         else:
             streak=0
     return {"status":"INCONCLUSIVE","reason":"no consecutive clean observed partial frames after fault"}
@@ -110,3 +123,31 @@ def lod_summary(path, first, stop, stride, cycle=False):
             "max_instances":max(r[2] for r in observed),"draw_ratio_mean":statistics.mean(r[2]/r[3] for r in observed),
             "switches":sum(a[1]!=b[1] for a,b in zip(observed,observed[1:])),
             "scope":"actual ribbon DrawInstanced submission; full simulation topology remains unchanged"}
+
+
+def soak_qualification(record, process, minimum_frames=108000):
+    """Additional conservative sampled-soak gate, not a leak-free proof."""
+    n = record.get("novelty") or {}
+    p = record.get("performance") or {}
+    hard = ("overflow","owner_mismatch","owner_duplicate","version_mismatch",
+            "invalid_payload","descriptor_violation","nan","inf","repair_failure","dispatch_mismatch")
+    problems = [name for name in hard if finite((n.get("counter_sum") or {}).get(name))
+                and n["counter_sum"][name]>0]
+    slopes = {k:process.get(k) for k in ("processPrivateSlopeMiBPerMin","dxgiLocalUsageSlopeMiBPerMin")}
+    coverage = {k:process.get(k) for k in ("sampleCoverage","gpuSampleCoverage")}
+    problems.extend(k for k,v in slopes.items() if finite(v) and v>1.0)
+    missing = []
+    if p.get("count",0)<minimum_frames: missing.append("frame_count")
+    if record.get("quality_gate_passed") is not True: missing.append("quality_gate")
+    if not all(finite(v) and .9<=v<=1 for v in coverage.values()): missing.append("memory_coverage")
+    if not all(finite(v) for v in slopes.values()): missing.append("memory_slopes")
+    if record.get("variant") != "B0":
+        if n.get("route_rows") != p.get("count"): missing.append("route_coverage")
+        if not n.get("partial_frames") or (n.get("counter_coverage_of_partial") or 0)<.9:
+            missing.append("partial_counter_coverage")
+        if not all(finite((n.get("counter_sum") or {}).get(k)) for k in hard):
+            missing.append("hard_counters")
+    return {"status":"NOT_SUPPORTED" if problems else "INCONCLUSIVE" if missing else "SUPPORTED",
+            "observed_problems":problems,"missing":missing,"memory_slopes":slopes,"memory_coverage":coverage,
+            "criteria":{"minimum_frames":minimum_frames,"maximum_growth_mib_per_min":1.0,"minimum_coverage":.9},
+            "scope":"provisional sampled robustness criteria; not proof of absence of leaks or errors"}
