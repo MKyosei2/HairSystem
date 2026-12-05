@@ -199,3 +199,19 @@ evidence. The proposal CSV schema and descriptive quality metrics are checked
 using C++. No actual GPU experiment is initiated by the new CI parser check.
 This entry point does not replace the main-branch formal runner, and still
 produces only development evidence. Do not present it as READY_FOR_FORMAL.
+
+## Batch Python retirement
+
+Two executable engineering utilities (naming audit and resource estimate) and eight source-contract regression modules are replaced by EngineeringAudits.cpp and SourceContractTests.cpp. The native source test preserves the previous checks, with the package member check updated to the C++ resource implementation. The F5 project test checks the current literal XML layout and exact argument tokens rather than a general XML parser. The legacy verification batch invokes the native resource and source checks; the two historical Windows source workflows also run the replacement tests. The historical manifest.json records the original July package and is intentionally not rewritten. Resource estimates are not measured GPU evidence. The rest of the Python formal runner and its tests remain active.
+
+Retired paths:
+- `tools/dev/naming_audit.py`
+- `tools/final_stage/hairgpu_novelty01_resource_audit.py`
+- `tests/final_stage/test_repository_dedup_contract.py`
+- `tests/final_stage/test_viewer_foundation_single_owner.py`
+- `tests/final_stage/test_f5_local_capture_project_contract.py`
+- `tests/final_stage/test_local_debug_capture_vector_contract.py`
+- `tests/final_stage/test_v9_deployment_proof_contract.py`
+- `tests/final_stage/test_novelty01_d3d11_binding_counts.py`
+- `tests/final_stage/test_visual_evidence_contract.py`
+- `tests/final_stage/test_novelty01_package_completion_contract.py`

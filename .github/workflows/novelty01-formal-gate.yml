@@ -50,6 +50,14 @@ jobs:
       - name: Add MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      - name: Native source contract regressions
+        shell: powershell
+        run: |
+          & msbuild.exe HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { throw "Native build failed" }
+          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --source-contract-tests "$PWD"
+          if ($LASTEXITCODE -ne 0) { throw "Native source contracts failed" }
+
       - name: Locate FXC
         shell: pwsh
         run: |

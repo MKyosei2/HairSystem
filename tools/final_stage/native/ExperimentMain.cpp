@@ -155,6 +155,20 @@ int wmain(int argc,wchar_t** argv) {
             materializeDevelopmentInputs(argv[2],argv[3],mode==L"qualification",cycles);
             std::cout<<"DEVELOPMENT_INPUTS_MATERIALIZED (execution disabled)\n";return 0;
         }
+        if(argc==3&&std::wstring_view(argv[1])==L"--source-contract-tests"){
+            sourceContractTests(argv[2]);std::cout<<"SOURCE_CONTRACT_TESTS: PASS\n";return 0;
+        }
+        if(argc==3&&std::wstring_view(argv[1])==L"--naming-audit"){
+            auto report=namingAudit(argv[2]);std::cout<<dumpJson(report)<<"\n";
+            return report.object.at("passed").scalar=="true"?0:1;
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--resource-audit"){
+            if(argc!=4&&argc!=5)throw std::runtime_error("resource-audit expects REPO OUTPUT [--strict]");
+            if(argc==5&&std::wstring_view(argv[4])!=L"--strict")throw std::runtime_error("Invalid resource option");
+            auto report=resourceEstimate(argv[2]);writeNewJson(argv[3],report);
+            std::cout<<dumpJson(report.object.at("totals"))<<"\n";
+            return argc==5&&report.object.at("gtx1660SixGiBBudgetPassed").scalar!="true"?2:0;
+        }
         if(argc>=2&&std::wstring_view(argv[1])==L"--decision-audit"){
             if(argc!=4&&argc!=6)throw std::runtime_error("decision-audit expects JSONL OUTPUT [START STOP]");
             auto parse=[](const wchar_t* raw){std::wstring s(raw);if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid frame range");return std::stoull(s);};
@@ -232,6 +246,7 @@ int wmain(int argc,wchar_t** argv) {
                  <<"  --capture-development-qualification REPO SESSION GIT_EXE NVIDIA_SMI_EXE\n  --visual-metrics BMP\n"
                  <<"  --audit-telemetry CSV JSONL CASE_JSON\n"
                  <<"  --method-settings B0|P\n  --shader-tree-sha256 REPO\n"
+                 <<"  --source-contract-tests REPO\n  --naming-audit REPO\n  --resource-audit REPO OUTPUT [--strict]\n"
                  <<"  --decision-audit JSONL OUTPUT [START STOP]\n"
                  <<"  --capture-development-matrix REPO SESSION GIT_EXE\n"
                  <<"  --report-development-matrix REPO SESSION OUTPUT\n"

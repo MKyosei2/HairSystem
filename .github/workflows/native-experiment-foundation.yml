@@ -163,3 +163,16 @@ jobs:
           $errors = $null
           $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/final_stage/Run_Thesis_B0_P_Native.ps1'), [ref]$tokens, [ref]$errors)
           if ($errors.Count -ne 0) { throw ($errors | Out-String) }
+      - name: Run migrated source contracts and resource estimate without Python
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $exe --source-contract-tests "$PWD"
+          if ($LASTEXITCODE -ne 0) { throw "Source contract regressions failed" }
+          $out = Join-Path $env:RUNNER_TEMP ("resource_" + [guid]::NewGuid().ToString("N") + ".json")
+          & $exe --resource-audit "$PWD" $out --strict
+          if ($LASTEXITCODE -ne 0) { throw "Resource estimate failed" }
+          $j = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
+          if ($j.counts.groups -ne 508000 -or $j.counts.blocks -ne 15875 -or $j.counts.totalPoints -ne 12800000) { throw "Resource geometry mismatch" }
+          if ($j.totals.qualityRunPeakEstimateBytes -ne ($j.totals.proposalSteadyBytes + $j.totals.commonViewerBytes + $j.totals.groundTruthAdditionalBytes)) { throw "Resource total mismatch" }

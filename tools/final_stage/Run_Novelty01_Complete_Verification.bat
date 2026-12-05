@@ -39,8 +39,16 @@ python tools\final_stage\hairgpu_novelty01_preflight.py ^
   --fxc-json artifacts\fxc_entrypoints.json
 if errorlevel 1 exit /b 10
 
-python tools\final_stage\hairgpu_novelty01_resource_audit.py ^
-  --repo . --output artifacts\novelty01_resource_audit.json --strict
+msbuild HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
+if errorlevel 1 exit /b 11
+rem Fresh output only: preserve the previous estimate if it exists.
+if exist artifacts\novelty01_resource_audit.json (
+  echo ERROR: Move previous resource audit JSON before generating a new estimate.
+  exit /b 11
+)
+bin\Release\HairSystemExperiment\HairSystemExperiment.exe --resource-audit . artifacts\novelty01_resource_audit.json --strict
+if errorlevel 1 exit /b 11
+bin\Release\HairSystemExperiment\HairSystemExperiment.exe --source-contract-tests .
 if errorlevel 1 exit /b 11
 
 python -m pytest tests\final_stage\test_novelty01_complete_contract.py -q ^

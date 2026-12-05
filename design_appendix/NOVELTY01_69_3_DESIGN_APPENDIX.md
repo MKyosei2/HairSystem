@@ -264,7 +264,7 @@ Telemetry Readback Ring/GPU Query
 OIT Render Targets
 ```
 
-`hairgpu_novelty01_resource_audit.py`でProposal、Ground Truth追加分、Peakを出力する。
+`HairSystemExperiment.exe --resource-audit . artifacts/novelty01_resource_audit.json --strict` でProposal、Ground Truth追加分、Peakを出力する（Release x64を事前にビルド）。
 
 ---
 

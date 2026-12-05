@@ -49,6 +49,8 @@
     <ClCompile Include="tools\final_stage\native\DevelopmentReport.cpp" />
     <ClCompile Include="tools\final_stage\native\HardwareAudit.cpp" />
     <ClCompile Include="tools\final_stage\native\EvidenceContracts.cpp" />
+    <ClCompile Include="tools\final_stage\native\SourceContractTests.cpp" />
+    <ClCompile Include="tools\final_stage\native\EngineeringAudits.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
