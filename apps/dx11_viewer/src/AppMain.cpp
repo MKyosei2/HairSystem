@@ -847,56 +847,44 @@ namespace
         return true;
     }
 
+    std::filesystem::path FindNativeLocalDebugReporter(const std::filesystem::path& repo)
+    {
+        wchar_t module[MAX_PATH] = {};
+        const DWORD length = GetModuleFileNameW(nullptr, module, MAX_PATH);
+        if (!length || length >= MAX_PATH) return {};
+        const auto configuration = std::filesystem::path(module).parent_path().parent_path().filename();
+        const auto reporter = repo / L"bin" / configuration / L"HairSystemExperiment" / L"HairSystemExperiment.exe";
+        if (std::filesystem::is_regular_file(reporter)) return reporter;
+        return {};
+    }
+
     DWORD RunLocalDebugPostprocessor(
         const LocalDebugCaptureOptions& options,
         int viewerExitCode,
         bool recoverPartial = false)
     {
-        const std::filesystem::path script =
-            options.repositoryRoot / L"tools" / L"final_stage" / L"hairgpu_local_debug_report.py";
-        if (!std::filesystem::is_regular_file(script))
+        const auto reporter = FindNativeLocalDebugReporter(options.repositoryRoot);
+        if (reporter.empty())
         {
             std::ofstream error(options.runDirectory / L"POSTPROCESS_LAUNCH_ERROR.txt");
-            error << "Postprocessor was not found: " << script.u8string() << "\n";
+            error << "Native HairSystemExperiment.exe missing for Viewer configuration.\n";
             return ERROR_FILE_NOT_FOUND;
         }
-
-        std::wstring arguments =
-            L" " + QuoteCommandLineArgument(script.wstring()) +
-            L" --repo-root " + QuoteCommandLineArgument(options.repositoryRoot.wstring()) +
+        std::wstring arguments = L" --local-debug-report" +
+            std::wstring(L" --repo-root ") + QuoteCommandLineArgument(options.repositoryRoot.wstring()) +
             L" --run-dir " + QuoteCommandLineArgument(options.runDirectory.wstring()) +
             L" --run-name " + QuoteCommandLineArgument(options.runName) +
             L" --viewer-exit-code " + std::to_wstring(viewerExitCode);
-        if (options.autoCommit)
-        {
-            arguments += L" --auto-commit";
-        }
-        if (options.push)
-        {
-            arguments += L" --push";
-        }
-        if (recoverPartial)
-        {
-            arguments += L" --recover-partial";
-        }
-
+        if (options.autoCommit) arguments += L" --auto-commit";
+        if (options.push) arguments += L" --push";
+        if (recoverPartial) arguments += L" --recover-partial";
         DWORD exitCode = 1u;
-        if (LaunchAndWait(L"python.exe" + arguments, options.repositoryRoot, exitCode))
-        {
+        if (LaunchAndWait(QuoteCommandLineArgument(reporter.wstring()) + arguments, options.repositoryRoot, exitCode))
             return exitCode;
-        }
-        const DWORD pythonError = exitCode;
-        if (LaunchAndWait(L"py.exe -3" + arguments, options.repositoryRoot, exitCode))
-        {
-            return exitCode;
-        }
-
         std::ofstream error(options.runDirectory / L"POSTPROCESS_LAUNCH_ERROR.txt");
-        error << "Failed to start python.exe or py.exe. Win32 errors: "
-              << pythonError << ", " << exitCode << "\n";
+        error << "Failed to start native postprocessor. Win32 error: " << exitCode << "\n";
         return exitCode;
     }
-
 
     bool LaunchDetachedProcess(
         const std::wstring& commandLine,
@@ -956,55 +944,26 @@ namespace
 
     bool LaunchLocalDebugStopWatcher(const LocalDebugCaptureOptions& options)
     {
-        const std::filesystem::path script =
-            options.repositoryRoot / L"tools" / L"final_stage" /
-            L"hairgpu_local_debug_report.py";
-        if (!std::filesystem::is_regular_file(script))
+        const auto reporter = FindNativeLocalDebugReporter(options.repositoryRoot);
+        if (reporter.empty())
         {
-            std::ofstream error(
-                options.runDirectory / L"WATCHER_LAUNCH_ERROR.txt",
-                std::ios::binary | std::ios::trunc);
-            error << "Watcher script was not found: " << script.u8string() << "\n";
+            std::ofstream error(options.runDirectory / L"WATCHER_LAUNCH_ERROR.txt");
+            error << "Native HairSystemExperiment.exe missing for Viewer configuration.\n";
             return false;
         }
-
-        std::wstring arguments =
-            L" " + QuoteCommandLineArgument(script.wstring()) +
-            L" --repo-root " + QuoteCommandLineArgument(options.repositoryRoot.wstring()) +
+        std::wstring arguments = L" --local-debug-report" +
+            std::wstring(L" --repo-root ") + QuoteCommandLineArgument(options.repositoryRoot.wstring()) +
             L" --run-dir " + QuoteCommandLineArgument(options.runDirectory.wstring()) +
             L" --run-name " + QuoteCommandLineArgument(options.runName) +
             L" --viewer-exit-code 143" +
             L" --watch-pid " + std::to_wstring(GetCurrentProcessId()) +
             L" --watch-timeout-seconds 0";
-        if (options.autoCommit)
-        {
-            arguments += L" --auto-commit";
-        }
-        if (options.push)
-        {
-            arguments += L" --push";
-        }
-
-        DWORD watcherPid = 0u;
-        DWORD pythonError = ERROR_SUCCESS;
-        bool launched = LaunchDetachedProcess(
-            L"python.exe" + arguments,
-            options.repositoryRoot,
-            watcherPid,
-            pythonError);
-        DWORD launcherError = pythonError;
-        if (!launched)
-        {
-            launched = LaunchDetachedProcess(
-                L"py.exe -3" + arguments,
-                options.repositoryRoot,
-                watcherPid,
-                launcherError);
-        }
-
-        std::ofstream status(
-            options.runDirectory / L"watcher_launch_status.json",
-            std::ios::binary | std::ios::trunc);
+        if (options.autoCommit) arguments += L" --auto-commit";
+        if (options.push) arguments += L" --push";
+        DWORD watcherPid = 0u, launchError = ERROR_SUCCESS;
+        const bool launched = LaunchDetachedProcess(QuoteCommandLineArgument(reporter.wstring()) + arguments,
+            options.repositoryRoot, watcherPid, launchError);
+        std::ofstream status(options.runDirectory / L"watcher_launch_status.json", std::ios::binary | std::ios::trunc);
         if (status)
         {
             status << "{\n"
@@ -1012,22 +971,17 @@ namespace
                    << "  \"launched\": " << (launched ? "true" : "false") << ",\n"
                    << "  \"viewerProcessId\": " << GetCurrentProcessId() << ",\n"
                    << "  \"watcherProcessId\": " << watcherPid << ",\n"
-                   << "  \"pythonLaunchError\": " << pythonError << ",\n"
-                   << "  \"finalLaunchError\": " << launcherError << "\n"
+                   << "  \"finalLaunchError\": " << launchError << "\n"
                    << "}\n";
             status.flush();
         }
         if (!launched)
         {
-            std::ofstream error(
-                options.runDirectory / L"WATCHER_LAUNCH_ERROR.txt",
-                std::ios::binary | std::ios::trunc);
-            error << "Failed to launch detached watcher with python.exe or py.exe. "
-                  << "Win32 errors: " << pythonError << ", " << launcherError << "\n";
+            std::ofstream error(options.runDirectory / L"WATCHER_LAUNCH_ERROR.txt");
+            error << "Failed to launch native watcher. Win32 error: " << launchError << "\n";
         }
         return launched;
     }
-
 
     // HAIRGPU_F5_STOP_RECOVERY_V1: recover runs killed by Visual Studio's
     // Stop Debugging button.  A still-running PID is never touched.
@@ -1054,7 +1008,8 @@ namespace
         }
         // A previous failed watcher must remain recoverable on the next F5 launch.
         // Presence alone is not success; inspect the explicit JSON value.
-        return TextFileContains(statusPath, "\"success\": true");
+        return TextFileContains(statusPath, "\"success\": true") ||
+               TextFileContains(statusPath, "\"success\":true");
     }
 
     DWORD ProcessIdFromRunDirectory(const std::filesystem::path& runDirectory)
@@ -1114,8 +1069,13 @@ namespace
             const std::filesystem::path statePath = runDirectory / L"run_state.json";
             const std::filesystem::path partialCsv =
                 runDirectory / L"local_debug_frames.partial.csv";
-            if (!TextFileContains(statePath, "\"status\": \"RUNNING\"") ||
-                !std::filesystem::is_regular_file(partialCsv) ||
+            const auto finalCsv = runDirectory / L"local_debug_frames.csv";
+            const bool unfinished = TextFileContains(statePath, "\"status\": \"RUNNING\"") ||
+                TextFileContains(statePath, "\"status\":\"RUNNING\"") ||
+                TextFileContains(statePath, "\"status\":\"INTERRUPTED\"") ||
+                TextFileContains(statePath, "\"status\":\"COMPLETE\"");
+            if (!unfinished ||
+                (!std::filesystem::is_regular_file(partialCsv) && !std::filesystem::is_regular_file(finalCsv)) ||
                 PostprocessCompletedSuccessfully(runDirectory))
             {
                 continue;
@@ -1130,7 +1090,8 @@ namespace
             recovery.runDirectory = runDirectory;
             recovery.runName = L"local_debug";
             const DWORD recoveryExitCode =
-                RunLocalDebugPostprocessor(recovery, 143, true);
+                RunLocalDebugPostprocessor(recovery, 143, std::filesystem::is_regular_file(partialCsv));
+            if (recoveryExitCode == 0u) continue;
             std::ofstream status(
                 runDirectory / L"RECOVERY_LAUNCH_STATUS.txt",
                 std::ios::binary | std::ios::trunc);

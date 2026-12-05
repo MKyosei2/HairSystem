@@ -113,5 +113,6 @@ void sourceContractTests(const fs::path& repo){
     auto manifest=parseJson(load(repo/L"docs/sample_assets/novelty01_100k_asset_manifest.json"));same(manifest,"manifestVersion","novelty01-100k-v1.6");same(manifest,"sourceBranch","main");same(manifest.object.at("generation"),"groupsPerBlock","32");
     std::cout<<"novelty01_package_completion: PASS\n";
     noveltySourceContracts(repo);
+    localDebugSourceContracts(repo);
 }
 }

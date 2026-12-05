@@ -101,6 +101,7 @@ void selfTest(const fs::path& ownExe) {
     step0SelfTest();
     diagnosticSelfTest();
     assetBindingSelfTest();
+    localDebugSelfTest(ownExe);
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
 }
@@ -205,6 +206,14 @@ int wmain(int argc,wchar_t** argv) {
             if(argc!=8)throw std::runtime_error("startup-test expects VIEWER REPORT REPETITIONS STARTUP_MS RUN_MS SHUTDOWN_MS");
             auto n=[](const wchar_t* p){std::wstring s(p);if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid startup test number");auto v=std::stoull(s);if(v==0||v>3600000)throw std::runtime_error("Startup test number out of range");return static_cast<unsigned>(v);};
             return startupTest(argv[2],argv[3],n(argv[4]),n(argv[5]),n(argv[6]),n(argv[7]));
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--local-debug-report"){
+            std::map<std::wstring,std::wstring> opts;std::vector<std::wstring> flags;
+            for(int i=2;i<argc;++i){std::wstring k=argv[i];if(k==L"--recover-partial"||k==L"--auto-commit"||k==L"--push"){if(std::find(flags.begin(),flags.end(),k)!=flags.end())throw std::runtime_error("Duplicate flag");flags.push_back(k);}
+                else if(k==L"--repo-root"||k==L"--run-dir"||k==L"--run-name"||k==L"--viewer-exit-code"||k==L"--watch-pid"||k==L"--watch-timeout-seconds"){if(i+1>=argc||!opts.emplace(k,argv[++i]).second)throw std::runtime_error("Missing or duplicate option");}else throw std::runtime_error("Unknown local-debug option");}
+            auto has=[&](const wchar_t* k){return std::find(flags.begin(),flags.end(),k)!=flags.end();};
+            auto n=[&](const wchar_t* k){auto it=opts.find(k);if(it==opts.end())return 0u;auto& v=it->second;if(v.empty()||v.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid numeric local-debug option");auto x=std::stoull(v);if(x>0xffffffffull)throw std::runtime_error("Local-debug integer overflow");return static_cast<unsigned>(x);};
+            return localDebugReport(opts.at(L"--repo-root"),opts.at(L"--run-dir"),utf8(opts.at(L"--run-name")),static_cast<int>(n(L"--viewer-exit-code")),has(L"--recover-partial"),has(L"--auto-commit"),has(L"--push"),n(L"--watch-pid"),n(L"--watch-timeout-seconds"));
         }
         if(argc==5&&std::wstring_view(argv[1])==L"--owner-source-archive"){ownerSourceArchive(argv[2],argv[3],argv[4]);return 0;}
         if(argc==4&&std::wstring_view(argv[1])==L"--diagnostic-plan"){std::cout<<dumpJson(diagnosticPlan(utf8(argv[2]),utf8(argv[3])))<<"\n";return 0;}
