@@ -108,3 +108,10 @@ updates, GPU race freedom or physical error bounds. The regression tests are
 source-contract tests, not real GPU evidence.
 
 `python -m unittest discover -s tests/final_stage -p test_novelty01_ss_correctness.py -v`
+
+Cache age is now enforced on the full classifier as well as the shortcut;
+expired certificates must pass through dynamic work before reuse. Normal cache
+rebuilds stamp topology, reject non-finite local coordinates, and do not carry
+an incompatible topology's previous local endpoint. Shadow NaN errors force
+revalidation; baseline fallback flags also mark guide dirty ranges. The SS
+source tests run in the existing Windows Build and Test workflow.

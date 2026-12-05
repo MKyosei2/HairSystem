@@ -26,6 +26,24 @@ class SSCorrectness(unittest.TestCase):
             self.assertIn(check, guard)
         self.assertIn("N01Finite3(previousStart)", body)
 
+    def test_cache_rebuild_and_expiration(self):
+        classify = section("N01DescribeClassifyCS", "N01FinalizeBlocksCS")
+        guard = classify.split("const bool cacheValid =", 1)[1].split("const bool stablePreconditions", 1)[0]
+        self.assertIn("gFrameIndex - cache.sourceFrame <= gDescriptorMaximumAge", guard)
+        update = section("N01UpdateCacheCS", "N01ShadowValidateCS")
+        self.assertIn("cache.topologyVersion = gTopologyVersion", update.split("cache.previousRootLocalEnd =", 1)[-1])
+        self.assertIn("cache.valid = N01Finite3(cache.rootLocalEnd)", update)
+        self.assertIn("core.flags &= ~N01_CORE_CACHE_VALID", update)
+
+    def test_shadow_validation_fails_closed(self):
+        body = section("N01ShadowValidateCS", "N01ClearDynamicGuideLambdasCS")
+        self.assertIn("!(shadowErrorMm <= gShadowErrorThresholdMm)", body)
+        self.assertIn("!N01Finite3(predicted)", body)
+
+    def test_baseline_fallback_marks_follower_dirty(self):
+        body = section("N01BuildGuideDirtyRangesCS", "N01PropagateFollowerRenderRangesCS")
+        self.assertIn("(core.flags & N01_CORE_BASELINE_FALLBACK) != 0u", body)
+
     def test_stale_follower_dependency_is_full_range(self):
         body = section("N01PropagateFollowerRenderRangesCS", "N01FinalizeGuideDirtyRangeCountersCS")
         self.assertIn("candidate.dependencyVersion != gDependencyVersion", body)

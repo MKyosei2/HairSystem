@@ -1158,6 +1158,7 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         (core.flags & N01_CORE_CACHE_VALID) != 0u &&
         cache.topologyVersion == gTopologyVersion &&
         cache.sourceFrame <= gFrameIndex &&
+        gFrameIndex - cache.sourceFrame <= gDescriptorMaximumAge &&
         N01Finite3(cache.rootLocalEnd) &&
         N01Finite3(cache.previousRootLocalEnd);
 
@@ -2239,7 +2240,8 @@ void N01UpdateCacheCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01SafeNormalize(end - start, core.restDirection);
 
     cache.previousRootLocalEnd =
-        cache.valid != 0u
+        cache.valid != 0u && cache.topologyVersion == gTopologyVersion &&
+        N01Finite3(cache.rootLocalEnd)
         ? cache.rootLocalEnd
         : localEnd;
     cache.rootLocalEnd = localEnd;
@@ -2251,9 +2253,19 @@ void N01UpdateCacheCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         descriptor.positionErrorMm);
     cache.sourceFrame = gFrameIndex;
     cache.rootTransformVersion = gRootTransformVersion;
-    cache.valid = 1u;
+    cache.topologyVersion = gTopologyVersion;
+    cache.valid = N01Finite3(cache.rootLocalEnd) &&
+        N01Finite3(cache.previousRootLocalEnd) ? 1u : 0u;
 
-    core.flags |= N01_CORE_CACHE_VALID;
+    if (cache.valid != 0u)
+        core.flags |= N01_CORE_CACHE_VALID;
+    else
+    {
+        core.flags &= ~N01_CORE_CACHE_VALID;
+        core.state = N01_STATE_REPAIR;
+        core.dirtyFlags |= N01_DIRTY_NONFINITE;
+        N01CounterAdd(N01_COUNTER_NAN, 1u);
+    }
     extension.lastSolvedFrame = gFrameIndex;
     extension.lastValidatedFrame = gFrameIndex;
     extension.maximumObservedPositionErrorMm = max(
@@ -2335,7 +2347,9 @@ void N01ShadowValidateCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     core.flags |= N01_CORE_SHADOW_SAMPLE;
     N01CounterAdd(N01_COUNTER_SHADOW_SAMPLES, 1u);
 
-    if (shadowErrorMm > gShadowErrorThresholdMm)
+    if (!N01Finite3(predicted) || !N01Finite3(current) ||
+        !N01Finite3(previous) || !N01Finite3(start) ||
+        !(shadowErrorMm <= gShadowErrorThresholdMm))
     {
         core.previousState = core.state;
         core.state = N01_STATE_DYNAMIC;
@@ -4406,6 +4420,7 @@ void N01BuildGuideDirtyRangesCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         core.state == N01_STATE_FORCED_DYNAMIC ||
         core.state == N01_STATE_INVALID ||
         core.state == N01_STATE_STATIC_TRANSFORM ||
+        (core.flags & N01_CORE_BASELINE_FALLBACK) != 0u ||
         core.dirtyFlags != 0u;
 
     if (!changed || core.strandId >= gGuideCount)
