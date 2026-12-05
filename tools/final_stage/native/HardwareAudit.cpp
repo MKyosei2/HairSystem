@@ -39,6 +39,12 @@ Json audit(const std::vector<Json>& rows,const Json& cfg){
     auto warm=setting(cfg,"warmup_frames",600),measure=setting(cfg,"measurement_frames",6000);
     if(measure<=0||warm<0)throw std::runtime_error("Invalid hardware measurement frame range");
     auto measured=measurement(rows,warm,warm+measure);
+    bool samplingSequence=true;std::optional<double> previous;std::optional<double> pid;
+    for(const auto& row:rows){
+        auto elapsed=num(row,"elapsedMs"),currentPid=num(row,"pid");
+        if(!elapsed||(previous&&*elapsed<=*previous)||(currentPid&&pid&&*currentPid!=*pid))samplingSequence=false;
+        if(elapsed)previous=elapsed;if(currentPid)pid=currentPid;
+    }
     std::vector<Json> health;
     for(const auto& r:rows)if(num(r,"gpuTemperatureC")&&num(r,"gpuGraphicsClockMHz"))health.push_back(r);
     auto measuredHealth=measurement(health,warm,warm+measure);
@@ -54,12 +60,12 @@ Json audit(const std::vector<Json>& rows,const Json& cfg){
     double denominator=static_cast<double>(std::max<std::size_t>(1,rows.size()));
     auto coverage=priv.size()/denominator,gpuCoverage=local.size()/denominator;
     auto peakPrivate=maximum(priv),peakLocal=maximum(local);
-    bool sufficient=!rows.empty()&&coverage>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&gpuCoverage>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&health.size()/denominator>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&peakPrivate&&peakLocal&&temp&&range&&drop&&loaded.size()>=3;
+    bool sufficient=samplingSequence&&!rows.empty()&&coverage>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&gpuCoverage>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&health.size()/denominator>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&peakPrivate&&peakLocal&&temp&&range&&drop&&loaded.size()>=3;
     bool memoryWithin=sufficient&&*peakPrivate<=setting(cfg,"maximum_process_private_memory_mib",32768)&&*peakLocal<=setting(cfg,"maximum_dxgi_local_usage_mib",16384);
     bool stable=sufficient&&*temp<=setting(cfg,"maximum_gpu_temperature_c",88)&&*range<=setting(cfg,"maximum_gpu_temperature_spread_c",12)&&*drop<=setting(cfg,"maximum_gpu_clock_drop_ratio",0.15);
     return Json::record({{"schema",Json::string("hairsystem-cpp-development-hardware-audit-v1")},{"formalEvidence",Json::boolean(false)},
         {"status",Json::string(!sufficient?"INSUFFICIENT_EVIDENCE":!memoryWithin?"MEMORY_LIMIT_EXCEEDED":stable?"OBSERVED_WITHIN_LIMITS":"THERMAL_OR_CLOCK_OUTCOME_MISSED")},
-        {"sampleCount",Json::number(rows.size())},{"sampleCoverage",real(coverage)},{"gpuSampleCoverage",real(gpuCoverage)},
+        {"sampleCount",Json::number(rows.size())},{"sampleSequenceValid",Json::boolean(samplingSequence)},{"sampleCoverage",real(coverage)},{"gpuSampleCoverage",real(gpuCoverage)},
         {"peakProcessPrivateMiB",real(peakPrivate)},{"peakDxgiLocalUsageMiB",real(peakLocal)},{"peakDxgiNonLocalUsageMiB",real(maximum(values(rows,"sharedGpuBytes",mib)))},
         {"gpuTemperatureMaxC",real(temp)},{"gpuTemperatureSpreadC",real(range)},{"gpuClockDropRatio",real(drop)},
         {"gpuHealthSampleCoverage",real(health.size()/denominator)},{"gpuHealthSampleCount",Json::number(loaded.size())},{"gpuHealthMeasurementSampleCount",Json::number(measuredHealth.size())},{"gpuHealthActivityFilterApplied",Json::boolean(activity)},
@@ -77,5 +83,7 @@ void hardwareSelfTest(){
     auto r=audit(a,parseJson(R"({"warmup_frames":600,"measurement_frames":6000})"));
     if(r.object.at("status").scalar!="OBSERVED_WITHIN_LIMITS"||r.object.at("gpuClockDropRatio").scalar!="0")throw std::runtime_error("Hardware audit self-test");
     if(audit({},Json::record({})).object.at("status").scalar!="INSUFFICIENT_EVIDENCE")throw std::runtime_error("Empty GPU evidence accepted");
+    a[2].object["elapsedMs"]=a[1].object.at("elapsedMs");
+    if(audit(a,Json::record({})).object.at("status").scalar!="INSUFFICIENT_EVIDENCE")throw std::runtime_error("Duplicate sample timestamp accepted");
 }
 }

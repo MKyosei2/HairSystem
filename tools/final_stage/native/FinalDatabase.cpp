@@ -271,6 +271,8 @@ void exportNativeFormalDatabase(const fs::path& sessionInput,const fs::path& sch
             }
             need(profiles.size()==5&&runs==90&&b0==45&&p==45,"DB export formal count mismatch");
             need(count(get(db.query("SELECT COUNT(*) AS n FROM runtime_runs").rows.at(0),"n"))==90,"DB row count mismatch");
+            auto integrity=db.query("PRAGMA integrity_check").rows;need(integrity.size()==1&&integrity[0].object.begin()->second.scalar=="ok","Exported database failed integrity_check");
+            need(db.query("PRAGMA foreign_key_check").rows.empty(),"Exported database foreign key integrity failed");
         }
         finalWorkbookExport(output/L"formal.sqlite",output/L"formal.xlsx");
         started.object["status"]=Json::string("PASS");started.object["runCount"]=Json::number(runs);

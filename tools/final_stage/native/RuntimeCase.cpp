@@ -119,7 +119,7 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         c["scenario_input_sha256"]=Json::string(sha256File(timelinePath));c["physical_scenario_input_sha256"]=field(field(timeline,"seedInput"),"physicalInputSha256");
         c["seed_algorithm"]=field(field(timeline,"seedInput"),"algorithm");
         c["assertions"]=Json::record({{"min_applied_events",Json::number(field(timeline,"events").array.size())}});
-        if(formal){
+        {
             auto tele=field(load(templatePath),"telemetry_contract");
             c["required_telemetry_fields"]=field(tele,"required_fields");
             // All profiles must expose actual frame/GPU timing and settings.
@@ -129,8 +129,8 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         }
         c["minimum_visual_non_background_ratio"]=parseJson("0.001");c["minimum_visual_bounding_box_ratio"]=parseJson("0.001");c["minimum_visual_luminance_stddev"]=parseJson("0.0");
         c["visual_validation_policy"]=Json::string("foreground-occupancy-bounds-v3-100k-framing");
-        c["hardware_profile_strict"]=Json::boolean(profile!="pilot"&&profile!="smoke");
-        if(formal||(profile!="pilot"&&profile!="smoke")){
+        c["hardware_profile_strict"]=Json::boolean(true);
+        {
             c["hardware_profile"]=Json::string("measurement_rtx4070ti_super");
             c["hardware_profile_contract"]=field(field(load(hardwarePath),"profiles"),"measurement_rtx4070ti_super");
             auto limits=field(c["hardware_profile_contract"],"executionContract");
@@ -163,8 +163,8 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         writeNewJson(casePath,config);
         ProcessSpec spec{viewer,viewer.parent_path(),base/L"process",{L"--formal-run",L"--no-local-capture"},uintValue(c["timeout_seconds"])*1000u};
         spec.isolateHairGpuEnvironment=true;spec.guardWindow=true;spec.sampleProcess=true;
+        spec.sampleIntervalMs=1000;
         if(formal){
-            spec.sampleIntervalMs=1000;
             if(revision=="70.31"||revision=="70.32"){
                 spec.formalWindowRevision=revision;spec.formalWindowEvidence=base/wide(revision=="70.32"?"formal_window_guard_7032.json":"formal_window_guard_7031.json");
             }
@@ -204,9 +204,9 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         }
         auto resources=auditProcessSamples(base/L"process"/L"development_process_samples.jsonl",config);
         writeNewJson(base/L"development_hardware_audit.json",resources);
-        if(formal){
+        {
             auto status=scalar(field(resources,"status"));
-            need(status=="OBSERVED_WITHIN_LIMITS"||status=="THERMAL_OR_CLOCK_OUTCOME_MISSED","Process resource evidence missing or memory limit exceeded");
+            need(status=="OBSERVED_WITHIN_LIMITS"||status=="THERMAL_OR_CLOCK_OUTCOME_MISSED","Process resource evidence missing or memory limit exceeded: "+status);
         }
         auto audit=auditDevelopmentTelemetry(frames,jsonl,config);writeNewJson(base/L"development_telemetry_audit.json",audit);
         if(field(audit,"integrityPassed").scalar!="true")throw std::runtime_error("Frame telemetry audit failed: "+scalar(field(audit,"message")));

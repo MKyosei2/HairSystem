@@ -663,8 +663,17 @@ function Assert-CompletedStages {
 }
 
 function Invoke-StaticContractChecks {
-    & (Join-Path $Repo 'tools\final_stage\Test-NativePreparationContracts.ps1') -Repo $Repo
+    $signing = Assert-FormalSigningReady
+    & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo
+    $native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+    $signLogs = Join-Path (Join-Path $OutputRoot 'process_logs') ('prepare_native_sign_'+[guid]::NewGuid().ToString('N'))
+    Invoke-NativeChecked -FilePath 'powershell.exe' -Arguments @('-NoProfile','-NonInteractive','-File',$signing.SignScript,'-BuildRoot',(Split-Path -Parent $native),'-Thumbprint',$signing.Certificate.Thumbprint,'-StoreScope',$SigningStoreScope,'-EvidenceRoot',$signLogs) -Label 'Sign native preparation tool' -TimeoutSeconds 900
+    $signature = Get-AuthenticodeSignature -LiteralPath $native
+    if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine $signing.Certificate.Thumbprint) { throw 'Native preparation signature mismatch.' }
+    & (Join-Path $Repo 'tools\final_stage\Test-NativePreparationContracts.ps1') -Repo $Repo -NoBuild
     & (Join-Path $Repo 'tools\final_stage\Test-NativeOnlyContracts.ps1') -Repo $Repo
+    $preflightPath = Join-Path (Join-Path $OutputRoot 'process_logs') ('strict_preflight_'+[guid]::NewGuid().ToString('N')+'.json')
+    Invoke-NativeChecked -FilePath $native -Arguments @('--preflight',$Repo,$preflightPath,'required','clean') -Label 'Strict native source and shader preflight' -TimeoutSeconds 900
     # The native regression suite runs before preparation.
     Invoke-NativeChecked `
         -FilePath "git.exe" `

@@ -56,7 +56,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $head -cne $ExpectedCommit) { throw 'HEAD differs from ExpectedCommit.' }
     $dirty = @(& $git status --porcelain=v1 --untracked-files=all)
     if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) { throw 'Dirty worktree.' }
-    if ($Stage -in @('Prepare','Qualification','Matrix') -and (Get-Process HairSystem -ErrorAction SilentlyContinue)) { throw 'Close other HairSystem instances before capture.' }
+    if ($Stage -in @('Prepare','Qualification','Matrix') -and (Get-Process -Name HairSystem,HairSystemExperiment -ErrorAction SilentlyContinue)) { throw 'Close other HairSystem instances before capture.' }
     if (-not $MSBuildExe -and $Stage -in @('Validate','Prepare')) {
         $cmd = Get-Command msbuild.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($cmd) { $MSBuildExe = $cmd.Source }
@@ -71,7 +71,17 @@ try {
     $exe = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
     if ($Stage -in @('Validate','Prepare')) {
         $MSBuildExe = (Resolve-Path -LiteralPath $MSBuildExe).ProviderPath
+        if ($Stage -eq 'Prepare' -and $SigningThumbprint -notmatch '^[0-9a-fA-F]{40}$') { throw 'Specify a 40-hex -SigningThumbprint before building.' }
         Invoke-Checked $MSBuildExe @((Join-Path $Repo 'HairSystemExperiment.vcxproj'),'/m','/t:Rebuild','/p:Configuration=Release','/p:Platform=x64')
+        if ($SigningThumbprint) {
+            if ($SigningThumbprint -notmatch '^[0-9a-fA-F]{40}$') { throw 'Invalid signing thumbprint.' }
+            $sign = Join-Path $Repo 'tools\signing\Sign-HairSystemBuild.ps1'
+            $evidence = Join-Path $OutputRoot ('native_preflight_sign_'+[guid]::NewGuid().ToString('N'))
+            $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            Invoke-Checked $powershell @('-NoProfile','-NonInteractive','-File',$sign,'-BuildRoot',(Split-Path -Parent $exe),'-Thumbprint',$SigningThumbprint,'-StoreScope','CurrentUser','-EvidenceRoot',$evidence)
+            $signature = Get-AuthenticodeSignature -LiteralPath $exe
+            if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine $SigningThumbprint) { throw 'Native preparation signature mismatch.' }
+        }
         & (Join-Path $PSScriptRoot 'Test-NativePreparationContracts.ps1') -Repo $Repo -NoBuild
         & (Join-Path $PSScriptRoot 'Test-NativeOnlyContracts.ps1') -Repo $Repo
         $preflightPath = Join-Path ([IO.Path]::GetTempPath()) ("HairSystem_preflight_"+[guid]::NewGuid().ToString('N')+".json")
@@ -83,6 +93,8 @@ try {
         if ($preparation.commit -cne $ExpectedCommit -or $preparation.status -ne 'DEVELOPMENT_ASSET_READY' -or $preparation.formalEvidence -ne $false) { throw 'Preparation identity mismatch.' }
         $launcher = Get-Content -LiteralPath (Join-Path $Session 'native_launcher_binding.json') -Raw | ConvertFrom-Json
         if ($launcher.commit -cne $ExpectedCommit -or $launcher.executableSha256 -cne (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()) { throw 'Native executable changed after preparation.' }
+        $signature = Get-AuthenticodeSignature -LiteralPath $exe
+        if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine [string]$preparation.viewerSignatureThumbprint) { throw 'Native executable signature changed after preparation.' }
     }
     if ($Stage -in @('Prepare','Qualification','Matrix')) {
         if (-not $NvidiaSmiExe) { $NvidiaSmiExe = Resolve-Application 'nvidia-smi.exe' }

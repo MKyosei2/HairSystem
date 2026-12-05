@@ -174,7 +174,7 @@ void validateObservedSettings(const Json& cfg,const Json& settings,const Json& s
         equal(get(settings,kv.first),get(summary,kv.first),kv.first);
     }
     for(auto k:{"requestedMethodCode","appliedMethodCode"})equal(get(settings,k),get(summary,k),k);
-    if(cfg.object.count("formal_revision")){
+    if(cfg.object.count("formal_revision")||str(cfg,"hardware_profile")=="measurement_rtx4070ti_super"){
         for(auto kv:std::map<std::string,std::string>{{"actualRenderWidth","width"},{"actualRenderHeight","height"},{"actualDisplayStrandCount","display_strand_count"}})need(scalarEqual(get(summary,kv.first),get(cfg,kv.second)),"Summary runtime mismatch: "+kv.first);
         for(auto kv:std::map<std::string,std::string>{{"caseId","case_id"},{"scenario","scenario"},{"seed","seed"},{"repetitionIndex","repetition_index"},{"warmupFrames","warmup_frames"},{"measurementFrames","measurement_frames"},{"fixedTimeStepSeconds","fixed_timestep_seconds"}})need(scalarEqual(get(settings,kv.first),get(cfg,kv.second)),"Settings case mismatch: "+kv.first);
         need(str(settings,"methodFlagsMatched")=="true"&&str(settings,"realMeasurement")=="true"&&str(summary,"realMeasurement")=="true"&&str(summary,"status")=="complete_valid"&&str(summary,"gpuTimingUnresolvedFrameCount")=="0","Real measurement or GPU query integrity failed");

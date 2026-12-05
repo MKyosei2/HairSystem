@@ -654,6 +654,13 @@ if ($SessionId -notmatch "^[A-Za-z0-9_.-]+$") {
     throw "SessionId contains unsupported characters: $SessionId"
 }
 $SessionDirectory = Join-Path (Join-Path $OutputRoot "sessions") $SessionId
+$lockDirectory = Join-Path $OutputRoot 'session_locks'
+New-Item -ItemType Directory -Path $lockDirectory -Force | Out-Null
+$sessionLock = $null
+try {
+try {
+    $sessionLock = [IO.File]::Open((Join-Path $lockDirectory ($SessionId+'.lock')),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+} catch { throw "Cannot acquire exclusive formal session lock: $SessionId. $($_.Exception.Message)" }
 if ($RetryQualification) {
     $existing = Read-JsonFile -Path (Join-Path $SessionDirectory "formal_session.json")
     if ([string]$existing.formalCommit -cne $ExpectedCommit -or [string]$existing.formalRevision -ne $FormalRevision -or [string]$existing.status -ne "ASSET_FROZEN" -or (@($existing.completedStages) -join ',') -ne 'Prepare,Asset') { throw "Retry requires an intact frozen session with no formal measurement." }
@@ -743,3 +750,4 @@ Invoke-FormalStage -Stage "FinalGate"
 Invoke-FormalStage -Stage "Archive"
 
 Assert-FinalEvidence
+} finally { if ($null -ne $sessionLock) { $sessionLock.Dispose() } }
