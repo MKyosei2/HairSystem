@@ -182,3 +182,25 @@ The safety predicates, equation/iteration counts, strict admission readbacks,
 reference instrumentation and direct-dispatch ablation remain intact. This
 changes workload submission and accounting, not proof of speedup; rebuild,
 re-run quality gates and time paired runs on the same commit.
+
+## Why P can be slower: measured cost attribution
+
+Run the same built Release viewer with a fresh output directory:
+
+```powershell
+python tools/final_stage/hairgpu_final_experiment.py --phase performance-causes --output results/performance_causes_20261205
+python tools/final_stage/hairgpu_final_evidence.py --session results/performance_causes_20261205 --output results/performance_causes_report.json
+```
+
+Four successive B0/P configurations isolate strict CPU admission, dense
+payload layout (which requires strict admission), and baseline-history rebase.
+Each has three seeds in S01/S11/S15 and separate formal quality and
+performance runs. The existing crossover/feedback/mechanisms phases remain
+available for actual dynamic ratio, feedback synchronization and ablations.
+The report joins delayed counters to their source frame, gives conditional
+partial/full-route and dynamic-ratio-bin timing, per-stage coverage and mean
+cost, observed work counters, and matched changes in the paired p95 gap.
+Do not sum p95s, treat missing timings as zero, subtract CPU wait from GPU
+elapsed time, interpret estimated bytes as measured bandwidth, or infer
+causal effects from workload correlations. Require quality and input parity
+before comparing speed; no new measured performance claims are made here.

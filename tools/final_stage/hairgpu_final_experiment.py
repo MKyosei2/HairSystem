@@ -42,6 +42,17 @@ def write_json(path, value):
 
 
 def plan(phase, selected_arm="optimized"):
+    if phase == "performance-causes":
+        # Single-factor successive controls on the same workload and seeds.
+        # Quality and performance remain separate, with no reference timing.
+        common = ARMS["optimized"]
+        arms = (("cause_optimized",common),
+                ("cause_strict",[*common,"--strict-capacity"]),
+                ("cause_dense",[*common,"--strict-capacity","--dense-payload"]),
+                ("cause_rebase",[*common,"--strict-capacity","--dense-payload","--rebase-history"]))
+        return [(name if profile=="performance" else name+"_quality",profile,"B0,P",
+                 "S01,S11,S15","1,2,3",1,controls)
+                for name,controls in arms for profile in ("formal","performance")]
     if phase == "dense-qualification":
         return [(name, "smoke", "B0,P", "S01,S11,S15,S17", "1", 1, ARMS[name])
                 for name in ("optimized", "qualified")]
@@ -124,7 +135,7 @@ def main():
     ap.add_argument("--template", type=Path)
     ap.add_argument("--asset-manifest", type=Path, help="Existing frozen 100k asset bundle manifest.")
     ap.add_argument("--output", required=True, type=Path)
-    ap.add_argument("--phase", choices=("qualification", "dense-qualification", "diagnostic", "sensitivity", "feedback", "ratio", "crossover", "power", "lod", "reference", "guide-reference", "follower-trajectory", "fault", "memory", "ablation", "mechanisms", "low-spec", "confirmation"), required=True)
+    ap.add_argument("--phase", choices=("qualification", "dense-qualification", "performance-causes", "diagnostic", "sensitivity", "feedback", "ratio", "crossover", "power", "lod", "reference", "guide-reference", "follower-trajectory", "fault", "memory", "ablation", "mechanisms", "low-spec", "confirmation"), required=True)
     ap.add_argument("--arm", choices=tuple(ARMS), default="optimized",
                     help="Provisional confirmation/feedback arm; select using diagnostic results before measuring.")
     ap.add_argument("--dry-run", action="store_true")

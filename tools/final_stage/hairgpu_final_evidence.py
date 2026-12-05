@@ -18,11 +18,20 @@ COUNTERS = {"dynamic": 0, "static_reuse": 1, "dirty_blocks": 8,
             "owner_mismatch": 35, "owner_duplicate": 37, "invalid_payload": 38,
             "version_mismatch": 36, "descriptor_violation": 62, "nan": 59, "inf": 60,
             "repair_failure": 22, "dirty_render_points": 19, "full_dynamic_requested": 23,
-            "dispatch_mismatch": 48}
-GPU_PASSES = ("gpuHairMilliseconds", "blockClassificationGpuMilliseconds",
-              "groupClassificationGpuMilliseconds", "compactionGpuMilliseconds",
-              "dynamicSolveGpuMilliseconds", "followerReconstructionGpuMilliseconds",
-              "renderPreparationGpuMilliseconds")
+            "dispatch_mismatch": 48, "cache_hits": 10, "cache_misses": 11,
+            "transitions": 6, "payload_allocated": 32, "payload_retired": 33,
+            "payload_reused": 34, "guide_dirty_ranges": 40,
+            "group_read_bytes": 53, "group_write_bytes": 54,
+            "payload_read_bytes": 55, "payload_write_bytes": 56, "state_copy_bytes": 57}
+GPU_PASSES = ("gpuHairMilliseconds", "gpuSimulationMilliseconds",
+              "blockClassificationGpuMilliseconds", "groupClassificationGpuMilliseconds",
+              "compactionGpuMilliseconds", "staticTransformGpuMilliseconds",
+              "dynamicSolveGpuMilliseconds", "velocityRecoveryGpuMilliseconds",
+              "repairSolveGpuMilliseconds", "boundaryRepairGpuMilliseconds",
+              "cacheUpdateGpuMilliseconds", "watchdogGpuMilliseconds",
+              "followerReconstructionGpuMilliseconds", "renderPreparationGpuMilliseconds",
+              "hairDrawGpuMilliseconds", "telemetryReductionGpuMilliseconds")
+COST_COVERAGE = 0.90
 
 
 def load(path):
@@ -46,7 +55,7 @@ def quantile(values, p):
     return ordered[lower] + (ordered[upper] - ordered[lower]) * (pos - lower)
 
 
-def read_frames(path, expected):
+def read_frames(path, expected, frame_times_out=None):
     ids, times = [], []
     pass_times = {key: [] for key in GPU_PASSES}
     with path.open(encoding="utf-8-sig", newline="") as stream:
@@ -62,16 +71,19 @@ def read_frames(path, expected):
                     pass_times[key].append(gpu)
     if expected <= 0 or len(ids) != expected or ids != list(range(ids[0], ids[0] + expected)):
         raise ValueError("frame count or continuity mismatch")
+    if frame_times_out is not None:
+        frame_times_out.update(zip(ids,times))
     return {"first": ids[0], "stop": ids[-1] + 1, "count": len(ids),
-            "median": statistics.median(times), "p95": quantile(times, .95),
+            "mean": statistics.mean(times), "median": statistics.median(times), "p95": quantile(times, .95),
             "p99": quantile(times, .99), "maximum": max(times),
             "fps": 1000 / statistics.mean(times),
             "budget_ratio": sum(x <= BUDGET for x in times) / len(times),
-            "gpu_passes": {key: {"p95": quantile(v, .95), "count": len(v),
+            "gpu_passes": {key: {"mean": statistics.mean(v) if v else None,
+                                  "p95": quantile(v, .95), "count": len(v),
                                   "coverage": len(v) / len(times)} for key, v in pass_times.items()}}
 
 
-def read_novelty(path, first, stop):
+def read_novelty(path, first, stop, frame_ms=None):
     current, sources, values = {}, {}, {name: [] for name in COUNTERS}
     seen_frames = set()
     last_quality = None
@@ -143,7 +155,28 @@ def read_novelty(path, first, stop):
         fault_detected = any(fault_counter[i] > 0 for i in indices)
     from hairgpu_extended_analysis import fault_recovery
     recovery = fault_recovery(current, sources, fault_source, fault_detected)
+    # Join asynchronous counters to their actual source frame, not readback
+    # delivery frame. Conditional observations are not causal interventions.
+    def timing_summary(items):
+        return {"count":len(items),"mean_ms":statistics.mean(items) if items else None,
+                "p95_ms":quantile(items,.95)}
+    frame_ms = frame_ms or {}
+    route_times = {name:timing_summary([frame_ms[f] for f in current if f in frame_ms and
+                    current[f]["used_full_dynamic"] is full])
+                   for name,full in (("partial",False),("full_dynamic",True))}
+    buckets = [[] for _ in range(10)]
+    for f in observed:
+        count = current[f].get("group_count")
+        if type(count) is int and count>0 and f in frame_ms:
+            dynamic = sources[f][COUNTERS["dynamic"]]
+            if 0<=dynamic<=count:
+                buckets[min(9,10*dynamic//count)].append(frame_ms[f])
     return {"route_rows": len(current), "expected_route_rows": stop - first,
+            "route_frame_timing":route_times,
+            "dynamic_ratio_timing_bins":[{"lower":i/10,"upper":(i+1)/10,
+                "upper_inclusive":i==9,**timing_summary(v)} for i,v in enumerate(buckets)],
+            "counter_mean_observed":{k:statistics.mean(v) if v else None for k,v in values.items()},
+            "capacity_guard_mean_ms":statistics.mean(guard_costs) if guard_costs else None,
             "partial_frames": len(partial), "full_dynamic_frames": len(current) - len(partial),
             "distinct_partial_counter_frames": len(observed),
             "counter_coverage_of_partial": len(observed) / len(partial) if partial else None,
@@ -289,6 +322,56 @@ def verify_manifest(case_dir,case_id,result):
                 raise ValueError("unbound primary evidence: "+name)
     return identity
 
+def cost_attribution(proposal, control):
+    """Observed stage costs, never an additive decomposition of frame p95."""
+    p,b = proposal["performance"],control["performance"]
+    stages = {}
+    for key in GPU_PASSES:
+        a,z = p["gpu_passes"].get(key,{}),b["gpu_passes"].get(key,{})
+        comparable = (a.get("coverage",0)>=COST_COVERAGE and z.get("coverage",0)>=COST_COVERAGE
+                      and a.get("mean") is not None and z.get("mean") is not None)
+        stages[key] = {"proposal":a,"control":z,"mean_delta_ms":a["mean"]-z["mean"] if comparable else None,
+                       "status":"COMPARABLE" if comparable else "INSUFFICIENT_COVERAGE"}
+    n = proposal.get("novelty") or {}
+    workload = proposal.get("workload") or {}
+    followers, particles = workload.get("follower_strand_count"),workload.get("particles_per_guide")
+    written = (n.get("counter_mean_observed") or {}).get("follower_written")
+    denominator = followers*(particles-1) if type(followers) is int and type(particles) is int and followers>0 and particles>1 else None
+    return {"mean_frame_delta_ms":p["mean"]-b["mean"],
+            "frame_p95_delta_ms":p["p95"]-b["p95"],
+            "stages":stages,"proposal_route_timing":n.get("route_frame_timing"),
+            "proposal_dynamic_ratio_timing_bins":n.get("dynamic_ratio_timing_bins"),
+            "proposal_counter_coverage":n.get("counter_coverage_of_partial"),
+            "proposal_workload_counters":n.get("counter_mean_observed"),
+            "proposal_follower_write_ratio_observed":written/denominator if denominator and written is not None else None,
+            "proposal_capacity_guard_mean_cpu_ms":n.get("capacity_guard_mean_ms"),
+            "scope":"positive observed GPU timestamps only; missing is not zero; stage deltas are descriptive, not additive; CPU guard wall time overlaps GPU work; ratio bins are conditional, not causal; counter bytes are algorithmic estimates, not hardware bandwidth"}
+
+
+def diagnostic_arm_comparisons(pairs):
+    """Difference of paired P-B0 gaps, matched by seed, source and inputs."""
+    order = ("cause_optimized","cause_strict","cause_dense","cause_rebase")
+    grouped = {}
+    for p in pairs:
+        if p.get("arm") not in order or p.get("profile")!="performance" or p.get("control")!="B0":
+            continue
+        if not p.get("physical_input_sha256") or not p.get("timeline_sha256") or not p.get("source_identity"):
+            continue
+        key=(p["scenario"],p["seed"],p["repetition"],canonical_hash(p["source_identity"]),
+             p["physical_input_sha256"],p["timeline_sha256"])
+        grouped.setdefault(key,{})[p["arm"]]=p
+    out=[]
+    for before,after in zip(order,order[1:]):
+        for key,arms in grouped.items():
+            if before not in arms or after not in arms: continue
+            a,b=arms[before],arms[after]
+            out.append({"scenario":key[0],"seed":key[1],"repetition":key[2],
+                        "before":before,"after":after,
+                        "change_in_paired_p95_gap_ms":b["delta_p95_ms_P_minus_control"]-a["delta_p95_ms_P_minus_control"],
+                        "scope":"matched configured intervention; verify quality separately; not a universal effect"})
+    return out
+
+
 def separate_mixed_identity_pairs(pairs):
     """Reject an entire statistical comparison group if sources differ.
 
@@ -352,13 +435,14 @@ def analyze(root):
                 record["certificate_path"] = str(case_dir/"certificate_classification.bin") if (case_dir/"certificate_classification.bin").is_file() else None
                 record["follower_trajectory_path"] = str(case_dir/"follower_trajectory.bin") if (case_dir/"follower_trajectory.bin").is_file() else None
                 record["workload"] = {k:case.get(k) for k in ("guide_strand_count","follower_strand_count","display_strand_count","particles_per_guide","exploratory_generation")}
-                frames = read_frames(case_dir / (case_id + "_frames.csv"), int(case["measurement_frames"]))
+                frame_ms = {}
+                frames = read_frames(case_dir / (case_id + "_frames.csv"), int(case["measurement_frames"]), frame_ms)
                 record["performance"] = frames
                 actual_inputs = read_applied_inputs(case_dir / "applied_input_audit.csv", frames["first"], frames["stop"])
                 record["applied_input_audit_frames"] = len(actual_inputs) if actual_inputs is not None else None
                 novelty = case_dir / (case_id + "_novelty01.jsonl")
                 if novelty.is_file():
-                    record["novelty"] = read_novelty(novelty, frames["first"], frames["stop"])
+                    record["novelty"] = read_novelty(novelty, frames["first"], frames["stop"], frame_ms)
                 record["allocation_inventory"] = read_buffer_inventory(case_dir / (case_id + "_n01_buffers.csv"))
                 render = case_dir / (case_id + "_render_cache_stats.json")
                 record["render_cache"] = load(render) if render.is_file() else None
@@ -452,6 +536,8 @@ def analyze(root):
                               "delta_peak_dxgi_mib_P_minus_control": difference(p["memory"], other["memory"], "peakDxgiLocalUsageMiB"),
                               "actual_input_mismatch_frames": applied_mismatches,
                               "source_identity": p["source_identity"],
+                              "physical_input_sha256":ph,"timeline_sha256":th,
+                              "cost_attribution":cost_attribution(p,other),
                               "gpu_pass_p95_delta_ms": {key: difference(
                                   {"value": p["performance"]["gpu_passes"][key]["p95"]},
                                   {"value": other["performance"]["gpu_passes"][key]["p95"]}, "value")
@@ -471,6 +557,7 @@ def analyze(root):
             "paired_p95_statistics": statistics_rows, "errors": errors,
             "guide_trajectory_comparisons": trajectories,
             "measured_crossover_brackets": crossover(rows,pairs),
+            "diagnostic_arm_comparisons":diagnostic_arm_comparisons(pairs),
             "hypotheses": evaluate(rows, pairs),
             "note": "Raw observations do not automatically prove a hypothesis."}
 

@@ -86,6 +86,26 @@ class FinalEvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 guide.compare(a,b,120,121)
 
+    def test_cost_attribution_does_not_impute_missing_gpu_passes(self):
+        p={"performance":{"mean":20,"p95":24,"gpu_passes":{
+            "compactionGpuMilliseconds":{"mean":2,"coverage":1}}},
+            "novelty":{"capacity_guard_mean_ms":1}}
+        b={"performance":{"mean":15,"p95":16,"gpu_passes":{}}}
+        result=evidence.cost_attribution(p,b)
+        self.assertEqual(result["mean_frame_delta_ms"],5)
+        self.assertEqual(result["frame_p95_delta_ms"],8)
+        self.assertIsNone(result["stages"]["compactionGpuMilliseconds"]["mean_delta_ms"])
+        b["performance"]["gpu_passes"]["compactionGpuMilliseconds"]={"mean":1,"coverage":1}
+        self.assertEqual(evidence.cost_attribution(p,b)["stages"]["compactionGpuMilliseconds"]["mean_delta_ms"],1)
+
+    def test_performance_causes_are_single_factor_arms(self):
+        arms=[row for row in runner.plan("performance-causes") if row[1]=="performance"]
+        self.assertEqual(len(arms),4)
+        for before,after in zip(arms,arms[1:]):
+            self.assertEqual(set(after[-1])-set(before[-1]),
+                             {{"cause_strict":"--strict-capacity","cause_dense":"--dense-payload","cause_rebase":"--rebase-history"}[after[0]]})
+            self.assertEqual(before[2:6],after[2:6])
+
     def test_determinism_requires_hashes_and_three_repetitions(self):
         matrix = module("hairgpu_novelty01_matrix")
         rows = [dict(ok=True,variant="P",scenario="S14",seed=1,repetition=i,
