@@ -82,6 +82,7 @@ void selfTest(const fs::path& ownExe) {
     matrixSelfTest();
     seededInputSelfTest();
     runtimeSelfTest();
+    visualSelfTest();
     preparationSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
@@ -153,6 +154,15 @@ int wmain(int argc,wchar_t** argv) {
             materializeDevelopmentInputs(argv[2],argv[3],mode==L"qualification",cycles);
             std::cout<<"DEVELOPMENT_INPUTS_MATERIALIZED (execution disabled)\n";return 0;
         }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--visual-metrics"){
+            if(argc!=3)throw std::runtime_error("visual-metrics expects BMP");
+            std::cout<<dumpJson(analyzeVisualBmp(argv[2]))<<"\n";return 0;
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--capture-development-qualification"){
+            if(argc!=6)throw std::runtime_error("capture-development-qualification expects REPO SESSION GIT_EXE NVIDIA_SMI_EXE");
+            captureDevelopmentQualification(argv[2],argv[3],argv[4],argv[5]);
+            std::cout<<"DEVELOPMENT_QUALIFICATION_CAPTURED (full validation pending)\n";return 0;
+        }
         if(argc>=2&&std::wstring_view(argv[1])==L"--audit-telemetry"){
             if(argc!=5)throw std::runtime_error("audit-telemetry expects CSV JSONL CASE_JSON");
             auto result=auditDevelopmentTelemetry(argv[2],argv[3],parseJson(readFile(argv[4])));
@@ -199,6 +209,7 @@ int wmain(int argc,wchar_t** argv) {
                  <<"  --seeded-timeline REPO SCENARIO SEED WARMUP MEASUREMENT OUTPUT\n"
                  <<"  --materialize-inputs REPO OUTPUT formal|qualification [thermalCycles]\n"
                  <<"  --run-development-case REPO SESSION GIT_EXE formal|qualification CYCLES RUN_KEY\n"
+                 <<"  --capture-development-qualification REPO SESSION GIT_EXE NVIDIA_SMI_EXE\n  --visual-metrics BMP\n"
                  <<"  --audit-telemetry CSV JSONL CASE_JSON\n"
                  <<"  --method-settings B0|P\n  --shader-tree-sha256 REPO\n"
                  <<"Formal measurement and full Qualification are NOT implemented yet.\n";

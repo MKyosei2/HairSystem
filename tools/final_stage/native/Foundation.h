@@ -77,6 +77,10 @@ Json auditDevelopmentTelemetry(const fs::path& frames,const fs::path& jsonl,cons
 void runDevelopmentCase(const fs::path& repo,const fs::path& session,const fs::path& git,
                         bool qualification,unsigned cycles,const std::string& runKey);
 void runtimeSelfTest();
+Json analyzeVisualBmp(const fs::path& path);
+Json auditVisualBmp(const fs::path& path,const Json& config);
+void visualSelfTest();
+void captureDevelopmentQualification(const fs::path& repo,const fs::path& session,const fs::path& git,const fs::path& nvidia);
 struct WindowGuard {
     explicit WindowGuard(std::uint32_t pid);
     // observe() is called while the process is alive; finish() only after exit.

@@ -120,3 +120,21 @@ The native audit rejects missing/invalid frame fields, inconsistent case
 identity, frame gaps, and fatal states. p95 misses are recorded separately,
 not treated as frame corruption. No Python sources were removed because
 legacy paths and comparison tests still use them.
+
+## Visual metrics and qualification capture
+
+The BMP reader/foreground metrics/average hash were ported from the Python
+analyzer; CI compares three synthetic BMP fixtures (24/32-bit, padding,
+top-down and bottom-up) with the legacy analyzer. Development captures now
+require the independent visual thresholds and check the Viewer summary flag.
+
+--capture-development-qualification REPO SESSION GIT_EXE NVIDIA_SMI_EXE
+sequentially captures the existing maximum 36-run qualification plan.
+It may stop thermal conditioning after two loaded readings within 3 C
+(34 or 36 runs in practice). A non-loaded/unstable plateau is recorded
+as nonfatal. This uses the development single-case capture and outputs
+CAPTURED_PENDING_FULL_VALIDATION, never READY_FOR_FORMAL. Complete GPU
+memory and hardware sampling, runtime settings/quality checks, and formal
+evidence integration remain outstanding. Run on the target host only
+after the native build and signing have been validated. No automated
+GPU experiment is initiated by CI.
