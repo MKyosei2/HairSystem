@@ -23,6 +23,7 @@ on the facade does not affect the production execution path.
 """
 
 import copy
+import os
 import json
 import math
 import subprocess
@@ -139,5 +140,107 @@ legacy.FORMAL_CONTRACT_RELATIVE = CONTRACT_RELATIVE
 legacy.build_matrix_summary = _build_matrix_summary_7030
 
 
+
+# One revision dispatcher replaces the 70.31/70.32 Python Win32 implementations.
+# Process creation and the remaining legacy resource sampler stay with final_run.
+_original_run_process = _RUNTIME_GLOBALS["run_process"]
+
+def _is_formal_viewer_command(command):
+    return bool(command) and Path(str(command[0])).name.lower() == "hairsystem.exe" and any(
+        str(a).strip().lower() == "--formal-run" for a in command[1:])
+
+def _guard_result_return_code(native, evidence):
+    if int(native) != 0:
+        return int(native)
+    if not isinstance(evidence, Mapping) or evidence.get("status") != "PASS" or evidence.get("violations") != []:
+        return 96
+    return 0
+
+def _run_process_guarded(command, cwd, environment, timeout_seconds, on_started=None):
+    if not _is_formal_viewer_command(command):
+        return _original_run_process(command, cwd, environment, timeout_seconds, on_started=on_started)
+    revision = FORMAL_REVISION
+    target = Path(environment.get("HAIRGPU_N01_TELEMETRY_DIR") or cwd).resolve() / (
+        "formal_window_guard_" + revision.replace(".", "") + ".json")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        raise RuntimeError("Refusing to overwrite formal window guard evidence")
+    exe = SCRIPT_DIR.parents[1] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not exe.is_file():
+        raise RuntimeError("Native window guard executable missing")
+    monitor = None
+    errors = []
+    def started(process):
+        nonlocal monitor
+        try:
+            monitor = subprocess.Popen([str(exe), "--monitor-formal-window", str(process.pid),
+                                        str(Path(command[0]).resolve()), str(target), revision],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            errors.append(str(exc))
+        if on_started is not None:
+            on_started(process)
+    try:
+        native, stdout, stderr, timed_out = _original_run_process(
+            command, cwd, environment, timeout_seconds, on_started=started)
+    finally:
+        if monitor is not None:
+            try:
+                if monitor.wait(timeout=10) != 0:
+                    errors.append("Native monitor exited unsuccessfully")
+            except subprocess.TimeoutExpired:
+                monitor.kill()
+                monitor.wait()
+                errors.append("Native monitor failed to finish")
+    evidence = None
+    try:
+        evidence = json.loads(target.read_text(encoding="utf-8"))
+        expected_guard = "fixed-client-window-guard-v2" if revision == "70.32" else "fixed-client-window-guard-v1"
+        if (not isinstance(evidence, dict) or evidence.get("formalRevision") != revision
+                or evidence.get("guardRevision") != expected_guard
+                or evidence.get("viewerExitCode") != (int(native) & 0xffffffff)
+                or evidence.get("viewerExit92RemainsFatal") is not True
+                or evidence.get("autoRecoveryAfterActualResize") is not False):
+            errors.append("Native guard evidence identity mismatch")
+    except (OSError, ValueError) as exc:
+        errors.append(str(exc))
+    if errors:
+        # Do not replace a malformed/failed native record with a synthetic PASS.
+        if not target.exists():
+            with target.open("x", encoding="utf-8") as stream:
+                json.dump({"formalRevision": revision,
+                           "guardRevision": "fixed-client-window-guard-v2" if revision == "70.32" else "fixed-client-window-guard-v1",
+                           "status": "FAIL", "failureReason": "; ".join(errors), "violations": [],
+                           "viewerExitCode": int(native), "viewerExit92RemainsFatal": True,
+                           "autoRecoveryAfterActualResize": False,
+                           "normalShutdownWindowGraceSeconds": 2 if revision == "70.32" else 0}, stream)
+        evidence = None
+    guarded = _guard_result_return_code(native, evidence)
+    if guarded != native or errors:
+        stderr += "\nNative formal window guard: " + ("; ".join(errors) or "failed closed") + "\n"
+    return guarded, stdout, stderr, timed_out
+
+def _build_guarded_matrix_summary(*args, **kwargs):
+    payload = _build_matrix_summary_7030(*args, **kwargs)
+    payload["formalWindowGuardRevision"] = "fixed-client-window-guard-v2" if FORMAL_REVISION == "70.32" else "fixed-client-window-guard-v1"
+    payload["viewerExit92RemainsFatal"] = True
+    return payload
+
+def configure_revision(revision):
+    global FORMAL_REVISION, CONTRACT_RELATIVE
+    if revision not in ("70.30", "70.31", "70.32"):
+        raise ValueError("Unsupported formal revision")
+    FORMAL_REVISION = revision
+    CONTRACT_RELATIVE = Path("docs/experiments/NOVELTY01_FORMAL_CONTRACT_" + revision.replace(".", "") + ".json")
+    legacy.FORMAL_CONTRACT_RELATIVE = CONTRACT_RELATIVE
+    proc = _original_run_process if revision == "70.30" else _run_process_guarded
+    _RUNTIME_GLOBALS["run_process"] = proc
+    final_run.run_process = proc
+    legacy.final_run.run_process = proc
+    legacy.build_matrix_summary = _build_matrix_summary_7030 if revision == "70.30" else _build_guarded_matrix_summary
+    if _RUNTIME_GLOBALS.get("run_process") is not proc or _RUNTIME_GLOBALS.get("validate_outputs") is not _validate_outputs_7030:
+        raise RuntimeError("Formal production binding mismatch")
+
 if __name__ == "__main__":
+    configure_revision(os.environ.get("HAIRGPU_FORMAL_REVISION", ""))
     raise SystemExit(legacy.main())

@@ -15,7 +15,7 @@ if str(FINAL_STAGE_DIR) not in sys.path:
 
 RUNNER = FINAL_STAGE_DIR / "Run_Thesis_B0_P_Formal_7030.ps1"
 LEGACY_RUNNER = FINAL_STAGE_DIR / "Run_Thesis_B0_P_Formal.ps1"
-MATRIX = FINAL_STAGE_DIR / "hairgpu_novelty01_matrix_7030.py"
+MATRIX = FINAL_STAGE_DIR / "hairgpu_formal_revision.py"
 REPORT = FINAL_STAGE_DIR / "native/DevelopmentReport.cpp"
 FINAL_GATE = FINAL_STAGE_DIR / "native/FormalFinalGate.cpp"
 CONTRACT = ROOT / "docs" / "experiments" / "NOVELTY01_FORMAL_CONTRACT_7030.json"
@@ -106,7 +106,7 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
 
     def test_7030_runner_uses_7030_matrix_report_and_final_gate(self) -> None:
         source = RUNNER.read_text(encoding="utf-8")
-        self.assertIn("hairgpu_novelty01_matrix_7030.py", source)
+        self.assertIn("hairgpu_formal_revision.py", source)
         self.assertIn("--formal-report", source)
         self.assertIn("--formal-final-gate", source)
         self.assertIn("NOVELTY01_FORMAL_CONTRACT_7030.json", source)
@@ -125,12 +125,12 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
             self.assertIn(marker, source)
 
     def test_7030_matrix_binds_policy_to_production_execute_case(self) -> None:
-        module = importlib.import_module("hairgpu_novelty01_matrix_7030")
+        module = importlib.import_module("hairgpu_formal_revision")
         bound = module.legacy.final_run.execute_case.__globals__.get("validate_outputs")
         self.assertIs(bound, module._validate_outputs_7030)
 
     def test_7030_matrix_demotes_only_finite_thermal_clock_outcomes(self) -> None:
-        module = importlib.import_module("hairgpu_novelty01_matrix_7030")
+        module = importlib.import_module("hairgpu_formal_revision")
         payload = {
             "valid": False,
             "qualityGatePassed": False,
@@ -174,7 +174,7 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
                 self.assertEqual(fatal["issues"][0]["severity"], "error")
 
     def test_7030_production_binding_applies_demotion_not_just_helper(self) -> None:
-        module = importlib.import_module("hairgpu_novelty01_matrix_7030")
+        module = importlib.import_module("hairgpu_formal_revision")
         payload = {
             "valid": False,
             "qualityGatePassed": False,
@@ -198,7 +198,7 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
         self.assertEqual(result["issues"][0]["severity"], "quality")
 
     def test_7030_hardware_identity_and_integrity_failures_stay_fatal(self) -> None:
-        module = importlib.import_module("hairgpu_novelty01_matrix_7030")
+        module = importlib.import_module("hairgpu_formal_revision")
         for code, observed in (
             ("E_HARDWARE_GPU_NAME", "Wrong GPU"),
             ("E_HARDWARE_AC_POWER", False),
@@ -249,6 +249,76 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
             self.assertIn(marker, source)
 
 
+
+
+class NativeFormalWindowContractTests(unittest.TestCase):
+    def test_all_revisions_keep_fixed_design_and_guard_policy(self):
+        for rev in ("7030", "7031", "7032"):
+            contract = json.loads((ROOT / "docs/experiments" / f"NOVELTY01_FORMAL_CONTRACT_{rev}.json").read_text(encoding="utf-8"))
+            design = contract["comparisonDesign"]
+            self.assertEqual(design["runBudget"]["formalTotalRuns"], 90)
+            self.assertEqual(design["runBudget"]["expectedRunsPerMethod"], 45)
+            self.assertEqual(design["runBudget"]["profileRunCounts"], {"pilot":10,"formal":36,"performance":36,"determinism":4,"soak":4})
+            self.assertFalse(design["formalSmokeIncluded"])
+            self.assertFalse(design["qualificationRequiredForFormalEvidence"])
+            policy = contract["resultPolicy"]
+            for key in ("performanceThresholdMissIsFatal","qualityThresholdMissIsFatal","hardwareThermalOrClockThresholdMissIsFatal","determinismMismatchIsFatal"):
+                self.assertFalse(policy[key])
+            if rev == "7030":
+                continue
+            fixed = contract["fixedWorkload"]
+            for key, value in {"displayStrandCount":100000,"guideStrandCount":4000,"followersPerGuide":24,"particlesPerStrand":128,"solverIterations":6,"groupsPerBlock":32,"renderWidth":1920,"renderHeight":1080,"presentSyncInterval":0}.items():
+                self.assertEqual(fixed[key], value)
+            self.assertFalse(fixed["vsync"])
+            guard = contract["formalWindowGuard"]
+            self.assertEqual(guard["revision"], "fixed-client-window-guard-v2" if rev == "7032" else "fixed-client-window-guard-v1")
+            for key,value in {"required":True,"expectedClientWidth":1920,"expectedClientHeight":1080,"expectedGuardRecords":90,"disableResizeFrame":True,"disableMaximize":True,"autoRecoverAfterActualResize":False,"viewerExit92RemainsFatal":True,"guardFailureExitCode":96}.items():
+                self.assertEqual(guard[key],value)
+            if rev == "7032":
+                self.assertEqual(guard["normalShutdownWindowGraceSeconds"], 2.0)
+                self.assertFalse(guard["normalShutdownWindowLossIsViolation"])
+                self.assertTrue(guard["guardFailureAfterNativeSuccessIsFatal"])
+
+    def test_revision_binding_is_exact_and_restorable(self):
+        module = importlib.import_module("hairgpu_formal_revision")
+        try:
+            for revision in ("70.30","70.31","70.32"):
+                module.configure_revision(revision)
+                self.assertEqual(module.FORMAL_REVISION, revision)
+                self.assertEqual(module.legacy.FORMAL_CONTRACT_RELATIVE, Path("docs/experiments/NOVELTY01_FORMAL_CONTRACT_" + revision.replace(".","") + ".json"))
+                bound = module.legacy.final_run.execute_case.__globals__
+                self.assertIs(bound["validate_outputs"], module._validate_outputs_7030)
+                self.assertIs(bound["run_process"], module._original_run_process if revision == "70.30" else module._run_process_guarded)
+        finally:
+            module.configure_revision("70.30")
+
+    def test_native_error_preservation_and_guard_filter(self):
+        module = importlib.import_module("hairgpu_formal_revision")
+        self.assertTrue(module._is_formal_viewer_command([r"C:\x\HairSystem.exe","--formal-run"]))
+        self.assertFalse(module._is_formal_viewer_command([r"C:\x\HairSystem.exe","--native-self-test"]))
+        self.assertFalse(module._is_formal_viewer_command(["other.exe","--formal-run"]))
+        self.assertFalse(module._is_formal_viewer_command([]))
+        for status in (None, {"status":"FAIL","violations":[]},{"status":"PASS","violations":[{}]}):
+            self.assertEqual(module._guard_result_return_code(92,status),92)
+            self.assertEqual(module._guard_result_return_code(7,status),7)
+            self.assertEqual(module._guard_result_return_code(0,status),96)
+        self.assertEqual(module._guard_result_return_code(0,{"status":"PASS","violations":[]}),0)
+
+    def test_native_source_and_guard_final_gate(self):
+        source = (FINAL_STAGE_DIR / "native/WindowGuard.cpp").read_text(encoding="utf-8")
+        for marker in ("WS_THICKFRAME","WS_MAXIMIZEBOX","SetWindowLongPtrW","AdjustWindowRectEx","SetWindowPos","SC_SIZE","SC_MAXIMIZE","GetClientRect","window-lost-before-process-exit","client-area-changed","primary-display-changed","graceMs=2000","formalWindowGuardSelfTest"):
+            self.assertIn(marker,source)
+        gate = FINAL_GATE.read_text(encoding="utf-8")
+        for marker in ('valid==90&&passed==90&&revisionCount==90','formal_window_guard_7031.json','formal_window_guard_7032.json','E_FORMAL_WINDOW_GUARD','expectedTotalRunCount','expectedMethodRunCount'):
+            self.assertIn(marker,gate)
+        self.assertLess(gate.index("if(guarded){auto audit=formalGuardAudit"),gate.index('auto m=read(session/L"formal_session.json")'))
+        self.assertIn('r["formalWindowGuard"]=audit', REPORT.read_text(encoding="utf-8"))
+
+    def test_transformed_runners_bind_shared_adapter(self):
+        for rev,base in (("7031","7030"),("7032","7031")):
+            source = (FINAL_STAGE_DIR / f"Run_Thesis_B0_P_Formal_{rev}.ps1").read_text(encoding="utf-8")
+            for marker in (f"Run_Thesis_B0_P_Formal_{base}.ps1","hairgpu_formal_revision.py","test_thesis_formal_revision_contract.py",f"NOVELTY01_FORMAL_CONTRACT_{rev}.json","--formal-report","--formal-final-gate"):
+                self.assertIn(marker,source)
 
 if __name__ == "__main__":
     unittest.main()

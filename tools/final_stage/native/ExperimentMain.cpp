@@ -105,6 +105,7 @@ void selfTest(const fs::path& ownExe) {
     localDebugSelfTest(ownExe);
     proxyResearchSelfTest();
     formalOutcomeSelfTest();
+    formalWindowGuardSelfTest();
     completionGateSelfTest();
     legacyGateSelfTest();
     preNoveltySelfTest();
@@ -140,6 +141,11 @@ int wmain(int argc,wchar_t** argv) {
         }
         if(argc==2&&std::wstring_view(argv[1])==L"--test-child-fail")return 92;
         if(argc==2&&std::wstring_view(argv[1])==L"--test-child-sleep"){Sleep(10000);return 0;}
+        if(argc==6&&std::wstring_view(argv[1])==L"--monitor-formal-window"){
+            std::wstring s=argv[2];if(s.empty()||s.size()>10||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid Viewer PID");
+            auto pid=std::stoull(s);if(!pid||pid>0xffffffffull)throw std::runtime_error("Invalid Viewer PID");
+            return monitorFormalWindow(static_cast<std::uint32_t>(pid),argv[3],argv[4],utf8(argv[5]));
+        }
         if(argc==3&&std::wstring_view(argv[1])==L"--sha256"){std::cout<<sha256File(argv[2])<<"\n";return 0;}
         if(argc==3&&std::wstring_view(argv[1])==L"--validate-json"){(void)parseJson(readFile(argv[2]));std::cout<<"JSON_VALID\n";return 0;}
         if(argc>=2&&std::wstring_view(argv[1])==L"--prepare-development"){

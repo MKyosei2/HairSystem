@@ -171,20 +171,25 @@ void bundleLockSelfTest();
 int startupTest(const fs::path& viewer,const fs::path& report,unsigned repetitions,unsigned startupMs,unsigned runMs,unsigned shutdownMs);
 void captureDevelopmentQualification(const fs::path& repo,const fs::path& session,const fs::path& git,const fs::path& nvidia);
 struct WindowGuard {
-    explicit WindowGuard(std::uint32_t pid);
+    explicit WindowGuard(std::uint32_t pid, bool shutdownGrace=true);
     // observe() is called while the process is alive; finish() only after exit.
     void observe();
     void finish();
     bool passed() const;
     Json evidence(std::uint32_t nativeExitCode) const;
+    Json formalEvidence(std::uint32_t nativeExitCode,const std::string& revision) const;
 private:
     std::uint32_t pid_;
     std::uintptr_t hwnd_ = 0;
-    std::uint64_t started_, lostAt_ = 0;
+    std::uint64_t started_, lostAt_ = 0, graceMs_ = 2000;
+    std::string startedUtc_;
+    Json initialClient_, lockedClient_, primaryAtLock_, styleBefore_, styleAfter_;
     bool locked_ = false, lost_ = false, finished_ = false;
     std::string failure_;
     std::vector<Json> violations_;
     void fail(const std::string& kind, Json observed = {});
 };
 std::uint32_t guardedExitCode(std::uint32_t nativeExitCode, bool passed);
+int monitorFormalWindow(std::uint32_t pid,const fs::path& expectedExe,const fs::path& evidence,const std::string& revision);
+void formalWindowGuardSelfTest();
 }

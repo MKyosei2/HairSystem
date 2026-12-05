@@ -51,8 +51,8 @@ $Repo = [IO.Path]::GetFullPath($Repo)
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 $LegacyRunner = Join-Path $Repo "tools\final_stage\Run_Thesis_B0_P_Formal.ps1"
 $Contract7030 = Join-Path $Repo "docs\experiments\NOVELTY01_FORMAL_CONTRACT_7030.json"
-$Matrix7030 = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_matrix_7030.py"
-$Test7030 = Join-Path $Repo "tests\final_stage\test_thesis_formal_experiment_contract_7030.py"
+$Matrix7030 = Join-Path $Repo "tools\final_stage\hairgpu_formal_revision.py"
+$Test7030 = Join-Path $Repo "tests\final_stage\test_thesis_formal_revision_contract.py"
 
 foreach ($required in @(
     $LegacyRunner,
@@ -105,7 +105,7 @@ function Invoke-7030PythonContractChecks {
     & $filePath @($prefix + @(
         "-m", "unittest", "discover",
         "-s", (Join-Path $Repo "tests\final_stage"),
-        "-p", "test_thesis_formal_experiment_contract_7030.py",
+        "-p", "test_thesis_formal_revision_contract.py",
         "-v"
     ))
     if ($LASTEXITCODE -ne 0) {
@@ -135,7 +135,7 @@ $source = Replace-RegexOnce -Text $source `
     -Label "sampling-policy"
 $source = Replace-RegexOnce -Text $source `
     -Pattern '\$matrix\s*=\s*Join-Path \$Repo "tools\\final_stage\\hairgpu_novelty01_matrix\.py"' `
-    -Replacement '$matrix = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_matrix_7030.py"' `
+    -Replacement '$matrix = Join-Path $Repo "tools\final_stage\hairgpu_formal_revision.py"' `
     -Label "matrix-runtime-path"
 $source = Replace-RegexOnce -Text $source `
     -Pattern '"--formal-report",\s*\$session\.Directory,\s*"70\.29"' `
@@ -380,4 +380,10 @@ $forward = @{
     SigningStoreScope = $SigningStoreScope
 }
 
-& $script @forward
+$previousRevision = [Environment]::GetEnvironmentVariable('HAIRGPU_FORMAL_REVISION','Process')
+try {
+    $env:HAIRGPU_FORMAL_REVISION = "70.30"
+    & $script @forward
+} finally {
+    [Environment]::SetEnvironmentVariable('HAIRGPU_FORMAL_REVISION',$previousRevision,'Process')
+}

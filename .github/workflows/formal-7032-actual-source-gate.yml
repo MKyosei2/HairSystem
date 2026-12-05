@@ -34,12 +34,20 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Python syntax for actual 70.32
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build and test native window monitor
+        shell: powershell
+        run: |
+          & .\tools\final_stage\Build-NativeExperimentForTests.ps1 -Repo $PWD.Path
+          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Native regression failed' }
+
+      - name: Python syntax for remaining formal adapter
         shell: pwsh
         run: |
           $targets = @(
-            'tools/final_stage/hairgpu_novelty01_matrix_7032.py',
-            'tests/final_stage/test_thesis_formal_experiment_contract_7032.py'
+            'tools/final_stage/hairgpu_formal_revision.py',
+            'tests/final_stage/test_thesis_formal_revision_contract.py'
           )
           foreach ($target in $targets) {
             python -m py_compile $target
@@ -51,7 +59,7 @@ jobs:
         run: |
           python -m unittest discover `
             -s tests/final_stage `
-            -p test_thesis_formal_experiment_contract_7032.py `
+            -p test_thesis_formal_revision_contract.py `
             -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -92,9 +100,9 @@ jobs:
       - name: Guard and contract invariants
         shell: pwsh
         run: |
-          $source = Get-Content tools/final_stage/hairgpu_novelty01_matrix_7032.py -Raw
+          $source = Get-Content tools/final_stage/native/WindowGuard.cpp -Raw
           foreach ($required in @(
-            'NORMAL_SHUTDOWN_WINDOW_GRACE_SECONDS = 2.0',
+            'graceMs=2000',
             'window-lost-before-process-exit',
             'client-area-changed',
             'primary-display-changed',

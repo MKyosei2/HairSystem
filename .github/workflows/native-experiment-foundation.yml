@@ -237,7 +237,7 @@ jobs:
           . .\tools\final_stage\Resolve-LegacyPython.ps1
           $resolved = Resolve-HairSystemLegacyPython
           if (@($resolved.Prefix).Count -ne 0) { throw "Interpreter retained launcher-only arguments" }
-          foreach ($name in @('test_thesis_formal_experiment_contract.py','test_thesis_formal_experiment_contract_7030.py','test_thesis_formal_experiment_contract_7031.py','test_thesis_formal_experiment_contract_7032.py')) {
+          foreach ($name in @('test_thesis_formal_experiment_contract.py','test_thesis_formal_revision_contract.py')) {
             & $resolved.FilePath -m unittest discover -s tests/final_stage -p $name -v
             if ($LASTEXITCODE -ne 0) { throw "Legacy source binding regression failed: $name" }
           }
@@ -336,7 +336,9 @@ jobs:
           m=types.ModuleType("historical_outcome_binding")
           m.__file__=str(repo/rel)
           sys.modules[m.__name__]=m
-          exec(compile(subprocess.check_output(["git","show","28fe6158aff8ac0f224e945fdc5dc01285800cfb:"+rel]),rel,"exec"),m.__dict__)
+          historical = subprocess.check_output(["git","show","28fe6158aff8ac0f224e945fdc5dc01285800cfb:"+rel], encoding="utf-8")
+          historical = historical.replace('"hairgpu_novelty01_matrix_7030"', '"hairgpu_formal_revision"')
+          exec(compile(historical,rel,"exec"),m.__dict__)
           assert unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromModule(m)).wasSuccessful()
       - name: Verify native final workbook layout and numeric comparison
         shell: python
