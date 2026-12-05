@@ -331,6 +331,12 @@ int wmain(int argc,wchar_t** argv) {
             auto r=auditDecisionLog(argv[2],start,stop,argc==6);
             writeNewJson(argv[3],r);return r.object.at("status").scalar=="OBSERVED"?0:2;
         }
+        if(argc==6&&std::wstring_view(argv[1])==L"--verify-development-host"){
+            verifyDevelopmentHost(argv[2],argv[3],argv[4],utf8(argv[5]));return 0;
+        }
+        if(argc==4&&std::wstring_view(argv[1])==L"--check-development-ready"){
+            std::cout<<dumpJson(checkDevelopmentReady(argv[2],argv[3]))<<"\n";return 0;
+        }
         if(argc>=2&&std::wstring_view(argv[1])==L"--capture-development-matrix"){
             if(argc!=5)throw std::runtime_error("capture-development-matrix expects REPO SESSION GIT_EXE");
             captureDevelopmentMatrix(argv[2],argv[3],argv[4]);return 0;

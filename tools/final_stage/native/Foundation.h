@@ -64,6 +64,8 @@ struct PrepareSpec {
     std::string expectedCommit;
 };
 void prepareDevelopment(const PrepareSpec& spec);
+void verifyDevelopmentHost(const fs::path& repo,const fs::path& session,const fs::path& nvidia,const std::string& phase);
+Json checkDevelopmentReady(const fs::path& repo,const fs::path& session);
 Json qualificationPlan();
 void preparationSelfTest();
 void freezeFormalAsset(const fs::path& model,const fs::path& destination,const fs::path& viewer,const fs::path& repo,const fs::path& git,const std::string& operatorName,bool refreeze,const std::vector<fs::path>& manual);

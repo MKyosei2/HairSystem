@@ -1,0 +1,33 @@
+# Local native admission checks. Historical Python regression remains in CI.
+[CmdletBinding()]
+param([Parameter(Mandatory=$true)][string]$Repo,[switch]$NoBuild)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+$Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
+if(-not $NoBuild){& (Join-Path $PSScriptRoot 'Build-NativeExperimentForTests.ps1') -Repo $Repo}
+$exe=Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+if(-not [IO.File]::Exists($exe)){throw 'Native experiment executable missing.'}
+& $exe --self-test | Out-Host
+if($LASTEXITCODE -ne 0){throw 'Native self-test failed.'}
+& $exe --source-contract-tests $Repo | Out-Host
+if($LASTEXITCODE -ne 0){throw 'Native source contract failed.'}
+foreach($revision in @('7030','7031','7032')){
+    $path=Join-Path $Repo ("docs\experiments\NOVELTY01_FORMAL_CONTRACT_{0}.json" -f $revision)
+    $contract=Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    $d=$contract.comparisonDesign
+    $b=$d.runBudget
+    if($b.formalTotalRuns -ne 90 -or $b.expectedRunsPerMethod -ne 45 -or $d.formalSmokeIncluded -ne $false -or $d.qualificationRequiredForFormalEvidence -ne $false){throw "Invalid 90-run design: $revision"}
+    foreach($item in @(@('pilot',10),@('formal',36),@('performance',36),@('determinism',4),@('soak',4))){
+        if($b.profileRunCounts.($item[0]) -ne $item[1]){throw "Invalid profile budget: $revision"}
+    }
+    $w=$contract.fixedWorkload
+    if($w.displayStrandCount -ne 100000 -or $w.guideStrandCount -ne 4000 -or $w.followersPerGuide -ne 24 -or $w.particlesPerStrand -ne 128 -or $w.solverIterations -ne 6 -or $w.groupsPerBlock -ne 32 -or $w.renderWidth -ne 1920 -or $w.renderHeight -ne 1080 -or $w.vsync -ne $false){throw "Invalid fixed workload: $revision"}
+    $p=$contract.resultPolicy
+    if($p.performanceThresholdMissIsFatal -ne $false -or $p.qualityThresholdMissIsFatal -ne $false -or $p.hardwareThermalOrClockThresholdMissIsFatal -ne $false -or $p.determinismMismatchIsFatal -ne $false -or $p.recordNonFatalOutcomes -ne $true){throw "Invalid result policy: $revision"}
+    if($revision -ne '7030'){
+        $g=$contract.formalWindowGuard
+        if($g.viewerExit92RemainsFatal -ne $true -or $g.autoRecoverAfterActualResize -ne $false -or $g.guardFailureExitCode -ne 96 -or $g.expectedGuardRecords -ne 90){throw "Invalid window guard: $revision"}
+        if($revision -eq '7032' -and ($g.normalShutdownWindowGraceSeconds -ne 2 -or $g.revision -ne 'fixed-client-window-guard-v2')){throw 'Invalid 70.32 shutdown policy.'}
+    }
+}
+Write-Host 'NATIVE_PREPARATION_CONTRACTS_PASS (local native admission, not formal GPU evidence)'

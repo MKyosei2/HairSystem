@@ -325,6 +325,18 @@ void formalAssetSelfTest(){
         bool rejected=false;try{(void)formalManifestBytes(root);}catch(...){rejected=true;}need(rejected,"Formal asset corruption accepted");
     }catch(...){std::error_code ec;fs::remove_all(root,ec);throw;}fs::remove_all(root);
 }
+void verifyDevelopmentHost(const fs::path& repoInput,const fs::path& sessionInput,const fs::path& nvidia,const std::string& phase){
+    need(phase=="qualification"||phase=="matrix","Invalid admission phase");
+    const auto repo=fs::canonical(repoInput),session=fs::canonical(sessionInput);
+    need(nvidia.is_absolute()&&fs::is_regular_file(nvidia),"Explicit NVIDIA executable required");
+    auto prep=load(session/L"preparation_result.json"),original=load(session/L"host_admission.json");
+    equal(prep,"status",Json::string("DEVELOPMENT_ASSET_READY"));equal(prep,"formalEvidence",Json::boolean(false));equal(original,"status",Json::string("PASS"));
+    auto dir=session/(L"host_admission_"+wide(phase));need(fs::create_directory(dir),"Host admission already exists; preserve evidence");
+    PrepareSpec p;p.repo=repo;p.nvidia=nvidia;
+    auto observed=hostAdmission(p,dir);
+    for(auto k:{"gpu","vramMiB","gpuDriver","physicalCpuCores","displayResolution","acPower","powerPlan"})equal(observed,k,field(original,k));
+    writeNewJson(dir/L"phase_admission.json",Json::record({{"phase",Json::string(phase)},{"status",Json::string("PASS")},{"formalEvidence",Json::boolean(false)},{"hostEvidenceSha256",Json::string(sha256File(dir/L"host_admission.json"))},{"preparationSha256",Json::string(sha256File(session/L"preparation_result.json"))}}));
+}
 void prepareDevelopment(const PrepareSpec& raw){
     auto p=raw;p.repo=fs::canonical(p.repo);p.outputRoot=fs::absolute(p.outputRoot);
     for(const auto& exe:{p.git,p.msbuild,p.nvidia,p.powershell})need(exe.is_absolute()&&fs::is_regular_file(exe),"Explicit absolute tool path required");

@@ -312,6 +312,31 @@ void validateDevelopmentQualification(const fs::path& repo,const fs::path& sessi
         need(str(guard,"status")=="PASS"&&str(guard,"nativeExitCode")=="0"&&str(guard,"effectiveExitCode")=="0"&&str(guard,"referenceRevision")=="fixed-client-window-guard-v2"&&get(guard,"violations").array.empty(),"Qualification window guard failed");
     }
 }
+Json checkDevelopmentReady(const fs::path& repoInput,const fs::path& sessionInput){
+    auto repo=fs::canonical(repoInput),session=fs::canonical(sessionInput);
+    auto p=read(session/L"preparation_result.json"),identity=read(session/L"session.json");
+    need(str(p,"status")=="DEVELOPMENT_ASSET_READY"&&str(p,"formalEvidence")=="false"&&str(identity,"formalEvidence")=="false","Prepared development session required");
+    equal(get(p,"commit"),get(identity,"commit"),"session commit");
+    equal(get(p,"sessionId"),get(identity,"sessionId"),"session id");
+    auto verify=[&](const fs::path& file,const char* hash){need(fs::is_regular_file(file)&&sha256File(file)==str(p,hash),std::string("Prepared file changed: ")+hash);};
+    auto viewer=repo/L"bin/Release/HairSystem/HairSystem.exe";
+    verify(viewer,"viewerSha256");verify(session/L"viewer_signature.json","viewerSignatureEvidenceSha256");
+    auto signature=verifyViewerSignature(viewer,str(p,"viewerSignatureThumbprint"));equal(get(signature,"viewerSha256"),get(p,"viewerSha256"),"signed viewer");
+    verify(repo/L"docs/experiments/NOVELTY01_FORMAL_CONTRACT_7032.json","contractSha256");
+    verify(repo/L"docs/sample_assets/final_runtime_suite_template.json","templateSha256");
+    verify(repo/L"docs/sample_assets/novelty01_frozen_parameters.json","frozenParametersSha256");
+    verify(repo/L"benchmarks/novelty01/hardware_profiles.json","hardwareProfilesSha256");
+    need(shaderTreeSha256(repo)==str(p,"shaderBundleSha256"),"Shader tree changed");
+    auto asset=session/L"development_asset";verify(asset/L"development_asset_manifest.json","assetManifestSha256");
+    auto manifest=read(asset/L"development_asset_manifest.json");
+    for(auto keys:{std::pair<const char*,const char*>{"sourceAssetPath","sourceAssetSha256"},{"generatedTopologyPath","generatedTopologySha256"},{"generatorSettingsPath","generatorSettingsSha256"}}){
+        auto member=fs::canonical(asset/wide(str(manifest,keys.first)));
+        need(inside(member,asset)&&sha256File(member)==str(manifest,keys.second),"Frozen member changed");
+    }
+    validateDevelopmentQualification(repo,session);
+    auto q=read(session/L"development_qualification_capture/result.json");
+    return Json::record({{"schema",Json::string("hairsystem-cpp-development-readiness-v1")},{"status",Json::string("DEVELOPMENT_READY_FOR_DIAGNOSTIC_MATRIX")},{"formalEvidence",Json::boolean(false)},{"commit",get(p,"commit")},{"sessionId",get(p,"sessionId")},{"preparationSha256",Json::string(sha256File(session/L"preparation_result.json"))},{"qualificationSha256",Json::string(sha256File(session/L"development_qualification_capture/result.json"))},{"qualificationRunCount",get(q,"runCount")},{"checkedAtUtc",Json::string(utcNow())}});
+}
 void captureDevelopmentMatrix(const fs::path& repo,const fs::path& session,const fs::path& git){
     validateDevelopmentQualification(repo,session);
     auto plan=experimentRunPlan(repo,false);

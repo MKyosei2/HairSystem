@@ -88,34 +88,9 @@ function Replace-RegexOnce {
     return $regex.Replace($Text, $evaluator, 1)
 }
 
-function Invoke-7030PythonContractChecks {
-    & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo
-    . (Join-Path $Repo "tools\final_stage\Resolve-LegacyPython.ps1")
-    $resolvedPython = Resolve-HairSystemLegacyPython
-    $filePath = $resolvedPython.FilePath
-    $prefix = @($resolvedPython.Prefix)
-
-    foreach ($target in @($Matrix7030, $Test7030)) {
-        & $filePath @($prefix + @("-m", "py_compile", $target))
-        if ($LASTEXITCODE -ne 0) {
-            throw "70.30 Python syntax check failed: $target"
-        }
-    }
-
-    & $filePath @($prefix + @(
-        "-m", "unittest", "discover",
-        "-s", (Join-Path $Repo "tests\final_stage"),
-        "-p", "test_thesis_formal_revision_contract.py",
-        "-v"
-    ))
-    if ($LASTEXITCODE -ne 0) {
-        throw "70.30 thesis contract tests failed."
-    }
-}
-
-if ($Stage -eq "Prepare" -and -not $ValidateTransformOnly) {
-    Invoke-7030PythonContractChecks
-}
+# Local preparation is checked by the native admission routine in the base runner.
+# The revision adapter and historical regression files are still required source
+# inputs, but no interpreter is started until a legacy measurement is requested.
 
 $source = Get-Content -LiteralPath $LegacyRunner -Raw -Encoding UTF8
 

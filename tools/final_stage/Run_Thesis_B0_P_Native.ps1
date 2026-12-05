@@ -1,7 +1,7 @@
 # Native migration entry point. Development evidence only, never a formal gate.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Validate','Prepare','Qualification','Matrix','Archive')][string]$Stage,
+    [Parameter(Mandatory=$true)][ValidateSet('Validate','Prepare','Qualification','CheckPrepared','Matrix','Archive','PrepareOnly','RunAll')][string]$Stage,
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedCommit,
     [string]$Repo = (Join-Path $PSScriptRoot '..\..'),
     [string]$OutputRoot = 'C:\HairSystemNativeResults',
@@ -16,11 +16,28 @@ if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major 
 $Repo = (Resolve-Path -LiteralPath $Repo).ProviderPath
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 if (-not $SessionId) {
-    if ($Stage -ne 'Validate' -and $Stage -ne 'Prepare') { throw 'Specify the prepared SessionId.' }
+    if ($Stage -notin @('Validate','Prepare','PrepareOnly','RunAll')) { throw 'Specify the prepared SessionId.' }
     $SessionId = 'NATIVE_DEV_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff')
 }
 if ($SessionId -notmatch '^[A-Za-z0-9_-]{1,100}$') { throw 'Invalid SessionId' }
 $Session = Join-Path $OutputRoot $SessionId
+# Composite entry points run the exact same independently callable stages.
+# A failed stage throws immediately; no later capture or archive is started.
+if ($Stage -in @('PrepareOnly','RunAll')) {
+    $forward = @{Repo=$Repo;OutputRoot=$OutputRoot;SessionId=$SessionId;ExpectedCommit=$ExpectedCommit}
+    if ($SigningThumbprint) {$forward.SigningThumbprint=$SigningThumbprint}
+    if ($MSBuildExe) {$forward.MSBuildExe=$MSBuildExe}
+    if ($NvidiaSmiExe) {$forward.NvidiaSmiExe=$NvidiaSmiExe}
+    & $PSCommandPath @forward -Stage Prepare
+    & $PSCommandPath @forward -Stage Qualification
+    & $PSCommandPath @forward -Stage CheckPrepared
+    if ($Stage -eq 'RunAll') {
+        & $PSCommandPath @forward -Stage Matrix
+        & $PSCommandPath @forward -Stage Archive
+    }
+    Write-Host "Native development $Stage completed: $Session (formalEvidence=false)"
+    return
+}
 function Resolve-Application([string]$Name) {
     $app = Get-Command $Name -CommandType Application -ErrorAction Stop | Select-Object -First 1
     if (-not $app -or -not [IO.File]::Exists($app.Source)) { throw "Executable not found: $Name" }
@@ -55,7 +72,7 @@ try {
     if ($Stage -in @('Validate','Prepare')) {
         $MSBuildExe = (Resolve-Path -LiteralPath $MSBuildExe).ProviderPath
         Invoke-Checked $MSBuildExe @((Join-Path $Repo 'HairSystemExperiment.vcxproj'),'/m','/t:Rebuild','/p:Configuration=Release','/p:Platform=x64')
-        Invoke-Checked $exe @('--self-test')
+        & (Join-Path $PSScriptRoot 'Test-NativePreparationContracts.ps1') -Repo $Repo -NoBuild
     } else {
         if (-not [IO.File]::Exists($exe)) { throw 'Native executable unavailable; run Validate first.' }
         $preparation = Get-Content -LiteralPath (Join-Path $Session 'preparation_result.json') -Raw | ConvertFrom-Json
@@ -63,7 +80,7 @@ try {
         $launcher = Get-Content -LiteralPath (Join-Path $Session 'native_launcher_binding.json') -Raw | ConvertFrom-Json
         if ($launcher.commit -cne $ExpectedCommit -or $launcher.executableSha256 -cne (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()) { throw 'Native executable changed after preparation.' }
     }
-    if ($Stage -in @('Prepare','Qualification')) {
+    if ($Stage -in @('Prepare','Qualification','Matrix')) {
         if (-not $NvidiaSmiExe) { $NvidiaSmiExe = Resolve-Application 'nvidia-smi.exe' }
         $NvidiaSmiExe = (Resolve-Path -LiteralPath $NvidiaSmiExe).ProviderPath
     }
@@ -83,8 +100,18 @@ try {
             [IO.File]::WriteAllText($bindingPath,($binding | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
             Write-Host "DEVELOPMENT_ASSET_READY: $Session"
         }
-        'Qualification' { Invoke-Checked $exe @('--capture-development-qualification',$Repo,$Session,$git,$NvidiaSmiExe) }
-        'Matrix' { Invoke-Checked $exe @('--capture-development-matrix',$Repo,$Session,$git) }
+        'Qualification' {
+            Invoke-Checked $exe @('--verify-development-host',$Repo,$Session,$NvidiaSmiExe,'qualification')
+            Invoke-Checked $exe @('--capture-development-qualification',$Repo,$Session,$git,$NvidiaSmiExe)
+        }
+        'CheckPrepared' {
+            Invoke-Checked $exe @('--check-development-ready',$Repo,$Session)
+        }
+        'Matrix' {
+            Invoke-Checked $exe @('--check-development-ready',$Repo,$Session)
+            Invoke-Checked $exe @('--verify-development-host',$Repo,$Session,$NvidiaSmiExe,'matrix')
+            Invoke-Checked $exe @('--capture-development-matrix',$Repo,$Session,$git)
+        }
         'Archive' {
             $tar = Resolve-Application 'tar.exe'
             Invoke-Checked $exe @('--archive-development',$Session,(Join-Path $OutputRoot ($SessionId+'_archive')),$tar)

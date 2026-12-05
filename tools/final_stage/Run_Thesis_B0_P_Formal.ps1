@@ -669,37 +669,8 @@ function Assert-CompletedStages {
 }
 
 function Invoke-StaticContractChecks {
-    & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo
-    $python = Get-PythonCommand
-    $compileTargets = @(
-        "tools/final_stage/hairgpu_novelty01_matrix.py",
-        "tests/final_stage/test_thesis_formal_experiment_contract.py"
-    )
-    foreach ($relative in $compileTargets) {
-        $path = Join-Path $Repo $relative
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-            throw "Formal source file is missing: $path"
-        }
-        Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @("-m", "py_compile", $path)) `
-            -Label "Python syntax: $relative"
-    }
-
-    Invoke-NativeChecked `
-        -FilePath $python.FilePath `
-        -Arguments (@($python.Prefix) + @(
-            "-m", "unittest", "discover",
-            "-s", (Join-Path $Repo "tests\final_stage"),
-            "-p", "test_thesis_formal_experiment_contract.py",
-            "-v"
-        )) `
-        -Label "Thesis formal source contract tests"
-
-
-
-    # Strict native source/FXC preflight runs at Asset after the native tool is built and signed.
-
+    & (Join-Path $Repo 'tools\final_stage\Test-NativePreparationContracts.ps1') -Repo $Repo
+    # The historical Python regression suite remains in CI, not in local preparation.
     Invoke-NativeChecked `
         -FilePath "git.exe" `
         -Arguments @("-C", $Repo, "diff", "--check") `
@@ -776,10 +747,9 @@ function Capture-Hardware {
     $os = Get-CimInstance Win32_OperatingSystem |
         Select-Object Caption, Version, BuildNumber, OSArchitecture, TotalVisibleMemorySize
     $powerPlan = (& powercfg.exe /getactivescheme | Out-String).Trim()
-    $python = Get-PythonCommand
-    $pythonVersion = (
-        & $python.FilePath @($python.Prefix + @("--version")) 2>&1 | Out-String
-    ).Trim()
+    # Preparation does not require an interpreter. Actual legacy measurement
+    # records its interpreter separately before the first measured case.
+    $pythonVersion = "NOT_PROBED_PREPARATION"
     $msbuild = Get-MSBuildPath
     $msbuildVersion = (& $msbuild -version -nologo | Out-String).Trim()
     $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'" |
@@ -1442,6 +1412,24 @@ function Invoke-Matrix {
     Assert-NewOutputDirectory -Path $Output
 
     $python = Get-PythonCommand
+    $versionOutput = @(& $python.FilePath @($python.Prefix + @("--version")) 2>&1)
+    if ($LASTEXITCODE -ne 0) { throw "Legacy measurement interpreter version query failed." }
+    $runtime = [ordered]@{
+        schema = "hairgpu-legacy-runtime-interpreter-v1"
+        engine = "legacy-python"
+        executable = [string]$python.FilePath
+        executableSha256 = (Get-FileHash -LiteralPath $python.FilePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        version = ($versionOutput | Out-String).Trim()
+    }
+    $runtimePath = Join-Path $Session.Directory "integrity\legacy_runtime_interpreter.json"
+    if (Test-Path -LiteralPath $runtimePath) {
+        $previous = Read-JsonFile -Path $runtimePath
+        foreach ($key in @("engine","executable","executableSha256","version")) {
+            if ([string]$previous.$key -cne [string]$runtime[$key]) { throw "Legacy measurement interpreter changed: $key" }
+        }
+    } else {
+        Write-JsonFile -Value $runtime -Path $runtimePath
+    }
     $viewer = Join-Path $Repo "bin\Release\HairSystem\HairSystem.exe"
     $matrix = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_matrix.py"
     $template = Join-Path $Repo "docs\sample_assets\final_runtime_suite_template.json"
@@ -1943,7 +1931,6 @@ switch ($Stage) {
 
         Build-FormalRelease -Session $session
 
-        $python = Get-PythonCommand
         $viewer = Join-Path $Repo "bin\Release\HairSystem\HairSystem.exe"
         $native = Assert-NativeFormalTool -Session $session
         $gitExe = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source

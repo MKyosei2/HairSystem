@@ -319,3 +319,8 @@ The 70.30/70.31/70.32 Python revision scripts are replaced by a single compatibi
 ## Native legacy case generation
 
 Cartesian case generation, special replay/soak expansion and paired counterbalanced order now invoke native planners. Case normalization, settings hashes and capture/validation remain in the legacy Python path. Native fixtures and a pinned historical oracle verify plan ordering and normalized records. Asset preparation/refreeze and startup20 no longer require a Python interpreter; configuration path resolution uses PowerShell. Pre-novelty tests are consolidated into the existing runtime test module with their cases retained. These changes do not promote development captures to formal evidence.
+
+
+## Python-independent local preparation and explicit native entry
+
+Use `Run_Thesis_B0_P_Native.ps1 -Stage PrepareOnly -ExpectedCommit <exact SHA> -SigningThumbprint <40 hex> -Repo <repo> -OutputRoot <external directory> -SessionId <id>` for native preparation, qualification and readiness validation. `-Stage CheckPrepared` rechecks frozen inputs, signature, hashes and qualification artifacts. `-Stage Matrix` rechecks readiness and current host conditions; `-Stage RunAll` runs all stages and archive. The FIXED/All scripts accept explicit `-NativeDevelopment`; they reject an unintended checkout of main from the migration branch. This path is development evidence, never formal certification. Native local preparation checks replace Python execution during legacy Prepare/Asset; actual legacy measurement still resolves and pins the interpreter separately. Historical regression remains in CI. No change makes incomplete GPU evidence valid.

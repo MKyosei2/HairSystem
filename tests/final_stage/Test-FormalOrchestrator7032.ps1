@@ -14,6 +14,18 @@ $fixed = Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Formal_7032_FIXED.ps1')
 $doc = Read-Source (Join-Path $root 'docs\experiments\NOVELTY01_FORMAL_7032_ORCHESTRATION.md')
 foreach ($token in @('$OrchestrationRevision = "70.32"','$FormalRevision = "70.31"','Run_Thesis_B0_P_Formal_7031.ps1','8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c','Get-ActivePowerSchemeGuid','powerPlanGuid','formal_window_guard_7031.json','fixed-client-window-guard-v1','viewerExit92RemainsFatal','FORMAL_COMPLETE_VALID','FinalGate did not PASS','Get-FileHash -LiteralPath $archivePath -Algorithm SHA256','Window Guard evidence: PASS','Assert-FinalEvidence','Real formal execution requires -ExpectedCommit','origin/main does not match ExpectedCommit','Local main does not match ExpectedCommit','[switch]$ValidateOnly')) { Has $source $token }
 Has $doc 'formal revision 70.31'
+foreach($entry in @($source,$fixed)){
+    Has $entry '[switch]$NativeDevelopment'
+    Has $entry 'Invoke-NativeMigrationEntry.ps1'
+    Has $entry 'Refusing automatic checkout of main.'
+}
+$nativeSource=Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Native.ps1')
+foreach($marker in @("'PrepareOnly'","'CheckPrepared'","'RunAll'","--verify-development-host","--check-development-ready","Test-NativePreparationContracts.ps1")){Has $nativeSource $marker}
+Lacks $nativeSource 'Resolve-LegacyPython'
+$prepSource=Read-Source (Join-Path $tools 'Test-NativePreparationContracts.ps1')
+Has $prepSource '--source-contract-tests'
+Has $prepSource '--self-test'
+Lacks $prepSource 'Get-PythonCommand'
 Has ($source.ToLowerInvariant()) 'localized power-plan name intentionally ignored'
 foreach ($token in @('Run_Thesis_B0_P_Formal_7032.ps1','Invoke-FormalStage -Stage "Smoke"','Invoke-FormalStage -Stage "Qualification"','[ScriptBlock]::Create','$DriverScript','$FullDriverSource',('高パフォーマンス'))) { Lacks $source $token }
 Require ($source -cnotmatch 'powerPlan\s+-notmatch\s+.*High performance') 'Localized power name check'
