@@ -61,7 +61,8 @@ void noveltySourceContracts(const fs::path& repo){
     auto bind=block(runtime,"const auto bindMode2 =","updateConstants(0u, 0u, 0u);");all(bind,{"ID3D11ShaderResourceView* srvs[12]","runtime.payloadOwners[oldPayloadIndex].srv.Get()","CSSetShaderResources(0u, 12u, srvs)"});
     auto lifecycle=block(shader,"void N01ValidatePayloadOwnersCS","void N01WritePayloadOwnersCS");
     all(lifecycle,{"const bool expectedLifecycleRetirement","core.state == N01_STATE_REPAIR","core.state == N01_STATE_INVALID","extension.lastPayloadRetireFrame = gFrameIndex;","if (!expectedLifecycleRetirement)\n            {\n                N01LifecycleCounter(\n                    N01_COUNTER_DESCRIPTOR_VIOLATION,\n                    1u);\n            }"});
-    ownerRepair(repo);
+    // The current generation-local path is distinct from the historical owner-fix package.
+    all(writer,{"extension.payloadGeneration != gPayloadGeneration","N01_FEATURE_GENERATION_LOCAL_PAYLOAD","N01NewPayloadOwners[targetPayloadIndex] = newOwner;"});
     std::cout<<"novelty01_complete_runtime_source_contracts: PASS\n";
 }
 void ownerSourceArchive(const fs::path& input,const fs::path& gitInput,const fs::path& output){
