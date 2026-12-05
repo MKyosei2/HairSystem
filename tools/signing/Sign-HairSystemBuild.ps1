@@ -7,11 +7,13 @@ param(
     [string]$StoreScope = 'CurrentUser',
     [string]$TimestampServer,
     [switch]$IncludePowershellScripts,
-    [switch]$WhatIf
+    [switch]$WhatIf,
+    [string]$EvidenceRoot = (Join-Path $env:TEMP 'HairSystemSigning')
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '..\final_stage\Invoke-HairSystemNativeProcess.ps1')
 
 function Find-SignTool {
     $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
@@ -231,6 +233,7 @@ function Wait-HairSystemPostSignExecutionReadiness {
             -ExpectedThumbprint $ExpectedThumbprint)
 
         try {
+            Write-Host "POST_SIGN_EXECUTION_PROBE attempt=$attempt executable=$Executable"
             $process = Start-Process `
                 -FilePath $Executable `
                 -ArgumentList @('--native-self-test') `
@@ -286,12 +289,16 @@ function Wait-HairSystemPostSignExecutionReadiness {
     }
 }
 
+$signingPhase = "TOOL_DISCOVERY"
+try {
 $signtool = Find-SignTool
+$signingPhase = "CERTIFICATE_VALIDATION"
 $cert = Resolve-Certificate `
     -Thumbprint $Thumbprint `
     -SubjectLike $SubjectLike `
     -StoreScope $StoreScope
 
+$signingPhase = 'FILE_DISCOVERY'
 $resolvedRoot = (Resolve-Path -LiteralPath $BuildRoot).Path
 $patterns = @('*.exe','*.dll','*.msi','*.appx','*.msix')
 $files = foreach ($pattern in $patterns) {
@@ -345,15 +352,15 @@ foreach ($file in $files) {
         continue
     }
 
+    $signingPhase = "SIGN_EXECUTION:$($file.FullName)"
     Write-Host "Signing $($file.FullName)" -ForegroundColor Cyan
-    & $signtool @args
-    if ($LASTEXITCODE -ne 0) {
-        throw "signtool failed for $($file.FullName)"
-    }
+    [void](Invoke-HairSystemNativeProcess -FilePath $signtool -Arguments $args `
+        -Label ("SignTool " + $file.Name) -EvidenceRoot $EvidenceRoot -TimeoutSeconds 300)
 
-    [void](Assert-SignatureValid `
-        -Path $file.FullName `
-        -ExpectedThumbprint $cert.Thumbprint)
+    Write-Host "SIGN_EXECUTION_COMPLETE: $($file.FullName)"
+    $signingPhase = "SIGNATURE_VALIDATION:$($file.FullName)"
+    $verified = Assert-SignatureValid -Path $file.FullName -ExpectedThumbprint $cert.Thumbprint
+    Write-Host "SIGNATURE_VALIDATED: Status=$($verified.Status) Signer=$($verified.SignerCertificate.Thumbprint)"
 }
 
 if ($IncludePowershellScripts) {
@@ -383,6 +390,7 @@ if ($IncludePowershellScripts) {
 }
 
 if (-not $WhatIf) {
+    $signingPhase = "FINAL_SIGNATURE_VALIDATION"
     foreach ($file in $files) {
         $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
         if ($signature.Status -ne 'Valid') {
@@ -395,6 +403,7 @@ if (-not $WhatIf) {
     ) | Select-Object -First 1
 
     if ($null -ne $hairSystemViewer) {
+        $signingPhase = "POST_SIGN_EXECUTION_PROBE"
         Wait-HairSystemPostSignExecutionReadiness `
             -Executable $hairSystemViewer.FullName `
             -ExpectedThumbprint $cert.Thumbprint `
@@ -405,3 +414,21 @@ if (-not $WhatIf) {
 }
 
 Write-Host 'Signing complete and signatures verified.' -ForegroundColor Green
+}
+catch {
+    $failure = $_
+    try {
+        New-Item -ItemType Directory -Path $EvidenceRoot -Force | Out-Null
+        $record = [ordered]@{
+            status = 'FAIL'; phase = $signingPhase
+            nativeErrorCode = (Get-NativeErrorCode -Exception $failure.Exception)
+            exceptionType = $failure.Exception.GetType().FullName
+            message = $failure.Exception.Message
+            detail = $failure.ToString()
+            scriptStackTrace = $failure.ScriptStackTrace
+            capturedAtUtc = [DateTime]::UtcNow.ToString('o')
+        }
+        [IO.File]::WriteAllText((Join-Path $EvidenceRoot ("signing_failure_{0}.json" -f [guid]::NewGuid().ToString('N'))),($record | ConvertTo-Json -Depth 10),(New-Object Text.UTF8Encoding($false)))
+    } catch { Write-Warning ("Signing evidence write failed: " + $_.Exception.Message) }
+    throw $failure
+}

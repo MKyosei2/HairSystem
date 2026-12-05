@@ -56,6 +56,7 @@ if (Test-Path -LiteralPath $ChcpPath -PathType Leaf) {
 
 $Repo = [IO.Path]::GetFullPath($Repo)
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
+. (Join-Path $Repo "tools\final_stage\Invoke-HairSystemNativeProcess.ps1")
 $SessionsRoot = Join-Path $OutputRoot "sessions"
 $CurrentSessionPointer = Join-Path $OutputRoot "CURRENT_SESSION.txt"
 $ExpectedRemotePattern = "MKyosei2/HairSystem"
@@ -195,32 +196,12 @@ function Invoke-NativeChecked {
         [Parameter(Mandatory = $true)][string]$FilePath,
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Arguments,
         [Parameter(Mandatory = $true)][string]$Label,
-        [string]$WorkingDirectory = ""
+        [string]$WorkingDirectory = "",
+        [int]$TimeoutSeconds = 0
     )
-
-    Write-Host ""
-    Write-Host "============================================================"
-    Write-Host "[RUN] $Label"
-    Write-Host "============================================================"
-
-    $previousLocation = Get-Location
-    $oldPreference = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    $exitCode = 999
-    try {
-        if ($WorkingDirectory) {
-            Set-Location -LiteralPath $WorkingDirectory
-        }
-        & $FilePath @Arguments 2>&1 | ForEach-Object { Write-Host $_ }
-        $exitCode = $LASTEXITCODE
-    }
-    finally {
-        Set-Location -LiteralPath $previousLocation
-        $ErrorActionPreference = $oldPreference
-    }
-    if ($exitCode -ne 0) {
-        throw "$Label failed. ExitCode=$exitCode"
-    }
+    $root = Join-Path (Join-Path $OutputRoot "process_logs") ("stage_" + $PID)
+    [void](Invoke-HairSystemNativeProcess -FilePath $FilePath -Arguments $Arguments `
+        -Label $Label -EvidenceRoot $root -WorkingDirectory $WorkingDirectory -TimeoutSeconds $TimeoutSeconds)
 }
 
 function Get-PythonCommand {
@@ -1055,8 +1036,9 @@ function Build-FormalRelease {
     $buildRoot = Join-Path $Repo "bin\Release\HairSystem"
     $viewer = Join-Path $buildRoot "HairSystem.exe"
 
-    Get-Process HairSystem -ErrorAction SilentlyContinue |
-        Stop-Process -Force -ErrorAction SilentlyContinue
+    if (@(Get-Process HairSystem -ErrorAction SilentlyContinue).Count -gt 0) {
+        throw "Close the running HairSystem before rebuilding."
+    }
 
     Remove-Item `
         -LiteralPath $buildRoot `
@@ -1086,6 +1068,14 @@ function Build-FormalRelease {
         throw "Formal viewer was not produced: $viewer"
     }
 
+    $checkpoint = Join-Path $Session.Directory "integrity\build_checkpoint.json"
+    Write-JsonFile -Path $checkpoint -Value ([ordered]@{
+        status = "BUILD_COMPLETE"
+        formalCommit = [string]$Session.Value.formalCommit
+        unsignedViewerSha256 = (Get-FileHash -LiteralPath $viewer -Algorithm SHA256).Hash.ToLowerInvariant()
+        capturedAtUtc = [DateTime]::UtcNow.ToString("o")
+    })
+
     # Remove Mark-of-the-Web if it somehow propagated into copied build inputs.
     # This does not bypass App Control; the executable still must be validly
     # signed and must pass the actual execution-policy probe below.
@@ -1098,18 +1088,23 @@ function Build-FormalRelease {
             Unblock-File -LiteralPath $_.FullName -ErrorAction SilentlyContinue
         }
 
+    $signPhase = "SIGN_EXECUTION"
+    try {
     Invoke-NativeChecked `
         -FilePath "powershell.exe" `
         -Arguments @(
             "-NoProfile",
+            "-NonInteractive",
             "-ExecutionPolicy", "Bypass",
             "-File", $signing.SignScript,
             "-BuildRoot", $buildRoot,
             "-Thumbprint", $signing.Certificate.Thumbprint,
-            "-StoreScope", $SigningStoreScope
+            "-StoreScope", $SigningStoreScope,
+            "-EvidenceRoot", (Join-Path $Session.Directory "integrity\signing_processes")
         ) `
-        -Label "Authenticode sign formal Release output"
+        -Label "Authenticode sign formal Release output" -TimeoutSeconds 900
 
+    $signPhase = "SIGNATURE_VALIDATION"
     $viewerSignature = Get-AuthenticodeSignature -LiteralPath $viewer
     if ($viewerSignature.Status -ne "Valid") {
         throw "Formal Viewer signature is not Valid after signing. Status=$($viewerSignature.Status) Message=$($viewerSignature.StatusMessage)"
@@ -1131,17 +1126,36 @@ function Build-FormalRelease {
     # These are real CreateProcess probes. A valid Authenticode signature alone
     # is not sufficient: the machine's App Control policy must actually permit
     # HairSystem.exe to start.
+    $signPhase = "NATIVE_EXECUTION_PROBE"
     Invoke-ViewerExecutionPolicyProbe `
         -Viewer $viewer `
         -Arguments @("--native-self-test") `
         -Label "signed Viewer native self-test / App Control probe" `
         -Session $Session
 
+    $signPhase = "SHADER_EXECUTION_PROBE"
     Invoke-ViewerExecutionPolicyProbe `
         -Viewer $viewer `
         -Arguments @("--shader-self-test") `
         -Label "signed Viewer shader self-test / App Control probe" `
         -Session $Session
+
+    }
+    catch {
+        $failure = $_
+        try {
+            $observed = Get-AuthenticodeSignature -LiteralPath $viewer
+            Write-JsonFile -Path (Join-Path $Session.Directory "integrity\build_signing_failure.json") -Value ([ordered]@{
+                status = "FAIL"; phase = $signPhase; message = $failure.Exception.Message
+                exceptionType = $failure.Exception.GetType().FullName; scriptStackTrace = $failure.ScriptStackTrace
+                observedSignatureStatus = [string]$observed.Status
+                observedSignatureMessage = $observed.StatusMessage
+                observedViewerSha256 = (Get-FileHash -LiteralPath $viewer -Algorithm SHA256).Hash.ToLowerInvariant()
+                capturedAtUtc = [DateTime]::UtcNow.ToString("o")
+            })
+        } catch { Write-Warning ("Could not record build/signing failure: " + $_.Exception.Message) }
+        throw $failure
+    }
 
     # Hash only AFTER the final signed bytes and policy probes are complete.
     $viewerHash = (

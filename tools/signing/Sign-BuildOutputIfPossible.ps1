@@ -8,6 +8,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '..\final_stage\Invoke-HairSystemNativeProcess.ps1')
 
 function Find-SignTool {
     $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
@@ -62,9 +63,16 @@ try {
 
     foreach ($file in $files) {
         Write-Host "Auto-signing $($file.FullName)" -ForegroundColor Cyan
-        & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint /s My $file.FullName | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "signtool failed for $($file.FullName). Continuing without failing the build." -ForegroundColor DarkYellow
+        $signArgs = @('sign','/fd','SHA256','/sha1',$cert.Thumbprint,'/s','My')
+        if ($StoreScope -eq 'LocalMachine') { $signArgs += '/sm' }
+        $signArgs += $file.FullName
+        try {
+            [void](Invoke-HairSystemNativeProcess -FilePath $signtool -Arguments $signArgs `
+                -Label ("Auto-sign " + $file.Name) -EvidenceRoot (Join-Path $env:TEMP 'HairSystemAutoSigning') -TimeoutSeconds 300)
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($signature.Status -ne 'Valid') { throw "Signature status=$($signature.Status)" }
+        } catch {
+            Write-Warning ("Optional auto-sign failed for " + $file.FullName + ": " + $_.Exception.Message)
         }
     }
 }

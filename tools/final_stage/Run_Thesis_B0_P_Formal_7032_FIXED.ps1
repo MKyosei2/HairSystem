@@ -40,6 +40,7 @@ $Repetitions = 1
 
 $Repo = [IO.Path]::GetFullPath($Repo)
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
+. (Join-Path $Repo "tools\final_stage\Invoke-HairSystemNativeProcess.ps1")
 $StageRunner = Join-Path $Repo "tools\final_stage\Run_Thesis_B0_P_Formal_7032.ps1"
 $PowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
 
@@ -119,13 +120,8 @@ function Invoke-NativeChecked {
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Arguments,
         [Parameter(Mandatory = $true)][string]$Label
     )
-    Write-Section -Title "[RUN] $Label"
-    & $FilePath @Arguments
-    $code = $LASTEXITCODE
-    if ($code -ne 0) {
-        throw "$Label failed. ExitCode=$code"
-    }
-    Write-Host "[PASS] $Label" -ForegroundColor Green
+    [void](Invoke-HairSystemNativeProcess -FilePath $FilePath -Arguments $Arguments `
+        -Label $Label -EvidenceRoot (Join-Path $OutputRoot "orchestrator_processes"))
 }
 
 function Get-ActivePowerSchemeGuid {
@@ -274,24 +270,13 @@ function Invoke-FormalStage {
     param([Parameter(Mandatory = $true)][string]$Stage)
 
     Write-Section -Title "FORMAL 70.32 STAGE: $Stage"
-    & $PowerShellExe `
-        -NoProfile `
-        -ExecutionPolicy Bypass `
-        -File $StageRunner `
-        -Stage $Stage `
-        -Repo $Repo `
-        -OutputRoot $OutputRoot `
-        -SessionId $SessionId `
-        -Operator $Operator `
-        -Seeds $Seeds `
-        -Repetitions $Repetitions `
-        -SigningSubjectLike $SigningSubjectLike `
-        -SigningStoreScope $SigningStoreScope
-
-    $code = $LASTEXITCODE
-    if ($code -ne 0) {
-        throw "FORMAL 70.32 STAGE FAILED: $Stage ExitCode=$code"
-    }
+    Invoke-NativeChecked -FilePath $PowerShellExe -Label ("Formal stage " + $Stage) -Arguments @(
+        "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-File", $StageRunner, "-Stage", $Stage, "-Repo", $Repo,
+        "-OutputRoot", $OutputRoot, "-SessionId", $SessionId, "-Operator", $Operator,
+        "-Seeds", $Seeds, "-Repetitions", $Repetitions,
+        "-SigningSubjectLike", $SigningSubjectLike, "-SigningStoreScope", $SigningStoreScope
+    )
 
     $session = Read-JsonFile -Path (Join-Path $SessionDirectory "formal_session.json")
     if ($Stage -ne "Qualification" -and @($session.completedStages) -notcontains $Stage) {
