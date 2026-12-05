@@ -25,6 +25,10 @@ jobs:
           $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
           & $exe --self-test
           if ($LASTEXITCODE -ne 0) { throw "Foundation self-test failed: $LASTEXITCODE" }
+      - name: Verify 70.32 orchestrator and native process helper
+        shell: powershell
+        run: |
+          & .\tests\final_stage\Test-FormalOrchestrator7032.ps1
       - name: Verify nonformal session creation and overwrite refusal
         if: github.ref == 'refs/heads/cpp-experiment-migration'
         shell: powershell

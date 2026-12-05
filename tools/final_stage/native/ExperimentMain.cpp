@@ -119,6 +119,12 @@ int wmain(int argc,wchar_t** argv) {
             std::wstring exe(32768,L'\0');DWORD n=GetModuleFileNameW(nullptr,exe.data(),static_cast<DWORD>(exe.size()));
             if(!n||n>=exe.size())throw std::runtime_error("Cannot locate current executable");exe.resize(n);selfTest(exe);return 0;
         }
+        if(argc>=3&&std::wstring_view(argv[1])==L"--test-child-process"){
+            auto mode=std::wstring_view(argv[2]);if(mode!=L"ok"&&mode!=L"fail"&&mode!=L"timeout")throw std::runtime_error("Unknown child fixture mode");
+            std::vector<Json> args;for(int i=3;i<argc;++i)args.push_back(Json::string(utf8(argv[i])));
+            std::cout<<dumpJson(Json::list(std::move(args)))<<std::flush;std::cerr<<"warning on stderr"<<std::flush;
+            if(mode==L"timeout")Sleep(30000);return mode==L"fail"?9:0;
+        }
         if(argc>=2&&std::wstring_view(argv[1])==L"--test-child-echo"){
             std::vector<Json> args;for(int i=2;i<argc;++i)args.push_back(Json::string(utf8(argv[i])));
             std::cout<<dumpJson(Json::list(std::move(args)))<<"\n";std::cerr<<"child-stderr\n";return 0;

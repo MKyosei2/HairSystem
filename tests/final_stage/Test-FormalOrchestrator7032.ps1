@@ -1,0 +1,162 @@
+﻿param([string]$NativeExe = "")
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).ProviderPath
+$tools = Join-Path $root 'tools\final_stage'
+if (-not $NativeExe) { $NativeExe = Join-Path $root 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe' }
+$NativeExe = (Resolve-Path -LiteralPath $NativeExe).ProviderPath
+function Read-Source([string]$p) { [IO.File]::ReadAllText($p,[Text.Encoding]::UTF8).Replace([string][char]13,'') }
+function Require([bool]$condition,[string]$message) { if (-not $condition) { throw $message } }
+function Has([string]$source,[string]$token) { Require ($source.Contains($token)) ("Missing contract: " + $token) }
+function Lacks([string]$source,[string]$token) { Require (-not $source.Contains($token)) ("Forbidden contract: " + $token) }
+$source = Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Formal_7032_All.ps1')
+$fixed = Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Formal_7032_FIXED.ps1')
+$doc = Read-Source (Join-Path $root 'docs\experiments\NOVELTY01_FORMAL_7032_ORCHESTRATION.md')
+foreach ($token in @('$OrchestrationRevision = "70.32"','$FormalRevision = "70.31"','Run_Thesis_B0_P_Formal_7031.ps1','8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c','Get-ActivePowerSchemeGuid','powerPlanGuid','formal_window_guard_7031.json','fixed-client-window-guard-v1','viewerExit92RemainsFatal','FORMAL_COMPLETE_VALID','FinalGate did not PASS','Get-FileHash -LiteralPath $archivePath -Algorithm SHA256','Window Guard evidence: PASS','Assert-FinalEvidence','Real formal execution requires -ExpectedCommit','origin/main does not match ExpectedCommit','Local main does not match ExpectedCommit','[switch]$ValidateOnly')) { Has $source $token }
+Has $doc 'formal revision 70.31'
+Has ($source.ToLowerInvariant()) 'localized power-plan name intentionally ignored'
+foreach ($token in @('Run_Thesis_B0_P_Formal_7032.ps1','Invoke-FormalStage -Stage "Smoke"','Invoke-FormalStage -Stage "Qualification"','[ScriptBlock]::Create','$DriverScript','$FullDriverSource',('高パフォーマンス'))) { Lacks $source $token }
+Require ($source -cnotmatch 'powerPlan\s+-notmatch\s+.*High performance') 'Localized power name check'
+Require ($source -cmatch 'ExpectedCommit.*40-character') 'Commit validation missing'
+$last = -1
+foreach ($stage in @('Prepare','Asset','Pilot','Quality','Performance','Determinism','Soak','Report','VerifyBranches','FinalGate','Archive')) {
+    $token = 'Invoke-FormalStage -Stage "'+$stage+'"'
+    Require ([regex]::Matches($source,[regex]::Escape($token)).Count -eq 1) ('Stage multiplicity: '+$stage)
+    $position = $source.IndexOf($token,[StringComparison]::Ordinal)
+    Require ($position -gt $last) ('Stage order: '+$stage)
+    $last = $position
+}
+foreach ($n in @(0,10,46,82,86,90)) { Has $source ("Assert-WindowGuardCount -ExpectedCount "+$n) }
+$v = $source.IndexOf('if ($ValidateOnly)')
+$h = $source.IndexOf(('Assert-FormalHostPreflight'+[char]10),$v)
+Require ($v -ge 0 -and $h -gt $v) 'ValidateOnly order'
+$block = $source.Substring($v,$h-$v)
+Has $block '-ValidateTransformOnly'
+Has $block '70.32 orchestrator parser/runtime validation: PASS'
+foreach ($token in @('$raw = @(& $exe "--query-gpu=$Query" "--format=csv,noheader,nounits" 2>&1)','$code = $LASTEXITCODE','[switch]$PrepareOnly','[switch]$ResumePrepared','Invoke-FormalStage -Stage "Qualification"','READY_FOR_FORMAL','Prepare,Asset','qualificationSha256','medianLimitPercent = 5; peakLimitPercent = 20','formalEvidence = $false')) { Has $fixed $token }
+Require ($fixed -cnotmatch 'nvidiaSmi\.Source[^\n]*Select-Object -First') 'Unsafe NVIDIA executable extraction'
+$b = $fixed.IndexOf('if ($PrepareOnly) {')
+$p = $fixed.IndexOf('Invoke-FormalStage -Stage "Pilot"',$b)
+Require ($b -ge 0 -and $p -gt $b) 'Preparation boundary'
+Has ($fixed.Substring($b,$p-$b)) 'return'
+Has $fixed ('Assert-IdleMeasurementHost -Label "qualification"'+[char]10+'    Invoke-FormalStage -Stage "Qualification"')
+Has $fixed ('Assert-IdleMeasurementHost -Label "formal"'+[char]10+'Invoke-FormalStage -Stage "Pilot"')
+Lacks $source ('[IO.File]::WriteAllText('+[char]10+'        $Driver')
+$temp = Join-Path ([IO.Path]::GetTempPath()) ('hair process '+[guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($temp)
+try {
+    $fixture = Join-Path $temp 'fake-nvidia.cmd'
+    [IO.File]::WriteAllText($fixture,@'
+@echo off
+if "%HAIRGPU_TEST_GPU_MODE%"=="fail" (
+ echo synthetic failure 1>&2
+ exit /b 9
+)
+if "%HAIRGPU_TEST_GPU_MODE%"=="empty" exit /b 0
+echo NVIDIA GeForce RTX 4070 Ti SUPER, 16376
+echo second row, 1024
+exit /b 0
+'@,[Text.Encoding]::ASCII)
+    $env:HAIRGPU_TEST_GPU_CMD = $fixture
+    $queryScript = @'
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$tokens = $null
+$errors = $null
+# Match the actual 70.30 loader: explicit UTF-8, independent of the
+# Windows ANSI code page (the legacy runner contains Japanese text).
+$source = [IO.File]::ReadAllText($env:HAIRGPU_TEST_RUNNER, [Text.Encoding]::UTF8)
+$ast = [System.Management.Automation.Language.Parser]::ParseInput(
+    $source, [ref]$tokens, [ref]$errors)
+if (@($errors).Count -ne 0) {
+    throw ("Parser failed: " + (($errors | ForEach-Object { $_.Message }) -join ' | '))
+}
+$func = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Get-NvidiaQueryRows'
+}, $true)
+if ($null -eq $func) { throw 'Native query function missing' }
+. ([scriptblock]::Create($func.Extent.Text))
+function Get-Command {
+    param([string]$Name)
+    if ($Name -ne 'nvidia-smi.exe') { throw 'Unexpected command lookup' }
+    [pscustomobject]@{ Source = $env:HAIRGPU_TEST_GPU_CMD }
+}
+function Start-Sleep { param([int]$Seconds) }
+$env:HAIRGPU_TEST_GPU_MODE = 'ok'
+$rows = @(Get-NvidiaQueryRows -Query 'name,memory.total')
+if ($rows.Count -ne 2 -or $rows[0] -ne 'NVIDIA GeForce RTX 4070 Ti SUPER, 16376') {
+    throw 'Native output was not completely drained'
+}
+foreach ($mode in @('fail','empty')) {
+    $env:HAIRGPU_TEST_GPU_MODE = $mode
+    $caught = $false
+    try { $null = @(Get-NvidiaQueryRows -Query 'name,memory.total') }
+    catch {
+        if ($_.Exception.Message -notmatch 'query failed after 3 attempts') { throw }
+        if ($mode -eq 'fail' -and $_.Exception.Message -notmatch 'ExitCode=9') { throw }
+        $caught = $true
+    }
+    if (-not $caught) { throw "Invalid native result accepted: $mode" }
+}
+Write-Output 'NATIVE_QUERY_TEST_PASS'
+
+'@
+    foreach ($name in @('Run_Thesis_B0_P_Formal_7032_FIXED.ps1','Run_Thesis_B0_P_Formal.ps1','Run_Thesis_B0_P_Formal_7032_All.ps1')) {
+        $env:HAIRGPU_TEST_RUNNER = Join-Path $tools $name
+        & ([scriptblock]::Create($queryScript))
+    }
+    $env:HAIRGPU_TEST_NATIVE_HELPER = Join-Path $tools 'Invoke-HairSystemNativeProcess.ps1'
+    $env:HAIRGPU_TEST_NATIVE_EXE = $NativeExe
+    $env:HAIRGPU_TEST_NATIVE_ROOT = Join-Path $temp 'evidence'
+    $processScript = @'
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+. $env:HAIRGPU_TEST_NATIVE_HELPER
+foreach ($mode in @('ok','fail','timeout','missing')) {
+    $exe = $env:HAIRGPU_TEST_NATIVE_EXE
+    $timeout = 10
+    if ($mode -eq 'timeout') { $timeout = 1 }
+    if ($mode -eq 'missing') { $exe = 'missing-hairgpu-native-fixture.exe' }
+    $caught = $false
+    try {
+        $r = Invoke-HairSystemNativeProcess -FilePath $exe -Label $mode -EvidenceRoot $env:HAIRGPU_TEST_NATIVE_ROOT -TimeoutSeconds $timeout -Arguments @(
+            '--test-child-process', $mode, 'space here', 'quote"here', 'ends\', '')
+        if ($r.exitCode -ne 0) { throw 'wrong success result' }
+    }
+    catch {
+        if ($mode -eq 'ok') { throw }
+        $caught = $true
+        if ($mode -eq 'fail' -and $_.Exception.Message -notmatch 'ExitCode=9') { throw }
+    }
+    if ($mode -ne 'ok' -and -not $caught) { throw "Invalid success: $mode" }
+}
+
+'@
+    & ([scriptblock]::Create($processScript))
+    $records = @{}
+    foreach ($file in Get-ChildItem -LiteralPath $env:HAIRGPU_TEST_NATIVE_ROOT -Filter process.json -Recurse) {
+        $record = (Read-Source $file.FullName) | ConvertFrom-Json
+        $records[$record.label] = $record
+    }
+    Require ($records.Count -eq 4) 'Native process evidence count'
+    foreach ($mode in @('ok','fail')) {
+        $item = $records[$mode]
+        $expectedCode = if ($mode -eq 'ok') { 0 } else { 9 }
+        $expectedStatus = if ($mode -eq 'ok') { 'PASS' } else { 'FAIL' }
+        Require ($item.status -eq $expectedStatus -and $item.exitCode -eq $expectedCode) 'Native process result'
+        $argsRead = @(ConvertFrom-Json (Read-Source $item.stdout))
+        $expected = @('space here','quote"here','ends\','')
+        Require ($argsRead.Count -eq 4) 'Native argument count'
+        for ($i=0;$i -lt 4;$i++) { Require ($argsRead[$i] -ceq $expected[$i]) "Native argument mismatch $i" }
+        Require ((Read-Source $item.stderr) -ceq 'warning on stderr') 'Native stderr bytes'
+    }
+    Require ($records.timeout.timedOut -and $records.timeout.status -eq 'FAIL') 'Timeout accepted'
+    Require ($records.missing.status -eq 'FAIL' -and $null -eq $records.missing.exitCode) 'Missing executable accepted'
+    Write-Host 'FORMAL_ORCHESTRATOR_7032_CONTRACT: PASS'
+} finally {
+    Remove-Item -LiteralPath $temp -Recurse -Force
+}
