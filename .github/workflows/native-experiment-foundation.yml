@@ -283,3 +283,11 @@ jobs:
           sys.modules[m.__name__]=m
           exec(compile(subprocess.check_output(["git","show","fe48c7171225f6bef5c5a1789e653e7c1338e429:"+rel]),rel,"exec"),m.__dict__)
           assert unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromModule(m)).wasSuccessful()
+      - name: Verify Viewer and native reporter build integration
+        shell: powershell
+        run: |
+          & msbuild.exe HairSystem.sln /m /p:Configuration=Release /p:Platform=x64 /p:HairGpuFormalBuild=true /p:HairGpuStep0ProfileEnabled=false
+          if ($LASTEXITCODE -ne 0) { throw "Viewer build failed" }
+          foreach ($file in @('bin/Release/HairSystem/HairSystem.exe','bin/Release/HairSystemExperiment/HairSystemExperiment.exe')) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
+          }
