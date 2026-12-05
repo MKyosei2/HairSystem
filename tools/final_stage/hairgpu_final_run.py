@@ -602,6 +602,20 @@ def _resolve_bundle_member(manifest_path: Path, value: Any) -> tuple[Path | None
     return resolved, None
 
 
+def exploratory_native(operation, payload):
+    # Lazy import avoids a circular dependency during legacy runner startup.
+    from hairgpu_final_evidence import _native_json
+    return _native_json("--exploratory-asset", operation, payload)
+
+
+def validate_generation(g):
+    return exploratory_native("validate", g)
+
+
+def expected_settings(g):
+    return exploratory_native("settings", g)
+
+
 def validate_asset_manifest(
     path: Path,
     repo_root: Path,
@@ -621,7 +635,6 @@ def validate_asset_manifest(
         "groupsPerBlock": 32,
     }
     if exploratory_generation is not None:
-        from hairgpu_exploratory_asset import validate_generation, expected_settings
         expected_generation = validate_generation(exploratory_generation)
         if len(manifest.get("bundleFiles", [])) != 3:
             problems.append(issue("E_EXPLORATORY_BUNDLE","Three hashed members required."))
@@ -748,7 +761,6 @@ def validate_frozen_asset_with_viewer(
         manifest = read_json(manifest_path)
         command = [str(viewer_exe), "--validate-frozen-source", str(manifest_path.parent.resolve())]
         if manifest.get("manifestVersion") == "sgapt-exploratory-v1":
-            from hairgpu_exploratory_asset import validate_generation
             g = validate_generation(manifest["generation"])
             command = [str(viewer_exe),"--validate-exploratory-source",str(manifest_path.parent.resolve()),
                        *[str(g[k]) for k in ("primaryGuideStrandCount","followersPerGuide","particlesPerGuide","referenceLengthMm","shape","characters")]]

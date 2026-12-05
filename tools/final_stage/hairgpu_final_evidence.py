@@ -9,6 +9,7 @@ import math
 import random
 import statistics
 import subprocess
+import tempfile
 from pathlib import Path
 
 BUDGET = 1000.0 / 60.0
@@ -33,6 +34,42 @@ GPU_PASSES = ("gpuHairMilliseconds", "gpuSimulationMilliseconds",
               "followerReconstructionGpuMilliseconds", "renderPreparationGpuMilliseconds",
               "hairDrawGpuMilliseconds", "telemetryReductionGpuMilliseconds")
 COST_COVERAGE = 0.90
+
+
+def _native_json(command, operation, payload):
+    exe = Path(__file__).resolve().parents[2] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not exe.is_file():
+        raise ValueError("Build HairSystemExperiment.vcxproj Release x64 before native analysis")
+    with tempfile.TemporaryDirectory() as temp:
+        inp = Path(temp) / "input.json"
+        inp.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        try:
+            cp = subprocess.run([str(exe), command, operation, str(inp)], capture_output=True, text=True, encoding="utf-8", timeout=3600)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(str(exc)) from exc
+        if cp.returncode:
+            raise ValueError(cp.stderr.strip() or "Native analysis failed")
+        return json.loads(cp.stdout)
+
+
+def power_summary(path, max_gap=5.0):
+    return _native_json("--extended-analysis", "power", {"path":str(path), "max_gap":max_gap})
+
+
+def fault_recovery(current, sources, submitted, detected, required=3):
+    return _native_json("--extended-analysis", "fault", dict(current=current,sources=sources,submitted=submitted,detected=detected,required=required))
+
+
+def crossover(rows, pairs):
+    return _native_json("--extended-analysis", "crossover", dict(rows=rows,pairs=pairs))
+
+
+def lod_summary(path, first, stop, stride, cycle=False):
+    return _native_json("--extended-analysis", "lod", dict(path=str(path),first=first,stop=stop,stride=stride,cycle=cycle))
+
+
+def soak_qualification(record, process, minimum_frames=108000):
+    return _native_json("--extended-analysis", "soak", dict(record=record,process=process,minimum_frames=minimum_frames))
 
 
 def _native_trajectory(*args):
@@ -175,7 +212,6 @@ def read_novelty(path, first, stop, frame_ms=None):
     if controls["fault_kind"] in (64, 128) and fault_counter is not None:
         indices = [38] if controls["fault_kind"] == 64 else [35, 36]
         fault_detected = any(fault_counter[i] > 0 for i in indices)
-    from hairgpu_extended_analysis import fault_recovery
     recovery = fault_recovery(current, sources, fault_source, fault_detected)
     # Join asynchronous counters to their actual source frame, not readback
     # delivery frame. Conditional observations are not causal interventions.
@@ -472,14 +508,12 @@ def analyze(root):
                 process = payload.get("processMemory") or {}
                 record["memory"] = {k: number(process.get(k)) for k in (
                     "peakProcessPrivateMiB", "peakDxgiLocalUsageMiB")}
-                from hairgpu_extended_analysis import power_summary, soak_qualification
                 if record["profile"] == "soak":
                     record["soak_qualification"] = soak_qualification(record, process)
                 record["board_power"] = power_summary(case_dir / (case_id + "_process_memory.jsonl"))
                 controls=case.get("n01_runtime_controls") or {}
                 lod_stride=int(controls.get("HAIRGPU_N01_RENDER_LOD_STRIDE",0))
                 if lod_stride:
-                    from hairgpu_extended_analysis import lod_summary
                     record["render_lod"]=lod_summary(case_dir/"render_lod.csv",frames["first"],frames["stop"],lod_stride,controls.get("HAIRGPU_N01_RENDER_LOD_CYCLE")=="1")
                 record["status"] = "OBSERVED"
                 key = (record["scenario"], record["seed"], record["repetition"])
@@ -572,7 +606,6 @@ def analyze(root):
     statistics_rows = [{"arm": k[0], "profile": k[1], "scenario": k[2], "control": k[3],
                         **seed_pair_stats(v)} for k, v in sorted(groups.items())]
     from hairgpu_hypothesis_gate import evaluate
-    from hairgpu_extended_analysis import crossover
     return {"schema": "sgapt-final-evidence-v2", "runs": rows, "paired_runs": pairs,
             "paired_p95_statistics": statistics_rows, "errors": errors,
             "guide_trajectory_comparisons": trajectories,

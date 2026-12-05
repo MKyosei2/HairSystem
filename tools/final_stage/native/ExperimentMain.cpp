@@ -85,6 +85,7 @@ void selfTest(const fs::path& ownExe) {
     visualSelfTest();
     reportingSelfTest();
     trajectorySelfTest();
+    extendedAnalysisSelfTest();
     bundleLockSelfTest();
     preparationSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
@@ -156,6 +157,11 @@ int wmain(int argc,wchar_t** argv) {
             }
             materializeDevelopmentInputs(argv[2],argv[3],mode==L"qualification",cycles);
             std::cout<<"DEVELOPMENT_INPUTS_MATERIALIZED (execution disabled)\n";return 0;
+        }
+        if(argc==4&&(std::wstring_view(argv[1])==L"--extended-analysis"||std::wstring_view(argv[1])==L"--exploratory-asset")){
+            auto input=parseJson(readFile(argv[3]));auto operation=utf8(argv[2]);
+            auto result=std::wstring_view(argv[1])==L"--extended-analysis"?extendedAnalysis(operation,input):exploratoryOperation(operation,input);
+            std::cout<<dumpJson(result)<<"\n";return 0;
         }
         if(argc>=2&&(std::wstring_view(argv[1])==L"--compare-trajectory"||std::wstring_view(argv[1])==L"--audit-static-classification")){
             const bool cert=std::wstring_view(argv[1])==L"--audit-static-classification";

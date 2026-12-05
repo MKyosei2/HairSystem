@@ -1223,7 +1223,8 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
             hardware_profile_contract=hardware_profile_contract,
         )
         if args.profile in {"exploratory", "exploratory-quality"}:
-            from hairgpu_exploratory_asset import validate_generation, VERSION
+            from hairgpu_final_run import validate_generation
+            VERSION = "sgapt-exploratory-v1"
             manifest = load_json(Path(template["asset_manifest"]))
             if manifest.get("manifestVersion") != VERSION:
                 raise ValueError("Exploratory profile requires separate exploratory manifest")

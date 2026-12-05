@@ -181,3 +181,10 @@ jobs:
         run: |
           python -m unittest discover -s tests/final_stage -p test_novelty01_final_evidence.py -v
           if ($LASTEXITCODE -ne 0) { throw "Trajectory bridge regression failed" }
+      - name: Verify migrated extended and exploratory analyses
+        shell: powershell
+        run: |
+          python -m unittest discover -s tests/final_stage -p test_novelty01_extended_analysis.py -v
+          if ($LASTEXITCODE -ne 0) { throw "Extended analysis regression failed" }
+          python -m unittest discover -s tests/final_stage -p test_novelty01_exploratory_asset.py -v
+          if ($LASTEXITCODE -ne 0) { throw "Exploratory analysis regression failed" }

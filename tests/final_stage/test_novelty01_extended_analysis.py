@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"tools/final_stage"))
-from hairgpu_extended_analysis import power_summary,fault_recovery,crossover,lod_summary,soak_qualification
+from hairgpu_final_evidence import power_summary,fault_recovery,crossover,lod_summary,soak_qualification
 
 class ExtendedAnalysisTests(unittest.TestCase):
     def test_power(self):

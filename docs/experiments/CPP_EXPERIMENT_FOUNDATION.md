@@ -230,3 +230,7 @@ zero exit; reports are checkpointed. It is not a substitute for an actual
 GPU startup test. The old safe runtime wrapper has been consolidated into
 its original authoritative runtime suite. The obsolete one-time environment
 patch generator is retired, since it would restore removed scripts.
+
+## Native detailed analysis and exploratory assets
+
+Power, fault recovery, crossover, LOD and sampled soak analysis now run in ExtendedAnalysis.cpp. Exploratory generation validation and native export run in ExploratoryAsset.cpp. The remaining historical Python runners use a JSON subprocess bridge; their regression tests are retained and run against the C++ implementation. This is not yet removal of the entire legacy runner or formal gate.

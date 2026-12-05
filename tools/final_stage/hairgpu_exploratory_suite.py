@@ -5,7 +5,18 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from hairgpu_exploratory_asset import export,generation,SHAPES
+from hairgpu_final_run import exploratory_native, validate_generation, expected_settings
+import shutil
+
+SHAPES = {"canonical":0,"straight":1,"wave":2,"curly":3,"fiber-patch":4}
+
+def generation(guides, followers, particles, length, shape=0, characters=1):
+    return exploratory_native("generation", [guides, followers, particles, length, shape, characters])
+
+def export(viewer, root, repo, g):
+    git = shutil.which("git")
+    if not git: raise ValueError("Git unavailable")
+    return Path(exploratory_native("export", dict(viewer=str(viewer),root=str(root),repo=str(repo),git=git,generation=g)))
 
 def plan(phase):
     if phase=="scale":
