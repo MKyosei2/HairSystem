@@ -81,6 +81,7 @@ void selfTest(const fs::path& ownExe) {
     check(native92.nativeExitCode==92&&native92.exitCode==92,"Guard must preserve native failure");
     matrixSelfTest();
     seededInputSelfTest();
+    runtimeSelfTest();
     preparationSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
@@ -152,6 +153,25 @@ int wmain(int argc,wchar_t** argv) {
             materializeDevelopmentInputs(argv[2],argv[3],mode==L"qualification",cycles);
             std::cout<<"DEVELOPMENT_INPUTS_MATERIALIZED (execution disabled)\n";return 0;
         }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--audit-telemetry"){
+            if(argc!=5)throw std::runtime_error("audit-telemetry expects CSV JSONL CASE_JSON");
+            auto result=auditDevelopmentTelemetry(argv[2],argv[3],parseJson(readFile(argv[4])));
+            std::cout<<dumpJson(result)<<"\n";
+            return result.object.at("integrityPassed").scalar=="true"?0:1;
+        }
+        if(argc==3&&std::wstring_view(argv[1])==L"--method-settings"){
+            std::cout<<dumpJson(methodSettings(utf8(argv[2])))<<"\n";return 0;
+        }
+        if(argc==3&&std::wstring_view(argv[1])==L"--shader-tree-sha256"){
+            std::cout<<shaderTreeSha256(argv[2])<<"\n";return 0;
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--run-development-case"){
+            if(argc!=8)throw std::runtime_error("run-development-case expects REPO SESSION GIT_EXE formal|qualification CYCLES RUN_KEY");
+            std::wstring_view mode=argv[5],cycle=argv[6];
+            if((mode!=L"formal"&&mode!=L"qualification")||cycle.size()!=1||cycle[0]<L'1'||cycle[0]>L'3')throw std::runtime_error("Invalid case mode/cycles");
+            runDevelopmentCase(argv[2],argv[3],argv[4],mode==L"qualification",static_cast<unsigned>(cycle[0]-L'0'),utf8(argv[7]));
+            std::cout<<"DEVELOPMENT_CASE_CAPTURED (not formal evidence)\n";return 0;
+        }
         if(argc>=2&&std::wstring_view(argv[1])==L"--matrix-plan"){
             if(argc!=4&&argc!=5)throw std::runtime_error("matrix-plan expects REPO formal|qualification [thermalCycles]");
             const std::wstring_view mode=argv[3];
@@ -178,7 +198,10 @@ int wmain(int argc,wchar_t** argv) {
                  <<"  --qualification-plan\n  --matrix-plan REPO formal|qualification [thermalCycles]\n"
                  <<"  --seeded-timeline REPO SCENARIO SEED WARMUP MEASUREMENT OUTPUT\n"
                  <<"  --materialize-inputs REPO OUTPUT formal|qualification [thermalCycles]\n"
-                 <<"Formal measurement and Qualification execution are NOT implemented yet.\n";
+                 <<"  --run-development-case REPO SESSION GIT_EXE formal|qualification CYCLES RUN_KEY\n"
+                 <<"  --audit-telemetry CSV JSONL CASE_JSON\n"
+                 <<"  --method-settings B0|P\n  --shader-tree-sha256 REPO\n"
+                 <<"Formal measurement and full Qualification are NOT implemented yet.\n";
         return argc==1?0:64;
     }catch(const std::exception& e){std::cerr<<"FOUNDATION_ERROR: "<<e.what()<<"\n";return 1;}
 }

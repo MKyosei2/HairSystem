@@ -1256,6 +1256,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
         ArgumentEquals(1, L"--validate-frozen-source") ||
         ArgumentEquals(1, L"--export-exploratory-source") ||
         ArgumentEquals(1, L"--validate-exploratory-source") ||
+        ArgumentEquals(1, L"--formal-run") ||
         ArgumentEquals(1, L"--native-self-test") ||
         ArgumentEquals(1, L"--shader-self-test");
     bool noCapture = false;

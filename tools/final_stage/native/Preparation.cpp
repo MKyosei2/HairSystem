@@ -221,6 +221,11 @@ void prepareDevelopment(const PrepareSpec& raw){
         writeNewJson(session/L"qualification_matrix_max.json",experimentRunPlan(p.repo,true,3));
         writeNewJson(session/L"formal_matrix_plan.json",experimentRunPlan(p.repo,false));
         state.object["viewerSha256"]=Json::string(viewerHash);
+        state.object["shaderBundleSha256"]=Json::string(shaderTreeSha256(p.repo));
+        state.object["contractSha256"]=Json::string(sha256File(p.repo/L"docs"/L"experiments"/L"NOVELTY01_FORMAL_CONTRACT_7032.json"));
+        state.object["templateSha256"]=Json::string(sha256File(p.repo/L"docs"/L"sample_assets"/L"final_runtime_suite_template.json"));
+        state.object["frozenParametersSha256"]=Json::string(sha256File(p.repo/L"docs"/L"sample_assets"/L"novelty01_frozen_parameters.json"));
+        state.object["hardwareProfilesSha256"]=Json::string(sha256File(p.repo/L"benchmarks"/L"novelty01"/L"hardware_profiles.json"));
         state.object["assetManifestSha256"]=Json::string(sha256File(session/L"development_asset"/L"development_asset_manifest.json"));
         state.object["status"]=Json::string("DEVELOPMENT_ASSET_READY");
     }catch(...){

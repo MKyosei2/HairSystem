@@ -110,3 +110,17 @@ jobs:
                           count += 1
           assert count == 162
           print(f"SEED_INPUT_BYTE_PARITY: {count}/162 PASS")
+      - name: Compare native method flags and shader identity with Python reference
+        shell: python
+        run: |
+          import json, pathlib, subprocess, sys
+          repo = pathlib.Path.cwd()
+          sys.path.insert(0, str(repo / "tools/final_stage"))
+          import hairgpu_final_run as legacy
+          exe = repo / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+          for method in ("B0", "P"):
+              actual = json.loads(subprocess.check_output([str(exe), "--method-settings", method]))
+              assert actual == legacy.normalize_case({"method": method})["method_settings"], method
+          actual = subprocess.check_output([str(exe), "--shader-tree-sha256", str(repo)], text=True).strip()
+          assert actual == legacy.sha256_tree([repo / "apps/dx11_viewer/shaders"], base_path=repo)
+          print("METHOD_AND_SHADER_PARITY: PASS")

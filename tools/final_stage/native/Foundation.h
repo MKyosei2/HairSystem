@@ -46,6 +46,7 @@ struct ProcessSpec {
     std::map<std::wstring,std::wstring> environment;
     bool isolateHairGpuEnvironment = false;
     bool guardWindow = false;
+    bool sampleProcess = false;
 };
 struct ProcessResult {
     std::uint32_t exitCode = 0;
@@ -70,6 +71,12 @@ void matrixSelfTest();
 Json seededTimeline(const fs::path& repo,const std::string& scenario,unsigned seed,unsigned warmup,unsigned measurement);
 void materializeDevelopmentInputs(const fs::path& repo,const fs::path& output,bool qualification,unsigned cycles);
 void seededInputSelfTest();
+Json methodSettings(const std::string& method);
+std::string shaderTreeSha256(const fs::path& repo);
+Json auditDevelopmentTelemetry(const fs::path& frames,const fs::path& jsonl,const Json& config);
+void runDevelopmentCase(const fs::path& repo,const fs::path& session,const fs::path& git,
+                        bool qualification,unsigned cycles,const std::string& runKey);
+void runtimeSelfTest();
 struct WindowGuard {
     explicit WindowGuard(std::uint32_t pid);
     // observe() is called while the process is alive; finish() only after exit.

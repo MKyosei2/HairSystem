@@ -101,3 +101,22 @@ and checks pair/repetition parity. Drafts are deliberately marked nonformal
 and non-executable; runtime controls, hardware contract binding, asset and
 shader identity, settings hashes, and telemetry validation remain required.
 Neither this command nor --seeded-timeline starts the Viewer.
+
+## Native development capture and frame audit
+
+The native CLI now accepts --run-development-case REPO SESSION GIT_EXE
+formal|qualification CYCLES RUN_KEY. This is an opt-in, single development
+capture, never a formal run. It binds the prepared asset, commit, viewer,
+shader, parameter and hardware-profile hashes; builds the case configuration
+and isolated HAIRGPU environment; launches the Viewer with window monitoring;
+samples private/working-set bytes and CPU times; checks hashes again; and
+audits raw CSV/JSONL frame evidence. The output is CAPTURED_PENDING_FULL_VALIDATION
+rather than COMPLETE. Earlier preparation manifests must be regenerated
+because they do not contain the new source hashes. Actual Viewer acceptance
+and capture on the target host have not yet been verified. GPU memory/health,
+full hardware, visual, settings, quality and decision validation, batch
+qualification/thermal execution, formal final gates and archives remain open.
+The native audit rejects missing/invalid frame fields, inconsistent case
+identity, frame gaps, and fatal states. p95 misses are recorded separately,
+not treated as frame corruption. No Python sources were removed because
+legacy paths and comparison tests still use them.

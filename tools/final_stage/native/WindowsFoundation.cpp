@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <bcrypt.h>
+#include <psapi.h>
 #include <objbase.h>
 #include <algorithm>
 #include <array>
@@ -148,6 +149,30 @@ std::string sha256File(const fs::path& path) {
     while(f){f.read(b.data(),b.size());h.add(std::string_view(b.data(),static_cast<std::size_t>(f.gcount())));}
     if(!f.eof()||f.bad())throw std::runtime_error("SHA-256 input read failed");return h.finish();
 }
+std::string shaderTreeSha256(const fs::path& repo){
+    const auto root=fs::canonical(repo);
+    const auto shaders=root/L"apps"/L"dx11_viewer"/L"shaders";
+    require(fs::is_directory(shaders)&&!fs::is_symlink(shaders),"Shader directory missing or symlink");
+    std::vector<std::pair<std::string,fs::path>> members;
+    for(const auto& item:fs::recursive_directory_iterator(shaders)){
+        require(!item.is_symlink(),"Unexpected shader symlink");
+        if(item.is_regular_file())members.emplace_back(utf8(item.path().lexically_relative(root).generic_wstring()),item.path());
+    }
+    require(!members.empty(),"Shader bundle empty");
+    auto lower=[](std::string s){for(auto& c:s)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');return s;};
+    for(const auto& p:members)for(unsigned char c:p.first)require(c<128,"Non-ASCII shader path requires parity review");
+    std::sort(members.begin(),members.end(),[&](const auto& a,const auto& b){return lower(a.first)<lower(b.first);});
+    Hash h;
+    for(std::size_t i=0;i<members.size();++i){
+        if(i)require(lower(members[i-1].first)!=lower(members[i].first),"Ambiguous shader path");
+        h.add(members[i].first);h.add(std::string_view("\0",1));
+        std::ifstream f(members[i].second,std::ios::binary);require(bool(f),"Shader read failed");
+        std::array<char,65536> buf{};
+        while(f){f.read(buf.data(),buf.size());h.add(std::string_view(buf.data(),static_cast<std::size_t>(f.gcount())));}
+        require(f.eof()&&!f.bad(),"Shader read failed");h.add(std::string_view("\0",1));
+    }
+    return h.finish();
+}
 std::wstring quoteWindowsArgument(std::wstring_view v) {
     require(v.find(L'\0')==std::wstring_view::npos,"Embedded NUL in command argument");
     std::wstring out=L"\"";std::size_t slashes=0;
@@ -239,14 +264,27 @@ ProcessResult runProcess(const ProcessSpec& spec) {
         if(ResumeThread(thread.h)==static_cast<DWORD>(-1))winFail("ResumeThread");
         DWORD wait=WAIT_TIMEOUT;
         WindowGuard guard(pi.dwProcessId);
-        if(!spec.guardWindow)wait=WaitForSingleObject(process.h,spec.timeoutMs?spec.timeoutMs:INFINITE);
+        std::vector<Json> samples;
+        if(!spec.guardWindow&&!spec.sampleProcess)wait=WaitForSingleObject(process.h,spec.timeoutMs?spec.timeoutMs:INFINITE);
         else {
             const auto start=GetTickCount64();
+            ULONGLONG nextSample=0;
             for(;;){
                 wait=WaitForSingleObject(process.h,0);
                 if(wait!=WAIT_TIMEOUT)break;
-                guard.observe();
+                if(spec.guardWindow)guard.observe();
                 const auto elapsed=GetTickCount64()-start;
+                if(spec.sampleProcess&&elapsed>=nextSample){
+                    PROCESS_MEMORY_COUNTERS_EX mem{};mem.cb=sizeof(mem);
+                    FILETIME creation{},exited{},kernel{},user{};
+                    const bool memoryOk=GetProcessMemoryInfo(process.h,reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem),sizeof(mem))!=FALSE;
+                    const bool cpuOk=GetProcessTimes(process.h,&creation,&exited,&kernel,&user)!=FALSE;
+                    auto ticks=[](FILETIME t){return (static_cast<std::uint64_t>(t.dwHighDateTime)<<32)|t.dwLowDateTime;};
+                    samples.push_back(Json::record({{"elapsedMs",Json::number(elapsed)},{"capturedAtUtc",Json::string(utcNow())},
+                        {"privateBytes",memoryOk?Json::number(mem.PrivateUsage):Json{}},{"workingSetBytes",memoryOk?Json::number(mem.WorkingSetSize):Json{}},
+                        {"cpuKernel100ns",cpuOk?Json::number(ticks(kernel)):Json{}},{"cpuUser100ns",cpuOk?Json::number(ticks(user)):Json{}}}));
+                    nextSample=elapsed+3000;
+                }
                 if(spec.timeoutMs&&elapsed>=spec.timeoutMs)break;
                 // 50 ms samples cover startup, shutdown and client-area changes.
                 // Continue until native exit to preserve authoritative native failures.
@@ -260,6 +298,10 @@ ProcessResult runProcess(const ProcessSpec& spec) {
         DWORD exitCode=0;if(!GetExitCodeProcess(process.h,&exitCode))winFail("GetExitCodeProcess");
         result.nativeExitCode=exitCode;
         result.exitCode=exitCode;haveExit=true;
+        if(spec.sampleProcess){
+            std::string lines;for(const auto& sample:samples)lines+=dumpJson(sample)+"\n";
+            writeNewFile(dir/L"development_process_samples.jsonl",lines);
+        }
         if(spec.guardWindow){
             guard.finish();
             result.guardPassed=guard.passed();
