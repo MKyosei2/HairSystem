@@ -241,3 +241,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native preflight failed" }
           $j = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
           if (-not $j.passed -or $j.compiledShaderCount -ne 55 -or $j.checklistCount -ne 47) { throw "Native preflight coverage mismatch" }
+      - name: Native branch context integration test with temporary local Git
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
+          & $exe --branch-context-self-test $git
+          if ($LASTEXITCODE -ne 0) { throw "Native branch context regression failed" }

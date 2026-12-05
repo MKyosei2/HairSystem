@@ -198,6 +198,13 @@ int wmain(int argc,wchar_t** argv) {
             auto n=[](const wchar_t* p){std::wstring s(p);if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid startup test number");auto v=std::stoull(s);if(v==0||v>3600000)throw std::runtime_error("Startup test number out of range");return static_cast<unsigned>(v);};
             return startupTest(argv[2],argv[3],n(argv[4]),n(argv[5]),n(argv[6]),n(argv[7]));
         }
+        if(argc==3&&std::wstring_view(argv[1])==L"--branch-context-self-test"){branchContextSelfTest(argv[2]);std::cout<<"BRANCH_CONTEXT_PASS\n";return 0;}
+        if(argc>=2&&std::wstring_view(argv[1])==L"--branch-context"){
+            if(argc!=8)throw std::runtime_error("branch-context expects REPO GIT CONFIG OUTPUT|- ENV_FILE named|diagnostic");
+            std::wstring_view mode=argv[7];if(mode!=L"named"&&mode!=L"diagnostic")throw std::runtime_error("Invalid branch mode");
+            auto r=materializeBranchContext(argv[2],argv[3],argv[4],std::wstring_view(argv[5])==L"-"?fs::path{}:fs::path(argv[5]),argv[6],mode==L"diagnostic");
+            std::cout<<dumpJson(r)<<"\n";return 0;
+        }
         if(argc>=2&&std::wstring_view(argv[1])==L"--preflight"){
             if(argc!=6&&argc!=7)throw std::runtime_error("preflight expects REPO OUTPUT required|optional clean|allow [TELEMETRY]");
             std::wstring_view fx=argv[4],cl=argv[5];if((fx!=L"required"&&fx!=L"optional")||(cl!=L"clean"&&cl!=L"allow"))throw std::runtime_error("Invalid preflight options");
