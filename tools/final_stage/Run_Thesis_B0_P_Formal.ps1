@@ -697,21 +697,7 @@ function Invoke-StaticContractChecks {
 
 
 
-    $preflight = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_preflight.py"
-    $preflightJson = Join-Path $env:TEMP "hairgpu_n01_prepare_preflight_$PID.json"
-    try {
-        Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $preflight,
-                "--repo", $Repo,
-                "--json", $preflightJson
-            )) `
-            -Label "Novelty01 static source preflight"
-    }
-    finally {
-        Remove-Item -LiteralPath $preflightJson -Force -ErrorAction SilentlyContinue
-    }
+    # Strict native source/FXC preflight runs at Asset after the native tool is built and signed.
 
     Invoke-NativeChecked `
         -FilePath "git.exe" `
@@ -1958,22 +1944,14 @@ switch ($Stage) {
 
         $python = Get-PythonCommand
         $viewer = Join-Path $Repo "bin\Release\HairSystem\HairSystem.exe"
-        $preflight = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_preflight.py"
         $native = Assert-NativeFormalTool -Session $session
         $gitExe = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
         $template = Join-Path $Repo "docs\sample_assets\novelty01_100k_asset_manifest.json"
         $bundle = Join-Path $session.Directory "asset"
 
         Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $preflight,
-                "--repo", $Repo,
-                "--require-fxc",
-                "--json", (
-                    Join-Path $session.Directory "integrity\novelty01_preflight.json"
-                )
-            )) `
+            -FilePath $native `
+            -Arguments @("--preflight", $Repo, (Join-Path $session.Directory "integrity\novelty01_preflight.json"), "required", "clean") `
             -Label "Novelty01 source preflight"
 
         Invoke-NativeChecked `

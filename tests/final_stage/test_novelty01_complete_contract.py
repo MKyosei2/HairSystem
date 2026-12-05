@@ -20,25 +20,10 @@ def load_module(name: str, path: Path):
 
 class Novelty01CompleteContractTests(unittest.TestCase):
     def test_preflight_contract_covers_both_shader_families(self) -> None:
-        module = load_module(
-            "n01_preflight_complete",
-            ROOT / "tools/final_stage/hairgpu_novelty01_preflight.py",
-        )
-        self.assertGreaterEqual(len(module.CHECKLIST), 47)
-        self.assertEqual(len(module.ENTRY_POINTS), 52)
-        self.assertEqual(module.ENTRY_POINTS["N01ReduceGuideDirtyRangesCS"], 8)
-        self.assertEqual(module.ENTRY_POINTS["N01BuildRootFramesCS"], 13)
-        self.assertEqual(
-            set(module.RENDER_CACHE_ENTRY_POINTS),
-            {"N01CopyGuideRenderCacheCS", "N01CopyFollowerRenderCacheCS", "N01ValidateRenderCacheCS"},
-        )
-        for obsolete in (
-            "overlay",
-            "replacement",
-            "tools/final_stage/apply_formal_asset_binding_patch.py",
-            "patches/hairgpu_final_run_formal_asset_binding.patch",
-        ):
-            self.assertIn(obsolete, module.OBSOLETE_PATHS)
+        source = (ROOT / "tools/final_stage/native/NativePreflight.cpp").read_text(encoding="utf-8")
+        for marker in ('entries.size()!=52', 'checklist.size()!=47', 'render.size()!=3', '{"N01ReduceGuideDirtyRangesCS",8}', '{"N01BuildRootFramesCS",13}', 'N01CopyGuideRenderCacheCS', 'N01CopyFollowerRenderCacheCS', 'N01ValidateRenderCacheCS', '"overlay"', '"replacement"', 'tools/final_stage/apply_formal_asset_binding_patch.py', 'patches/hairgpu_final_run_formal_asset_binding.patch'):
+            self.assertIn(marker, source)
+
 
     def test_current_main_runtime_foundation_is_preserved(self) -> None:
         source = (ROOT / "apps/dx11_viewer/src/GpuHairViewer.cpp").read_text(encoding="utf-8")

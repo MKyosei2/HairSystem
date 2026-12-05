@@ -26,7 +26,21 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import hairgpu_final_run as final_run  # type: ignore
-from hairgpu_novelty01_preflight import preflight  # type: ignore
+def preflight(root, require_fxc, telemetry, require_clean_git=False):
+    # Temporary bridge for the old matrix. The preflight itself is native.
+    import subprocess
+    exe = root / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    args = [str(exe), "--preflight", str(root), "-", "required" if require_fxc else "optional", "clean" if require_clean_git else "allow"]
+    if telemetry is not None:
+        args.append(str(telemetry))
+    cp = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", timeout=1800)
+    if cp.returncode not in (0, 1) or not cp.stdout.strip():
+        raise RuntimeError(f"Native preflight failed: {cp.stderr}")
+    result = json.loads(cp.stdout)
+    if bool(result["passed"]) != (cp.returncode == 0):
+        raise RuntimeError("Native preflight status mismatch")
+    return result
+
 
 BASELINES = ("B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8")
 ABLATIONS = tuple(f"A{i}" for i in range(1, 16))

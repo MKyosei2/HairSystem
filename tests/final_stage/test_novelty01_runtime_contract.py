@@ -120,27 +120,9 @@ class Novelty01RuntimeContractTests(unittest.TestCase):
         self.assertNotIn("git commit", source.lower())
 
     def test_preflight_records_real_git_identity(self) -> None:
-        module = load_module(
-            "n01_preflight_runtime",
-            ROOT / "tools/final_stage/hairgpu_novelty01_preflight.py",
-        )
-        self.assertEqual(
-            module.SOURCE_BASELINE_COMMIT,
-            "4f4c6210d7be40a0b5d522789d2684ade86d3de9",
-        )
-        source = (
-            ROOT / "tools/final_stage/hairgpu_novelty01_preflight.py"
-        ).read_text(encoding="utf-8")
-        for marker in (
-            "git_output",
-            "merge-base",
-            "sourceBaselineIsAncestor",
-            "worktreeDirty",
-            "--require-clean-git",
-        ):
+        source = (ROOT / "tools/final_stage/native/NativePreflight.cpp").read_text(encoding="utf-8")
+        for marker in ("4f4c6210d7be40a0b5d522789d2684ade86d3de9", "merge-base", "sourceBaselineIsAncestor", "worktreeDirty", "E_GIT_DIRTY"):
             self.assertIn(marker, source)
-        self.assertNotIn('NOVELTY_SOURCE_COMMIT = "4ad791c6', source)
-
 
 
     def test_payload_owner_lifecycle_has_no_counter_alias_or_stale_list_dependency(

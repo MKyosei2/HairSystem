@@ -78,7 +78,6 @@ jobs:
       - name: Validate Python and contract tests
         shell: pwsh
         run: |
-          python -m py_compile tools/final_stage/hairgpu_novelty01_preflight.py
           python -m py_compile tools/final_stage/hairgpu_novelty01_readiness_smoke.py
           python -m py_compile tools/final_stage/hairgpu_novelty01_matrix.py
           python -m py_compile tools/final_stage/hairgpu_final_run.py
@@ -88,11 +87,8 @@ jobs:
       - name: Validate C++ header and all Novelty01 shaders
         shell: pwsh
         run: |
-          python tools/final_stage/hairgpu_novelty01_preflight.py `
-            --repo . `
-            --require-fxc `
-            --require-clean-git `
-            --json artifacts/novelty01_preflight.json
+          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --preflight "$PWD" artifacts/novelty01_preflight.json required clean
+          if ($LASTEXITCODE -ne 0) { throw "Native preflight failed" }
 
       - name: Release x64 formal rebuild
         shell: pwsh

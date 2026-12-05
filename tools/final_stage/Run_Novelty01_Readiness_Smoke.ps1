@@ -93,7 +93,7 @@ $Repo = [IO.Path]::GetFullPath($Repo)
 $Solution = Join-Path $Repo "HairSystem.sln"
 $Viewer = Join-Path $Repo "bin\Release\HairSystem\HairSystem.exe"
 $Readiness = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_readiness_smoke.py"
-$Preflight = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_preflight.py"
+$Preflight = Join-Path $Repo "tools\final_stage\native\NativePreflight.cpp"
 $FinalRunner = Join-Path $Repo "tools\final_stage\hairgpu_final_run.py"
 $TestsDir = Join-Path $Repo "tests\final_stage"
 $Stamp = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -159,7 +159,7 @@ try {
         "apps/dx11_viewer/shaders/HairSegmentGroupAdaptivePayloadRuntime.hlsl",
         "apps/dx11_viewer/shaders/HairNovelty01RenderDirtyCache.hlsl",
         "include/hairgpu/SegmentGroupAdaptivePayload.h",
-        "tools/final_stage/hairgpu_novelty01_preflight.py",
+        "tools/final_stage/native/NativePreflight.cpp",
         "tools/final_stage/hairgpu_final_run.py",
         "tools/final_stage/hairgpu_novelty01_matrix.py",
         "tools/final_stage/hairgpu_novelty01_readiness_smoke.py",
@@ -204,7 +204,6 @@ try {
     $compileTargets = @(
         (Join-Path $Repo "tools\final_stage\hairgpu_novelty01_matrix.py"),
         $Readiness,
-        $Preflight,
         $FinalRunner,
         (Join-Path $Repo "tests\final_stage\test_novelty01_complete_contract.py"),
         (Join-Path $Repo "tests\final_stage\test_novelty01_runtime_contract.py"),
@@ -239,14 +238,9 @@ try {
             -Label "Unit tests: $pattern"
     }
 
-    Invoke-NativeChecked `
-        -FilePath $Python.FilePath `
-        -Arguments (@($Python.Prefix) + @(
-            $Preflight,
-            "--repo", $Repo,
-            "--require-fxc",
-            "--json", (Join-Path $Output "novelty01_preflight.json")
-        )) `
+    Invoke-NativeChecked -FilePath $MSBuild -Arguments @((Join-Path $Repo "HairSystemExperiment.vcxproj"), "/m", "/p:Configuration=Release", "/p:Platform=x64") -Label "Build native preflight"
+    $native = Join-Path $Repo "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+    Invoke-NativeChecked -FilePath $native -Arguments @("--preflight", $Repo, (Join-Path $Output "novelty01_preflight.json"), "required", "allow") `
         -Label "Novelty01 strict source preflight"
 
     Invoke-NativeChecked `

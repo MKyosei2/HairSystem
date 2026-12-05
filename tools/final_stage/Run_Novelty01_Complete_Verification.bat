@@ -33,14 +33,10 @@ if not errorlevel 1 (
   exit /b 6
 )
 
-python tools\final_stage\hairgpu_novelty01_preflight.py ^
-  --repo . --require-fxc ^
-  --json artifacts\novelty01_preflight.json ^
-  --fxc-json artifacts\fxc_entrypoints.json
-if errorlevel 1 exit /b 10
-
 msbuild HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
 if errorlevel 1 exit /b 11
+bin\Release\HairSystemExperiment\HairSystemExperiment.exe --preflight . artifacts\novelty01_preflight.json required allow
+if errorlevel 1 exit /b 10
 rem Fresh output only: preserve the previous estimate if it exists.
 if exist artifacts\novelty01_resource_audit.json (
   echo ERROR: Move previous resource audit JSON before generating a new estimate.
@@ -77,6 +73,6 @@ if not "!SELF_TEST_RESULT!"=="0" exit /b 15
 
 echo Novelty 01 source, FXC, resource, pytest, Release x64, and native self-test verification passed.
 echo Build evidence: artifacts\release_x64_build.log
-echo FXC evidence: artifacts\fxc_entrypoints.json
+echo FXC evidence: artifacts\novelty01_preflight.json
 echo Native evidence: artifacts\native_self_test.log
 exit /b 0

@@ -10,6 +10,8 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: microsoft/setup-msbuild@v2
       - name: Build native foundation
         shell: powershell
@@ -230,3 +232,12 @@ jobs:
           }
           & .\tools\final_stage\Run_Thesis_B0_P_Formal_7032.ps1 -Stage Asset -Repo "$PWD" -OutputRoot (Join-Path $env:RUNNER_TEMP 'NativeFormalTransform') -ValidateTransformOnly
           if ($LASTEXITCODE -ne 0) { throw "70.32 transformation regression" }
+      - name: Native strict source and all 55 shader compiler checks
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $out = Join-Path $env:RUNNER_TEMP ("native_preflight_" + [guid]::NewGuid().ToString("N") + ".json")
+          & $exe --preflight "$PWD" $out required clean
+          if ($LASTEXITCODE -ne 0) { throw "Native preflight failed" }
+          $j = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
+          if (-not $j.passed -or $j.compiledShaderCount -ne 55 -or $j.checklistCount -ne 47) { throw "Native preflight coverage mismatch" }
