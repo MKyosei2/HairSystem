@@ -144,6 +144,7 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
         need(field(audit,"integrityPassed").scalar=="true","Frame telemetry audit failed");
         auto settings=load(file(L"_settings.json")),summary=load(file(L"_summary.json"));
         need(settings.kind==Json::Kind::Object&&summary.kind==Json::Kind::Object,"Settings/summary missing");
+        validateObservedSettings(config,settings,summary,spec.environment);
         auto visual=auditVisualBmp(file(L"_visual.bmp"),config);
         writeNewJson(base/L"development_visual_audit.json",visual);
         need(field(visual,"integrityPassed").scalar=="true","Visual capture audit failed");
@@ -153,6 +154,7 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
         }
         result.object["p95ThresholdPassed"]=field(audit,"p95ThresholdPassed");
         result.object["p95FrameMilliseconds"]=field(audit,"p95FrameMilliseconds");
+        result.object["artifactIndex"]=evidenceIndex(base);
         result.object["status"]=Json::string("CAPTURED_PENDING_FULL_VALIDATION");
     }catch(...){result.object["status"]=Json::string("FAIL");try{writeNewJson(base/L"run_result.json",result);}catch(...){}throw;}
     writeNewJson(base/L"run_result.json",result);

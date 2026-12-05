@@ -1,0 +1,268 @@
+#include "Foundation.h"
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <set>
+#include <stdexcept>
+#include <tuple>
+#include <limits>
+#include <optional>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+namespace experiment {
+namespace {
+void need(bool v,const std::string& msg){if(!v)throw std::runtime_error(msg);}
+const Json& get(const Json& j,const std::string& k){need(j.kind==Json::Kind::Object&&j.object.count(k)==1,"Missing field: "+k);return j.object.at(k);}
+std::string value(const Json& j){need(j.kind==Json::Kind::String||j.kind==Json::Kind::Bool||j.kind==Json::Kind::Number,"Expected scalar");return j.scalar;}
+std::string str(const Json& j,const std::string& k){return value(get(j,k));}
+void equal(const Json& a,const Json& b,const std::string& label){need(dumpJson(a)==dumpJson(b),"Evidence mismatch: "+label);}
+Json read(const fs::path& p){return parseJson(readFile(p));}
+Json real(double x){need(std::isfinite(x),"Nonfinite report metric");char b[128];auto r=std::to_chars(b,b+sizeof(b),x,std::chars_format::general);need(r.ec==std::errc{},"Number format");return parseJson(std::string_view(b,r.ptr-b));}
+std::optional<double> number(const std::string& s){
+    double x=0;auto r=std::from_chars(s.data(),s.data()+s.size(),x,std::chars_format::general);
+    if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size()||!std::isfinite(x))return {};return x;
+}
+bool scalarEqual(const Json& a,const Json& b){
+    if(dumpJson(a)==dumpJson(b))return true;
+    if(a.kind==Json::Kind::Number&&b.kind==Json::Kind::Number){auto x=number(a.scalar),y=number(b.scalar);return x&&y&&std::abs(*x-*y)<=1e-9;}
+    return false;
+}
+bool inside(const fs::path& child,const fs::path& root){
+    auto i=child.begin();for(auto j=root.begin();j!=root.end();++j,++i)if(i==child.end()||CompareStringOrdinal(i->c_str(),-1,j->c_str(),-1,TRUE)!=CSTR_EQUAL)return false;return true;
+}
+void checkHash(const std::string& s,unsigned n){need(s.size()==n&&s.find_first_not_of("0123456789abcdefABCDEF")==std::string::npos,"Invalid identity hash");}
+constexpr double frameBudget=1000.0/60.0;
+const std::map<std::string,std::vector<std::string>> aliases={
+    {"frameMilliseconds",{"frameMilliseconds","frame_ms","frameTimeMs"}},
+    {"gpuHairMilliseconds",{"gpuHairMilliseconds","totalHairGpuMilliseconds","gpu_hair_ms"}},
+    {"vramMegabytes",{"vramMegabytes","vramMiB","dxgiLocalUsageMiB"}},
+    {"falseStaticRate",{"falseStaticRate"}},{"maxPenetrationMm",{"maxPenetrationMm"}},
+    {"nanStateCount",{"nanStateCount"}},{"infiniteStateCount",{"infiniteStateCount"}},{"fatalFailure",{"fatalFailure"}}
+};
+Json stats(const std::vector<double>& v,bool timing){
+    auto s=summarize(v,frameBudget);
+    auto j=Json::record({{"available",Json::boolean(s.count!=0)},{"count",Json::number(s.count)}});
+    if(s.count){
+        j.object["mean"]=real(s.mean);j.object["median"]=real(s.median);j.object["p95"]=real(s.p95);j.object["p99"]=real(s.p99);
+        j.object["minimum"]=real(s.minimum);j.object["maximum"]=real(s.maximum);
+        if(timing)j.object["overBudgetRate"]=real(s.overBudgetRate);
+    }return j;
+}
+bool timing(const std::string& m){return m=="frameMilliseconds"||m=="gpuHairMilliseconds";}
+std::map<std::string,Json> readMetrics(const fs::path& p){
+    auto rows=parseCsv(readFile(p));need(rows.size()>1,"Missing measurement frames");
+    std::map<std::string,std::size_t> cols;for(std::size_t i=0;i<rows[0].size();++i)need(cols.emplace(rows[0][i],i).second,"Duplicate frame header");
+    std::map<std::string,std::vector<double>> samples;
+    for(std::size_t i=1;i<rows.size();++i){
+        need(rows[i].size()==rows[0].size(),"Invalid frame width");
+        for(const auto& kv:aliases)for(const auto& name:kv.second){
+            auto col=cols.find(name);if(col==cols.end())continue;
+            auto n=number(rows[i][col->second]);if(n){samples[kv.first].push_back(*n);break;}
+        }
+    }
+    std::map<std::string,Json> out;for(const auto& kv:aliases)out[kv.first]=stats(samples[kv.first],timing(kv.first));return out;
+}
+double med(const Json& j){auto n=number(str(j,"median"));need(n.has_value(),"Invalid median");return *n;}
+void table(const fs::path& p,const std::vector<std::string>& header,const std::vector<Json>& data){
+    std::vector<std::vector<std::string>> rows{header};
+    for(const auto& j:data){std::vector<std::string> row;for(const auto& k:header){
+        auto i=j.object.find(k);row.push_back(i==j.object.end()||i->second.kind==Json::Kind::Null?"":value(i->second));
+    }rows.push_back(std::move(row));}writeNewFile(p,"\xef\xbb\xbf"+dumpCsv(rows));
+}
+std::string relpath(const fs::path& p,const fs::path& root){return utf8(p.lexically_relative(root).generic_wstring());}
+}
+void validateObservedSettings(const Json& cfg,const Json& settings,const Json& summary,const std::map<std::wstring,std::wstring>& env){
+    auto req=get(settings,"requested"),app=get(settings,"applied"),obs=get(settings,"observedFlags");
+    need(req.kind==Json::Kind::Object&&!req.object.empty(),"Requested flags missing");
+    equal(req,app,"requested/applied flags");equal(app,obs,"applied/observed flags");
+    auto method=str(cfg,"method");
+    for(auto k:{"requestedMethodCode","appliedMethodCode"})need(str(settings,k)==method,"Method route mismatch");
+    const auto& runtime=get(settings,"observed");
+    for(const auto& kv:std::map<std::string,std::string>{{"renderWidth","width"},{"renderHeight","height"},{"displayStrandCount","display_strand_count"},{"guideCount","guide_strand_count"},{"particlesPerGuide","particles_per_guide"},{"solverIterations","solver_iterations"},{"vsync","vsync"},{"presentSyncInterval","present_sync_interval"}})
+        need(scalarEqual(get(runtime,kv.first),get(cfg,kv.second)),"Observed workload mismatch: "+kv.first);
+    need(str(runtime,"adapterType")=="hardware","Non-hardware adapter");
+    const std::map<std::string,std::wstring> bindings={{"settingsSha256",L"HAIRGPU_SETTINGS_HASH"},{"commitSha",L"HAIRGPU_COMMIT_SHA"},{"executableSha256",L"HAIRGPU_EXECUTABLE_SHA256"},{"shaderBundleSha256",L"HAIRGPU_SHADER_BUNDLE_SHA256"},{"assetSha256",L"HAIRGPU_ASSET_SHA256"},{"assetManifestSha256",L"HAIRGPU_ASSET_MANIFEST_SHA256"},{"scenarioTimelineSha256",L"HAIRGPU_SCENARIO_TIMELINE_SHA256"},{"requestedMethodSettingsSha256",L"HAIRGPU_REQUESTED_METHOD_SETTINGS_SHA256"},{"appliedMethodSettingsSha256",L"HAIRGPU_APPLIED_METHOD_SETTINGS_SHA256"},{"observedMethodSettingsSha256",L"HAIRGPU_REQUESTED_METHOD_SETTINGS_SHA256"}};
+    for(const auto& kv:bindings){
+        auto observed=str(settings,kv.first);checkHash(observed,kv.first=="commitSha"?40:64);
+        need(observed==utf8(env.at(kv.second)),"Runtime identity mismatch: "+kv.first);
+        equal(get(settings,kv.first),get(summary,kv.first),kv.first);
+    }
+    for(auto k:{"requestedMethodCode","appliedMethodCode"})equal(get(settings,k),get(summary,k),k);
+}
+Json evidenceIndex(const fs::path& directory){
+    auto root=fs::canonical(directory);
+    std::map<std::string,Json> items;
+    for(const auto& e:fs::recursive_directory_iterator(root)){
+        auto attr=GetFileAttributesW(e.path().c_str());
+        need(attr!=INVALID_FILE_ATTRIBUTES&&!(attr&FILE_ATTRIBUTE_REPARSE_POINT),"Reparse point in evidence");
+        if(e.is_directory())continue;
+        need(e.is_regular_file(),"Nonregular evidence file");
+        auto name=relpath(e.path(),root);if(name=="run_result.json")continue;
+        items.emplace(name,Json::record({{"sizeBytes",Json::number(fs::file_size(e.path()))},{"sha256",Json::string(sha256File(e.path()))}}));
+    }
+    need(!items.empty(),"Empty evidence index");return Json::record(std::move(items));
+}
+void verifyEvidenceIndex(const fs::path& directory,const Json& index){equal(evidenceIndex(directory),index,"artifact index");}
+void reportDevelopmentMatrix(const fs::path& repoInput,const fs::path& sessionInput,const fs::path& output){
+    auto repo=fs::canonical(repoInput),session=fs::canonical(sessionInput);
+    auto plan=experimentRunPlan(repo,false);
+    auto prep=read(session/L"preparation_result.json"),identity=read(session/L"session.json");
+    need(str(prep,"status")=="DEVELOPMENT_ASSET_READY"&&str(prep,"formalEvidence")=="false","Prepared development session required");
+    equal(get(prep,"commit"),get(identity,"commit"),"session commit");
+    equal(get(prep,"contractSha256"),get(plan,"contractSha256"),"contract identity");
+    auto manifest=read(session/L"development_asset"/L"development_asset_manifest.json");
+    need(sha256File(session/L"development_asset"/L"development_asset_manifest.json")==str(prep,"assetManifestSha256"),"Asset manifest changed");
+    for(auto keys:{std::pair<const char*,const char*>{"sourceAssetPath","sourceAssetSha256"},{"generatedTopologyPath","generatedTopologySha256"},{"generatorSettingsPath","generatorSettingsSha256"}}){
+        auto p=fs::canonical(session/L"development_asset"/wide(str(manifest,keys.first)));
+        need(inside(p,session/L"development_asset")&&sha256File(p)==str(manifest,keys.second),"Asset changed");
+    }
+    const auto root=session/L"development_runs"/L"formal_design_diagnostic";
+    std::vector<Json> cases,aggregates,pairs,determinism,warnings;std::set<fs::path> expectedDirectories;
+    using PairKey=std::tuple<std::string,std::string,std::string,std::string>;
+    std::map<PairKey,std::map<std::string,Json>> paired;
+    std::map<std::tuple<std::string,std::string,std::string,std::string>,std::vector<double>> groups;
+    std::map<std::pair<std::string,std::string>,std::vector<Json>> repeatHashes;
+    for(const auto& run:get(plan,"runs").array){
+        const auto id=str(run,"caseId"),stage=str(run,"stage"),profile=str(run,"profile"),variant=str(run,"variant"),scenario=str(run,"scenario");
+        auto dir=root/wide(stage)/wide(id);expectedDirectories.insert(fs::canonical(dir));
+        auto result=read(dir/L"run_result.json");
+        need(str(result,"status")=="CAPTURED_PENDING_FULL_VALIDATION"&&str(result,"formalEvidence")=="false"&&str(result,"runKey")==str(run,"runKey"),"Unaccepted case capture");
+        verifyEvidenceIndex(dir,get(result,"artifactIndex"));
+        auto guard=read(dir/L"process"/L"development_window_guard.json");
+        need(str(guard,"status")=="PASS"&&str(guard,"referenceRevision")=="fixed-client-window-guard-v2"&&get(guard,"violations").kind==Json::Kind::Array&&get(guard,"violations").array.empty(),"Window guard failure");
+        need(str(guard,"nativeExitCode")=="0"&&str(guard,"effectiveExitCode")=="0","Viewer failed");
+        auto file=[&](const wchar_t* suffix){return dir/(wide(id)+suffix);};
+        auto cfg=read(file(L"_case.json")),settings=read(file(L"_settings.json")),summary=read(file(L"_summary.json"));
+        need(str(cfg,"case_id")==id&&str(cfg,"method")==variant&&str(cfg,"novelty01_design_scenario")==scenario,"Case identity mismatch");
+        equal(get(cfg,"seed"),get(run,"seed"),"seed");equal(get(cfg,"repetition_index"),get(run,"repetition"),"repetition");
+        equal(get(cfg,"measurement_frames"),get(run,"measurementFrames"),"measurement frames");equal(get(cfg,"warmup_frames"),get(run,"warmupFrames"),"warmup");
+        auto timeline=read(dir/L"seeded_timeline.json");
+        need(sha256File(dir/L"seeded_timeline.json")==str(cfg,"scenario_input_sha256"),"Timeline changed");
+        auto physical=sha256Bytes(dumpJson(get(timeline,"events"))+"\n");
+        need(physical==str(cfg,"physical_scenario_input_sha256"),"Physical input changed");
+        auto env=read(dir/L"runtime_environment.json");std::map<std::wstring,std::wstring> environment;
+        for(const auto& kv:env.object)environment.emplace(wide(kv.first),wide(value(kv.second)));
+        validateObservedSettings(cfg,settings,summary,environment);
+        for(const auto& kv:std::map<std::string,std::string>{{"commitSha","commit"},{"executableSha256","viewerSha256"},{"shaderBundleSha256","shaderBundleSha256"},{"assetManifestSha256","assetManifestSha256"}})equal(get(settings,kv.first),get(prep,kv.second),kv.first);
+        auto telemetry=auditDevelopmentTelemetry(file(L"_frames.csv"),file(L"_telemetry.jsonl"),cfg);
+        need(str(telemetry,"integrityPassed")=="true","Telemetry revalidation failed");
+        auto visual=auditVisualBmp(file(L"_visual.bmp"),cfg);need(str(visual,"integrityPassed")=="true","Visual revalidation failed");
+        auto metrics=readMetrics(file(L"_frames.csv"));
+        auto row=Json::record({{"profile",Json::string(profile)},{"stage",Json::string(stage)},{"caseId",Json::string(id)},{"variant",Json::string(variant)},
+            {"scenario",Json::string(scenario)},{"seed",get(run,"seed")},{"repetition",get(run,"repetition")},{"runOrder",get(run,"runOrder")},
+            {"scenarioInputSha256",get(cfg,"scenario_input_sha256")},{"physicalScenarioInputSha256",Json::string(physical)},
+            {"p95ThresholdPassed",get(telemetry,"p95ThresholdPassed")},{"artifactIndexSha256",Json::string(sha256Bytes(dumpJson(get(result,"artifactIndex"))))}});
+        for(auto& kv:metrics){row.object[kv.first]=kv.second;if(str(kv.second,"available")=="true"&&kv.first!="nanStateCount"&&kv.first!="infiniteStateCount"&&kv.first!="fatalFailure")groups[{profile,variant,scenario,kv.first}].push_back(med(kv.second));}
+        for(auto metric:{"frameMilliseconds","gpuHairMilliseconds"})need(str(get(row,metric),"available")=="true","Missing timing metrics");
+        auto key=PairKey{profile,scenario,str(run,"seed"),str(run,"repetition")};
+        need(paired[key].emplace(variant,row).second,"Duplicate method in pair");
+        if(profile=="determinism"){
+            auto hashes=Json::record({});
+            for(auto k:{"stateSequenceHash","compactionSequenceHash","finalPositionHash"}){auto it=summary.object.find(k);hashes.object[k]=it==summary.object.end()?Json{}:it->second;}
+            repeatHashes[{variant,scenario}].push_back(hashes);
+        }
+        cases.push_back(std::move(row));
+    }
+    for(const auto& e:fs::recursive_directory_iterator(root))if(e.is_regular_file()&&e.path().filename()==L"run_result.json")need(expectedDirectories.count(fs::canonical(e.path().parent_path()))==1,"Unexpected case evidence");
+    need(cases.size()==90&&paired.size()==45,"90/45 count failure");
+    for(const auto& kv:paired){
+        need(kv.second.size()==2&&kv.second.count("B0")&&kv.second.count("P"),"Incomplete B0/P pair");
+        const auto& b=kv.second.at("B0");const auto& p=kv.second.at("P");
+        equal(get(b,"scenarioInputSha256"),get(p,"scenarioInputSha256"),"paired timeline");equal(get(b,"physicalScenarioInputSha256"),get(p,"physicalScenarioInputSha256"),"paired physics");
+        auto j=Json::record({{"profile",get(b,"profile")},{"scenario",get(b,"scenario")},{"seed",get(b,"seed")},{"repetition",get(b,"repetition")},
+            {"scenarioInputHashMatch",Json::boolean(true)},{"physicalScenarioInputHashMatch",Json::boolean(true)},
+            {"scenarioInputSha256",get(b,"scenarioInputSha256")},{"physicalScenarioInputSha256",get(b,"physicalScenarioInputSha256")}});
+        for(const std::string m:{"frameMilliseconds","gpuHairMilliseconds"}){
+            double x=med(get(b,m)),y=med(get(p,m));
+            j.object[m+"B0Median"]=real(x);j.object[m+"PMedian"]=real(y);j.object[m+"DeltaMs"]=real(y-x);j.object[m+"ImprovementRate"]=x>0?real((x-y)/x):Json{};
+        }pairs.push_back(std::move(j));
+    }
+    for(const auto& kv:groups){
+        auto j=stats(kv.second,timing(std::get<3>(kv.first)));
+        j.object["profile"]=Json::string(std::get<0>(kv.first));j.object["variant"]=Json::string(std::get<1>(kv.first));j.object["scenario"]=Json::string(std::get<2>(kv.first));j.object["metric"]=Json::string(std::get<3>(kv.first));aggregates.push_back(std::move(j));
+    }
+    for(const auto& kv:repeatHashes){
+        bool available=kv.second.size()==2;for(const auto& h:kv.second)for(const auto& x:h.object)available=available&&x.second.kind!=Json::Kind::Null&&x.second.scalar!="0"&&!x.second.scalar.empty();
+        bool matched=available&&dumpJson(kv.second[0])==dumpJson(kv.second[1]);
+        determinism.push_back(Json::record({{"variant",Json::string(kv.first.first)},{"scenario",Json::string(kv.first.second)},
+            {"status",Json::string(!available?"UNAVAILABLE":matched?"MATCH":"MISMATCH")},{"observations",Json::list(kv.second)}}));
+    }
+    auto out=fs::weakly_canonical(fs::absolute(output));
+    need(!inside(out,root)&&!inside(out,repo)&&fs::create_directory(out),"Report output must be a fresh directory outside captures and repo");
+    warnings.push_back(Json::string("Development only: GPU memory, full quality/soak, signing and formal gate parity remain unverified."));
+    auto report=Json::record({{"schema",Json::string("hairsystem-cpp-development-statistical-report-v1")},{"formalEvidence",Json::boolean(false)},
+        {"sessionId",get(identity,"sessionId")},{"commit",get(prep,"commit")},{"frameBudgetMilliseconds",real(frameBudget)},
+        {"caseCount",Json::number(cases.size())},{"pairedCaseCount",Json::number(pairs.size())},{"caseRows",Json::list(cases)},
+        {"aggregateRows",Json::list(aggregates)},{"pairedRows",Json::list(pairs)},{"determinismOutcomes",Json::list(determinism)},{"warnings",Json::list(warnings)}});
+    writeNewJson(out/L"development_statistical_report.json",report);
+    table(out/L"development_aggregate_table.csv",{"profile","variant","scenario","metric","count","mean","median","p95","p99","minimum","maximum","overBudgetRate"},aggregates);
+    table(out/L"development_paired_b0_p.csv",{"profile","scenario","seed","repetition","scenarioInputHashMatch","physicalScenarioInputHashMatch","scenarioInputSha256","physicalScenarioInputSha256","frameMillisecondsB0Median","frameMillisecondsPMedian","frameMillisecondsDeltaMs","frameMillisecondsImprovementRate","gpuHairMillisecondsB0Median","gpuHairMillisecondsPMedian","gpuHairMillisecondsDeltaMs","gpuHairMillisecondsImprovementRate"},pairs);
+    writeNewJson(out/L"development_integrity_gate.json",Json::record({{"schema",Json::string("hairsystem-cpp-development-gate-v1")},{"formalEvidence",Json::boolean(false)},{"status",Json::string("DEVELOPMENT_CAPTURE_INTEGRITY_PASS")},{"caseCount",Json::number(90)},{"pairCount",Json::number(45)},{"guardCount",Json::number(90)},{"formalCertification",Json::string("NOT_PERFORMED")},{"reportSha256",Json::string(sha256File(out/L"development_statistical_report.json"))}}));
+}
+void captureDevelopmentMatrix(const fs::path& repo,const fs::path& session,const fs::path& git){
+    auto q=read(session/L"development_qualification_capture"/L"result.json");
+    need(str(q,"status")=="CAPTURED_PENDING_FULL_VALIDATION"&&str(q,"formalEvidence")=="false","Development qualification capture required");
+    auto plan=experimentRunPlan(repo,false);
+    auto dir=session/L"development_matrix_capture";need(fs::create_directory(dir),"Matrix capture already started");
+    writeNewJson(dir/L"plan.json",plan);
+    std::vector<Json> done;
+    try{
+        for(const auto& r:get(plan,"runs").array){
+            runDevelopmentCase(repo,session,git,false,3,str(r,"runKey"));
+            auto base=session/L"development_runs"/L"formal_design_diagnostic"/wide(str(r,"stage"))/wide(str(r,"caseId"));
+            auto j=read(base/L"run_result.json");need(str(j,"status")=="CAPTURED_PENDING_FULL_VALIDATION","Run not captured");
+            done.push_back(Json::record({{"runKey",get(r,"runKey")},{"resultSha256",Json::string(sha256File(base/L"run_result.json"))}}));
+        }
+        reportDevelopmentMatrix(repo,session,session/L"development_report");
+        writeNewJson(dir/L"result.json",Json::record({{"status",Json::string("DEVELOPMENT_CAPTURE_INTEGRITY_PASS")},{"formalEvidence",Json::boolean(false)},{"capturedRuns",Json::list(done)}}));
+    }catch(...){try{writeNewJson(dir/L"result.json",Json::record({{"status",Json::string("FAIL")},{"formalEvidence",Json::boolean(false)},{"capturedRuns",Json::list(done)}}));}catch(...){}throw;}
+}
+void archiveDevelopmentSession(const fs::path& input,const fs::path& output,const fs::path& tar){
+    auto session=fs::canonical(input),out=fs::weakly_canonical(fs::absolute(output));
+    auto gate=read(session/L"development_report"/L"development_integrity_gate.json");
+    need(str(gate,"status")=="DEVELOPMENT_CAPTURE_INTEGRITY_PASS"&&str(gate,"formalEvidence")=="false","Development gate required");
+    need(sha256File(session/L"development_report"/L"development_statistical_report.json")==str(gate,"reportSha256"),"Report changed");
+    need(!inside(out,session)&&!inside(session,out)&&fs::create_directory(out),"Archive output must be fresh and separate");
+    // Include every file in the package index, including the per-case result manifests.
+    auto indexAll=[&](){std::map<std::string,Json> entries;
+        for(const auto& e:fs::recursive_directory_iterator(session)){
+            auto a=GetFileAttributesW(e.path().c_str());need(a!=INVALID_FILE_ATTRIBUTES&&!(a&FILE_ATTRIBUTE_REPARSE_POINT),"Reparse point in archive");
+            if(e.is_directory())continue;need(e.is_regular_file(),"Nonregular archive file");
+            entries.emplace(relpath(e.path(),session),Json::record({{"sha256",Json::string(sha256File(e.path()))},{"sizeBytes",Json::number(fs::file_size(e.path()))}}));
+        }return Json::record(entries);};
+    auto before=indexAll();writeNewJson(out/L"archive_source_index.json",before);
+    auto zip=out/L"development_session.zip";
+    auto r=runProcess({tar,session,out/L"archive_process",{L"-a",L"-cf",zip.wstring(),L"-C",session.wstring(),L"."},3600000});
+    need(r.exitCode==0&&!r.timedOut&&fs::is_regular_file(zip),"Archive failed");
+    auto extraction=out/L"verify_extracted";need(fs::create_directory(extraction),"Extraction directory exists");
+    r=runProcess({tar,out,out/L"verify_process",{L"-xf",zip.wstring(),L"-C",extraction.wstring()},3600000});
+    need(r.exitCode==0&&!r.timedOut,"Archive verification failed");
+    std::map<std::string,Json> recovered;for(const auto& e:fs::recursive_directory_iterator(extraction)){
+        auto a=GetFileAttributesW(e.path().c_str());need(a!=INVALID_FILE_ATTRIBUTES&&!(a&FILE_ATTRIBUTE_REPARSE_POINT),"Unexpected archive member");
+        if(e.is_directory())continue;need(e.is_regular_file(),"Unexpected archive file");
+        recovered.emplace(relpath(e.path(),extraction),Json::record({{"sha256",Json::string(sha256File(e.path()))},{"sizeBytes",Json::number(fs::file_size(e.path()))}}));
+    }
+    equal(before,Json::record(recovered),"archive round trip");equal(before,indexAll(),"source changed during archive");
+    fs::remove_all(extraction);
+    writeNewFile(out/L"development_session.zip.sha256",sha256File(zip)+"  development_session.zip\n");
+    writeNewJson(out/L"archive_result.json",Json::record({{"formalEvidence",Json::boolean(false)},{"status",Json::string("DEVELOPMENT_ARCHIVE_VERIFIED")},{"zipSha256",Json::string(sha256File(zip))}}));
+}
+void reportingSelfTest(){
+    auto s=stats({8,9,10,11,12,13,14,15,17,20},true);
+    need(std::abs(med(s)-12.5)<1e-12&&std::abs(*number(str(s,"p95"))-18.65)<1e-12,"Report statistics");
+    auto no=stats({},false);need(str(no,"available")=="false","Missing report metric");
+    auto path=fs::temp_directory_path()/(L"HairSystemReportTest_"+std::to_wstring(GetCurrentProcessId())+L"_"+std::to_wstring(GetTickCount64()));
+    need(fs::create_directory(path),"Report test directory");
+    try{
+        auto log=path/L"decisions.jsonl";
+        writeNewFile(log,"{\"frame\":0,\"full_dynamic_reason_mask\":1,\"used_full_dynamic\":true,\"decision_counter_valid\":false}\n{\"frame\":1,\"full_dynamic_reason_mask\":0,\"used_full_dynamic\":false,\"decision_counter_valid\":false}\n");
+        auto decision=auditDecisionLog(log,0,2,true);need(str(decision,"status")=="OBSERVED"&&str(decision,"full_dynamic_frames")=="1","Decision audit");
+        need(str(auditDecisionLog(log,0,3,true),"status")=="INCONCLUSIVE","Decision missing frame");
+        auto index=evidenceIndex(path);verifyEvidenceIndex(path,index);
+        writeNewFile(path/L"extra.txt","changed");
+        bool rejected=false;try{verifyEvidenceIndex(path,index);}catch(...){rejected=true;}need(rejected,"Extra evidence not rejected");
+    }catch(...){std::error_code ec;fs::remove_all(path,ec);throw;}
+    fs::remove_all(path);
+}
+}

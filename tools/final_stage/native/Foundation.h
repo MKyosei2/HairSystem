@@ -80,6 +80,14 @@ void runtimeSelfTest();
 Json analyzeVisualBmp(const fs::path& path);
 Json auditVisualBmp(const fs::path& path,const Json& config);
 void visualSelfTest();
+Json auditDecisionLog(const fs::path& path,std::uint64_t start,std::uint64_t stop,bool bounded);
+void validateObservedSettings(const Json& config,const Json& settings,const Json& summary,const std::map<std::wstring,std::wstring>& environment);
+Json evidenceIndex(const fs::path& directory);
+void verifyEvidenceIndex(const fs::path& directory,const Json& index);
+void captureDevelopmentMatrix(const fs::path& repo,const fs::path& session,const fs::path& git);
+void reportDevelopmentMatrix(const fs::path& repo,const fs::path& session,const fs::path& output);
+void archiveDevelopmentSession(const fs::path& session,const fs::path& output,const fs::path& tar);
+void reportingSelfTest();
 void captureDevelopmentQualification(const fs::path& repo,const fs::path& session,const fs::path& git,const fs::path& nvidia);
 struct WindowGuard {
     explicit WindowGuard(std::uint32_t pid);

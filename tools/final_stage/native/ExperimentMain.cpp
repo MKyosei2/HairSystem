@@ -83,6 +83,7 @@ void selfTest(const fs::path& ownExe) {
     seededInputSelfTest();
     runtimeSelfTest();
     visualSelfTest();
+    reportingSelfTest();
     preparationSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
@@ -154,6 +155,25 @@ int wmain(int argc,wchar_t** argv) {
             materializeDevelopmentInputs(argv[2],argv[3],mode==L"qualification",cycles);
             std::cout<<"DEVELOPMENT_INPUTS_MATERIALIZED (execution disabled)\n";return 0;
         }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--decision-audit"){
+            if(argc!=4&&argc!=6)throw std::runtime_error("decision-audit expects JSONL OUTPUT [START STOP]");
+            auto parse=[](const wchar_t* raw){std::wstring s(raw);if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid frame range");return std::stoull(s);};
+            auto start=argc==6?parse(argv[4]):0ull,stop=argc==6?parse(argv[5]):0ull;
+            auto r=auditDecisionLog(argv[2],start,stop,argc==6);
+            writeNewJson(argv[3],r);return r.object.at("status").scalar=="OBSERVED"?0:2;
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--capture-development-matrix"){
+            if(argc!=5)throw std::runtime_error("capture-development-matrix expects REPO SESSION GIT_EXE");
+            captureDevelopmentMatrix(argv[2],argv[3],argv[4]);return 0;
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--report-development-matrix"){
+            if(argc!=5)throw std::runtime_error("report-development-matrix expects REPO SESSION OUTPUT");
+            reportDevelopmentMatrix(argv[2],argv[3],argv[4]);return 0;
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--archive-development"){
+            if(argc!=5)throw std::runtime_error("archive-development expects SESSION OUTPUT_DIR TAR_EXE");
+            archiveDevelopmentSession(argv[2],argv[3],argv[4]);return 0;
+        }
         if(argc>=2&&std::wstring_view(argv[1])==L"--visual-metrics"){
             if(argc!=3)throw std::runtime_error("visual-metrics expects BMP");
             std::cout<<dumpJson(analyzeVisualBmp(argv[2]))<<"\n";return 0;
@@ -212,7 +232,11 @@ int wmain(int argc,wchar_t** argv) {
                  <<"  --capture-development-qualification REPO SESSION GIT_EXE NVIDIA_SMI_EXE\n  --visual-metrics BMP\n"
                  <<"  --audit-telemetry CSV JSONL CASE_JSON\n"
                  <<"  --method-settings B0|P\n  --shader-tree-sha256 REPO\n"
-                 <<"Formal measurement and full Qualification are NOT implemented yet.\n";
+                 <<"  --decision-audit JSONL OUTPUT [START STOP]\n"
+                 <<"  --capture-development-matrix REPO SESSION GIT_EXE\n"
+                 <<"  --report-development-matrix REPO SESSION OUTPUT\n"
+                 <<"  --archive-development SESSION OUTPUT_DIR TAR_EXE\n"
+                 <<"Formal certification is NOT implemented; all captures remain nonformal.\n";
         return argc==1?0:64;
     }catch(const std::exception& e){std::cerr<<"FOUNDATION_ERROR: "<<e.what()<<"\n";return 1;}
 }

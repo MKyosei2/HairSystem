@@ -45,6 +45,8 @@
     <ClCompile Include="tools\final_stage\native\TelemetryAudit.cpp" />
     <ClCompile Include="tools\final_stage\native\VisualAudit.cpp" />
     <ClCompile Include="tools\final_stage\native\QualificationCapture.cpp" />
+    <ClCompile Include="tools\final_stage\native\DecisionAudit.cpp" />
+    <ClCompile Include="tools\final_stage\native\DevelopmentReport.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

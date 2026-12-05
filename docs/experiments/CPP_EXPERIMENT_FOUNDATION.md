@@ -138,3 +138,20 @@ memory and hardware sampling, runtime settings/quality checks, and formal
 evidence integration remain outstanding. Run on the target host only
 after the native build and signing have been validated. No automated
 GPU experiment is initiated by CI.
+
+## Native development matrix, report and archive
+
+The native development CLI now supports 90-run sequential capture, a report
+with per-case statistics, aggregates of case medians, B0/P paired differences,
+determinism hash observations and a fail-closed development evidence gate.
+Each completed capture indexes all evidence files (excluding the result that
+contains its index); reporting checks file membership and hashes, window
+evidence, workload, settings/summary identity, visual and frame telemetry.
+The archive command invokes an explicit Windows tar.exe, extracts the ZIP
+to verify every member against the source index, then writes a SHA-256 sidecar.
+No Python is invoked by these commands. Decision audit is separately ported
+and comparison tested. The new gate is explicitly not the formal 70.32
+FinalGate: signature verification, full GPU/quality/soak and formal artifact
+schema parity, plus real Windows GPU execution, are not established.
+Do not delete the legacy Python implementation or use these outputs as
+formal thesis evidence until those checks are complete.
