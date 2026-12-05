@@ -92,6 +92,7 @@ void selfTest(const fs::path& ownExe) {
     bundleLockSelfTest();
     preparationSelfTest();
     formalAssetSelfTest();
+    preflightSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
 }
@@ -196,6 +197,13 @@ int wmain(int argc,wchar_t** argv) {
             if(argc!=8)throw std::runtime_error("startup-test expects VIEWER REPORT REPETITIONS STARTUP_MS RUN_MS SHUTDOWN_MS");
             auto n=[](const wchar_t* p){std::wstring s(p);if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid startup test number");auto v=std::stoull(s);if(v==0||v>3600000)throw std::runtime_error("Startup test number out of range");return static_cast<unsigned>(v);};
             return startupTest(argv[2],argv[3],n(argv[4]),n(argv[5]),n(argv[6]),n(argv[7]));
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--preflight"){
+            if(argc!=6&&argc!=7)throw std::runtime_error("preflight expects REPO OUTPUT required|optional clean|allow [TELEMETRY]");
+            std::wstring_view fx=argv[4],cl=argv[5];if((fx!=L"required"&&fx!=L"optional")||(cl!=L"clean"&&cl!=L"allow"))throw std::runtime_error("Invalid preflight options");
+            auto j=nativePreflight(argv[2],fx==L"required",cl==L"clean",argc==7?fs::path(argv[6]):fs::path{});
+            if(std::wstring_view(argv[3])!=L"-"){auto p=fs::absolute(argv[3]);fs::create_directories(p.parent_path());writeNewJson(p,j);}
+            std::cout<<dumpJson(j)<<"\n";return j.object.at("passed").scalar=="true"?0:1;
         }
         if(argc>=2&&std::wstring_view(argv[1])==L"--verify-formal-asset"){
             if(argc!=3&&argc!=4)throw std::runtime_error("verify-formal-asset expects BUNDLE [VIEWER]");
