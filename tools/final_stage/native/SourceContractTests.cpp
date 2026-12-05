@@ -106,7 +106,7 @@ void sourceContractTests(const fs::path& repo){
     for(auto p:{L".github/workflows/novelty01-formal-gate.yml",L"docs/experiments/NOVELTY01_FORMAL_CONTRACT.json",L"docs/experiments/NOVELTY01_IMPLEMENTATION_TRACEABILITY.json",L"docs/experiments/NOVELTY01_RESOURCE_BINDING_CONTRACT.md",L"docs/sample_assets/novelty01_frozen_parameters.json",L"tools/final_stage/Run_Novelty01_Complete_Verification.bat",L"tools/final_stage/Run_Novelty01_Formal_Matrix_And_Gate.bat",L"tools/final_stage/native/LegacyMatrixOrchestrator.cpp",L"tools/final_stage/native/LegacyNoveltyReport.cpp",L"tools/final_stage/native/EngineeringAudits.cpp",L"設計書/01A_SGAPT_Implementation_Contract_and_Evidence.md"})need(fs::is_regular_file(repo/p),"required package member: "+utf8(p));
     for(unsigned i=1;i<=18;++i)need(fs::is_regular_file(repo/L"benchmarks/novelty01/sgapt_scenarios"/(std::wstring(L"S")+(i<10?L"0":L"")+std::to_wstring(i)+L".json")),"missing scenario");
     lacks(cpp,"#define private");has(header,"struct Novelty01RuntimeState;");has(runtime,"ExperimentMethodId::P_IntegratedSegmentGroup");has(runtime,"ExecuteExperimentSimulationTickLegacy(dt);");
-    has(load(repo/L"tools/final_stage/hairgpu_novelty01_matrix.py"),"baseline_contract.get(\"method\", \"P\")");
+    has(load(repo/L"tools/final_stage/native/RuntimeCase.cpp"),"runNativeFormalMatrix");
     auto contract=parseJson(load(repo/L"docs/experiments/NOVELTY01_FORMAL_CONTRACT.json"));for(auto m:{"B1","B8"})same(contract.object.at("baselines").object.at(m),"method",m);
     has(load(repo/L"tools/final_stage/native/Readiness.cpp"),"integration/novelty01-safe-");
     auto freeze=load(repo/L"tools/final_stage/native/Preparation.cpp");has(freeze,"formalBranch=\"main\"");has(freeze,"Formal freeze requires main");

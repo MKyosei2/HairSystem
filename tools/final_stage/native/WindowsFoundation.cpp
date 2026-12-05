@@ -352,7 +352,7 @@ ProcessResult runProcess(const ProcessSpec& spec) {
         record.object["pid"]=Json::number(pi.dwProcessId);
         if(ResumeThread(thread.h)==static_cast<DWORD>(-1))winFail("ResumeThread");
         DWORD wait=WAIT_TIMEOUT;
-        WindowGuard guard(pi.dwProcessId);
+        WindowGuard guard(pi.dwProcessId,spec.formalWindowRevision!="70.31");
         std::vector<Json> samples;
         // Probe only for measured Viewer processes, never for Git/build children.
         std::unique_ptr<GpuMemoryProbe> gpuMemory;
@@ -381,7 +381,7 @@ ProcessResult runProcess(const ProcessSpec& spec) {
                     row.object["userObjectCount"]=Json::number(GetGuiResources(process.h,GR_USEROBJECTS));
                     gpuMemory->sample(row,pi.dwProcessId);gpuHealth->sample(row);
                     if(WaitForSingleObject(process.h,0)==WAIT_TIMEOUT)samples.push_back(std::move(row));
-                    nextSample=elapsed+3000;
+                    nextSample=elapsed+std::max<std::uint32_t>(100,spec.sampleIntervalMs);
                 }
                 if(spec.timeoutMs&&elapsed>=spec.timeoutMs)break;
                 // 50 ms samples cover startup, shutdown and client-area changes.
@@ -404,6 +404,10 @@ ProcessResult runProcess(const ProcessSpec& spec) {
             guard.finish();
             result.guardPassed=guard.passed();
             writeNewJson(dir/L"development_window_guard.json",guard.evidence(exitCode));
+            if(!spec.formalWindowRevision.empty()){
+                require(!spec.formalWindowEvidence.empty(),"Formal window evidence path required");
+                writeNewJson(spec.formalWindowEvidence,guard.formalEvidence(exitCode,spec.formalWindowRevision));
+            }
             result.exitCode=guardedExitCode(exitCode,result.guardPassed);
         }
         // Finish remaining descendants; this runner does not support detached workers.

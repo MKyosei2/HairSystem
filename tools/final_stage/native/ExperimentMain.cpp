@@ -379,6 +379,13 @@ int wmain(int argc,wchar_t** argv) {
             runDevelopmentCase(argv[2],argv[3],argv[4],mode==L"qualification",static_cast<unsigned>(cycle[0]-L'0'),utf8(argv[7]));
             std::cout<<"DEVELOPMENT_CASE_CAPTURED (not formal evidence)\n";return 0;
         }
+        if(argc==12&&std::wstring_view(argv[1])==L"--native-formal-matrix"){
+            return runNativeFormalMatrix(argv[2],argv[3],argv[4],argv[5],argv[6],utf8(argv[7]),utf8(argv[8]),utf8(argv[9]),static_cast<unsigned>(std::stoul(argv[10])),utf8(argv[11]));
+        }
+        if(argc==3&&std::wstring_view(argv[1])==L"--native-formal-plan-self-test"){nativeFormalMatrixSelfTest(argv[2]);std::cout<<"NATIVE_FORMAL_PLAN_PASS\n";return 0;}
+        if(argc==8&&std::wstring_view(argv[1])==L"--native-formal-plan"){
+            std::cout<<dumpJson(nativeFormalMatrixPlan(argv[2],utf8(argv[3]),utf8(argv[4]),utf8(argv[5]),static_cast<unsigned>(std::stoul(argv[6])),utf8(argv[7])))<<"\n";return 0;
+        }
         if(argc==3&&(std::wstring_view(argv[1])==L"--legacy-matrix-order"||std::wstring_view(argv[1])==L"--legacy-suite-case-plan")){
             auto request=parseJson(readFile(argv[2]));auto result=std::wstring_view(argv[1])==L"--legacy-matrix-order"?legacyMatrixOrder(request):legacySuiteCasePlan(request);
             std::cout<<dumpJson(result)<<"\n";return 0;

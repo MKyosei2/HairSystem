@@ -51,8 +51,8 @@ $Repo = [IO.Path]::GetFullPath($Repo)
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 $LegacyRunner = Join-Path $Repo "tools\final_stage\Run_Thesis_B0_P_Formal.ps1"
 $Contract7030 = Join-Path $Repo "docs\experiments\NOVELTY01_FORMAL_CONTRACT_7030.json"
-$Matrix7030 = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_matrix.py"
-$Test7030 = Join-Path $Repo "tests\final_stage\test_thesis_formal_revision_contract.py"
+$Matrix7030 = Join-Path $Repo "tools\final_stage\native\RuntimeCase.cpp"
+$Test7030 = Join-Path $Repo "tools\final_stage\Test-NativePreparationContracts.ps1"
 
 foreach ($required in @(
     $LegacyRunner,
@@ -108,10 +108,6 @@ $source = Replace-RegexOnce -Text $source `
     -Pattern '\$ReducedSamplingPolicy\s*=\s*"paired-thesis-100-v1"' `
     -Replacement '$ReducedSamplingPolicy = "paired-thesis-90-v1"' `
     -Label "sampling-policy"
-$source = Replace-RegexOnce -Text $source `
-    -Pattern '\$matrix\s*=\s*Join-Path \$Repo "tools\\final_stage\\hairgpu_novelty01_matrix\.py"' `
-    -Replacement '$matrix = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_matrix.py"' `
-    -Label "matrix-runtime-path"
 $source = Replace-RegexOnce -Text $source `
     -Pattern '"--formal-report",\s*\$session\.Directory,\s*"70\.29"' `
     -Replacement '"--formal-report", $session.Directory, "70.30"' `

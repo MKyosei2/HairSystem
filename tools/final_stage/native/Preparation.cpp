@@ -325,6 +325,24 @@ void formalAssetSelfTest(){
         bool rejected=false;try{(void)formalManifestBytes(root);}catch(...){rejected=true;}need(rejected,"Formal asset corruption accepted");
     }catch(...){std::error_code ec;fs::remove_all(root,ec);throw;}fs::remove_all(root);
 }
+Json nativeFormalHostSnapshot(const fs::path& repo,const fs::path& nvidia,const fs::path& evidence){
+    need(fs::create_directory(evidence),"Host snapshot already exists");
+    const GUID high={0x8c5e7fda,0xe8bf,0x4a96,{0x9a,0x85,0xa6,0xe2,0x3a,0x8c,0x63,0x5c}};
+    GUID* active=nullptr;auto status=PowerGetActiveScheme(nullptr,&active);
+    bool powerOk=status==ERROR_SUCCESS&&active&&IsEqualGUID(*active,high);if(active)LocalFree(active);
+    SYSTEM_POWER_STATUS power{};bool ac=GetSystemPowerStatus(&power)&&power.ACLineStatus==1;
+    DEVMODEW dm{};dm.dmSize=sizeof(dm);bool display=EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&dm)!=FALSE&&dm.dmPelsWidth==1920&&dm.dmPelsHeight==1080;
+    auto disabled=[](const wchar_t* key,const wchar_t* value){DWORD d=0,size=sizeof(d);auto r=RegGetValueW(HKEY_CURRENT_USER,key,value,RRF_RT_REG_DWORD,nullptr,&d,&size);return r==ERROR_FILE_NOT_FOUND||(r==ERROR_SUCCESS&&d==0);};
+    bool capture=disabled(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\GameDVR",L"AppCaptureEnabled")&&disabled(L"System\\GameConfigStore",L"GameDVR_Enabled");
+    DWORD bytes=0;GetLogicalProcessorInformationEx(RelationProcessorCore,nullptr,&bytes);need(bytes>0,"CPU topology unavailable");
+    std::vector<unsigned char> buffer(bytes);need(GetLogicalProcessorInformationEx(RelationProcessorCore,reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data()),&bytes)!=FALSE,"CPU query failed");
+    unsigned cores=0;for(DWORD off=0;off<bytes;){auto* info=reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data()+off);need(info->Size>0&&info->Size<=bytes-off,"Invalid CPU topology");++cores;off+=info->Size;}
+    auto row=gpuRow(execute(nvidia,repo,evidence/L"gpu",{L"--query-gpu=name,memory.total,driver_version,temperature.gpu,uuid",L"--format=csv,noheader,nounits"},30000),5);
+    auto vram=parseUInt(row[1]),temperature=parseUInt(row[3]);
+    need(temperature<=150&&vram>=15000&&vram<=17000&&cores>=6&&powerOk&&ac&&display&&capture&&!trim(row[2]).empty()&&!trim(row[4]).empty(),"Formal host contract mismatch");
+    auto j=Json::record({{"schema",Json::string("hairsystem-native-host-snapshot-v1")},{"gpu",Json::string(trim(row[0]))},{"gpuDriver",Json::string(trim(row[2]))},{"gpuUuid",Json::string(trim(row[4]))},{"gpuVramMiB",Json::number(vram)},{"temperatureC",Json::number(temperature)},{"physicalCpuCores",Json::number(cores)},{"acPower",Json::boolean(ac)},{"highPerformancePowerPlan",Json::boolean(powerOk)},{"backgroundCaptureDisabled",Json::boolean(capture)},{"display1920x1080",Json::boolean(display)},{"capturedAtUtc",Json::string(utcNow())}});
+    writeNewJson(evidence/L"host.json",j);return j;
+}
 void verifyDevelopmentHost(const fs::path& repoInput,const fs::path& sessionInput,const fs::path& nvidia,const std::string& phase){
     need(phase=="qualification"||phase=="matrix","Invalid admission phase");
     const auto repo=fs::canonical(repoInput),session=fs::canonical(sessionInput);

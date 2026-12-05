@@ -47,6 +47,9 @@ struct ProcessSpec {
     bool isolateHairGpuEnvironment = false;
     bool guardWindow = false;
     bool sampleProcess = false;
+    std::string formalWindowRevision;
+    fs::path formalWindowEvidence;
+    std::uint32_t sampleIntervalMs = 3000;
 };
 struct ProcessResult {
     std::uint32_t exitCode = 0;
@@ -133,6 +136,11 @@ Json auditDevelopmentTelemetry(const fs::path& frames,const fs::path& jsonl,cons
 void runDevelopmentCase(const fs::path& repo,const fs::path& session,const fs::path& git,
                         bool qualification,unsigned cycles,const std::string& runKey);
 void runtimeSelfTest();
+int runNativeFormalMatrix(const fs::path& repo,const fs::path& session,const fs::path& git,const fs::path& nvidia,const fs::path& output,const std::string& profile,const std::string& scenarios,const std::string& seeds,unsigned repetitions,const std::string& revision);
+Json nativeFormalHostSnapshot(const fs::path& repo,const fs::path& nvidia,const fs::path& evidence);
+Json nativeFormalMatrixPlan(const fs::path& repo,const std::string& profile,const std::string& scenarios,const std::string& seeds,unsigned repetitions,const std::string& revision);
+void nativeFormalMatrixSelfTest(const fs::path& repo);
+void verifyNativeFormalCase(const fs::path& directory,const Json& row,const Json& session);
 Json analyzeVisualBmp(const fs::path& path,unsigned maximumAxisSamples=256);
 Json auditVisualBmp(const fs::path& path,const Json& config);
 void visualSelfTest();

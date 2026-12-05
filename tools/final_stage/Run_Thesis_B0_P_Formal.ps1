@@ -204,11 +204,6 @@ function Invoke-NativeChecked {
         -Label $Label -EvidenceRoot $root -WorkingDirectory $WorkingDirectory -TimeoutSeconds $TimeoutSeconds)
 }
 
-function Get-PythonCommand {
-    . (Join-Path $Repo "tools\final_stage\Resolve-LegacyPython.ps1")
-    return (Resolve-HairSystemLegacyPython)
-}
-
 function Get-MSBuildPath {
     $direct = Get-Command msbuild.exe -ErrorAction SilentlyContinue
     if ($null -ne $direct) {
@@ -749,7 +744,7 @@ function Capture-Hardware {
     $powerPlan = (& powercfg.exe /getactivescheme | Out-String).Trim()
     # Preparation does not require an interpreter. Actual legacy measurement
     # records its interpreter separately before the first measured case.
-    $pythonVersion = "NOT_PROBED_PREPARATION"
+    $measurementEngine = "native-cpp"
     $msbuild = Get-MSBuildPath
     $msbuildVersion = (& $msbuild -version -nologo | Out-String).Trim()
     $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'" |
@@ -848,7 +843,7 @@ function Capture-Hardware {
         computer = $computer
         operatingSystem = $os
         powerPlan = $powerPlan
-        pythonVersion = $pythonVersion
+        measurementEngine = $measurementEngine
         msbuildPath = $msbuild
         msbuildVersion = $msbuildVersion
         visualStudioVersion = $visualStudioVersion
@@ -878,7 +873,7 @@ function Capture-Hardware {
             visualStudioVersion = $visualStudioVersion
             msvcVersion = $msvcVersion
             windowsSdkVersion = $windowsSdkVersion
-            pythonVersion = $pythonVersion
+            measurementEngine = $measurementEngine
             powerPlan = $powerPlan
             displayResolution = "1920x1080"
             acPowerRequired = $true
@@ -903,7 +898,7 @@ function Assert-HardwareProfileReady {
     $requiredTextFields = @(
         "cpu", "gpu", "gpuDriver", "windowsVersion", "windowsBuild",
         "visualStudioVersion", "msvcVersion", "windowsSdkVersion",
-        "pythonVersion", "powerPlan"
+        "measurementEngine", "powerPlan"
     )
     foreach ($field in $requiredTextFields) {
         if (
@@ -1411,27 +1406,12 @@ function Invoke-Matrix {
     Assert-FormalDisplayResolution -Session $Session
     Assert-NewOutputDirectory -Path $Output
 
-    $python = Get-PythonCommand
-    $versionOutput = @(& $python.FilePath @($python.Prefix + @("--version")) 2>&1)
-    if ($LASTEXITCODE -ne 0) { throw "Legacy measurement interpreter version query failed." }
-    $runtime = [ordered]@{
-        schema = "hairgpu-legacy-runtime-interpreter-v1"
-        engine = "legacy-python"
-        executable = [string]$python.FilePath
-        executableSha256 = (Get-FileHash -LiteralPath $python.FilePath -Algorithm SHA256).Hash.ToLowerInvariant()
-        version = ($versionOutput | Out-String).Trim()
-    }
-    $runtimePath = Join-Path $Session.Directory "integrity\legacy_runtime_interpreter.json"
-    if (Test-Path -LiteralPath $runtimePath) {
-        $previous = Read-JsonFile -Path $runtimePath
-        foreach ($key in @("engine","executable","executableSha256","version")) {
-            if ([string]$previous.$key -cne [string]$runtime[$key]) { throw "Legacy measurement interpreter changed: $key" }
-        }
-    } else {
-        Write-JsonFile -Value $runtime -Path $runtimePath
-    }
+    $native = Assert-NativeFormalTool -Session $Session
+    $gitExe = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $nvidiaExe = (Get-Command nvidia-smi.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $revision = if ($Session.Value.PSObject.Properties.Name -contains 'formalRevision') { [string]$Session.Value.formalRevision } else { '70.29' }
     $viewer = Join-Path $Repo "bin\Release\HairSystem\HairSystem.exe"
-    $matrix = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_matrix.py"
+    $matrix = $native
     $template = Join-Path $Repo "docs\sample_assets\final_runtime_suite_template.json"
     $timeline = Join-Path $Repo "benchmarks\novelty01\sgapt_scenarios"
     $manifest = Join-Path $Session.Directory "asset\frozen_asset_manifest.json"
@@ -1472,22 +1452,8 @@ function Invoke-Matrix {
 
     try {
         Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $matrix,
-                "--repo", $Repo,
-                "--viewer", $viewer,
-                "--template", $template,
-                "--timeline-root", $timeline,
-                "--output", $Output,
-                "--profile", $Profile,
-                "--variants", "B0,P",
-                "--scenarios", $Scenarios,
-                "--seeds", $SeedList,
-                "--repetitions", "$RepeatCount",
-                "--schedule", "counterbalanced",
-                "--require-fxc"
-            )) `
+            -FilePath $native `
+            -Arguments @("--native-formal-matrix", $Repo, $Session.Directory, $gitExe, $nvidiaExe, $Output, $Profile, $Scenarios, $SeedList, "$RepeatCount", $revision) `
             -Label "B0/P $Profile matrix"
 
         if ($ExpectedRunCount -gt 0) {
@@ -1870,6 +1836,7 @@ switch ($Stage) {
 
         $sessionValue = [ordered]@{
             schema = "hairgpu-thesis-formal-session-v2"
+            measurementEngine = "native-cpp"
             status = "PREPARED"
             sessionId = $SessionId
             repository = $identity.Origin

@@ -102,6 +102,10 @@ int formalFinalGate(const fs::path& input,const std::string& revision){
             unsigned cb=0,cp=0;
             for(auto& r:rows.array){
                 add(r.kind==Json::Kind::Object&&yes(r,"ok"),"E_MATRIX_FAILED");if(!yes(r,"ok"))continue;
+                if(eq(m,"measurementEngine","native-cpp")){
+                    auto id=str(r,"caseId");auto name=fs::path(wide(id));add(!id.empty()&&name==name.filename(),"E_NATIVE_CASE_PATH");
+                    if(!id.empty()&&name==name.filename())try{verifyNativeFormalCase(file.parent_path()/name,r,m);}catch(...){add(false,"E_NATIVE_CASE_INTEGRITY");}
+                }
                 auto variant=str(r,"variant");if(variant=="B0"){++cb;++b0;add(yes(field(r,"independentBaselineEvidence"),"baselineContractComplete"),"E_B0_EVIDENCE");}else if(variant=="P"){++cp;++p;}else add(false,"E_MATRIX_METHOD_UNEXPECTED");
                 auto h=str(r,"scenarioInputSha256"),ph=str(r,"physicalScenarioInputSha256");add(hex(h,64),"E_SCENARIO_INPUT_HASH_MISSING");add(hex(ph,64),"E_PHYSICAL_INPUT_HASH_MISSING");
                 auto key=Key{profile,str(r,"scenario"),str(r,"seed"),str(r,"repetition")};

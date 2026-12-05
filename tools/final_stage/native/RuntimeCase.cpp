@@ -3,6 +3,11 @@
 #include <charconv>
 #include <stdexcept>
 #include <set>
+#include <iomanip>
+#include <sstream>
+#include <tuple>
+#include <cmath>
+#include <iostream>
 namespace experiment {
 namespace {
 void need(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
@@ -23,9 +28,9 @@ void verifyMember(const fs::path& root,const Json& manifest,const char* pathKey,
     eq(manifest,pathKey,Json::string(expected));const auto p=root/fs::path(expected);
     need(fs::is_regular_file(p)&&!fs::is_symlink(p)&&sha256File(p)==scalar(field(manifest,hashKey)),"Frozen member mismatch");
 }
-void verifyGit(const fs::path& repo,const fs::path& dir,const fs::path& git,const std::string& sha){
+void verifyGit(const fs::path& repo,const fs::path& dir,const fs::path& git,const std::string& sha,const std::string& branch="cpp-experiment-migration"){
     auto run=[&](const wchar_t* name,std::vector<std::wstring> args){auto p=dir/name;auto r=runProcess({git,repo,p,std::move(args),30000});need(!r.timedOut&&r.exitCode==0,"Git check failed");return strip(readFile(p/L"stdout.log"));};
-    need(run(L"branch",{L"branch",L"--show-current"})=="cpp-experiment-migration","Development branch required");
+    need(run(L"branch",{L"branch",L"--show-current"})==branch,"Experiment branch changed");
     need(run(L"head",{L"rev-parse",L"HEAD"})==sha,"Session commit changed");
     need(run(L"status",{L"status",L"--porcelain=v1",L"--untracked-files=all"}).empty(),"Dirty worktree");
 }
@@ -39,50 +44,64 @@ Json methodSettings(const std::string& method){
     if(method=="B0")flags["forceAllDynamic"]=Json::boolean(true);
     flags["stateStorage"]=Json::string("IntegratedRecord");return Json::record(std::move(flags));
 }
-void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,const fs::path& git,bool qualification,unsigned cycles,const std::string& runKey){
-    auto repo=fs::canonical(repoInput),session=fs::canonical(sessionInput);
-    auto preparation=load(session/L"preparation_result.json"),identity=load(session/L"session.json");
-    eq(preparation,"status",Json::string("DEVELOPMENT_ASSET_READY"));eq(preparation,"formalEvidence",Json::boolean(false));
-    eq(identity,"formalEvidence",Json::boolean(false));eq(identity,"status",Json::string("DEVELOPMENT_SESSION_CREATED"));
-    eq(identity,"commit",field(preparation,"commit"));eq(identity,"sessionId",field(preparation,"sessionId"));
-    auto sha=scalar(field(identity,"commit"));
-    auto viewer=repo/L"bin"/L"Release"/L"HairSystem"/L"HairSystem.exe";
-    auto asset=session/L"development_asset",manifestPath=asset/L"development_asset_manifest.json";
+namespace {
+Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::path& git,const fs::path& nvidia,const Json& run,const fs::path& base,bool formal,const std::string& revision){
+    auto preparation=load(session/(formal?L"formal_session.json":L"preparation_result.json"));
+    auto identity=load(session/(formal?L"formal_session.json":L"session.json"));
+    auto sha=scalar(field(identity,formal?"formalCommit":"commit"));
+    auto viewer=repo/L"bin/Release/HairSystem/HairSystem.exe";
+    auto asset=session/(formal?L"asset":L"development_asset");
+    auto manifestPath=asset/(formal?L"frozen_asset_manifest.json":L"development_asset_manifest.json");
     auto manifest=load(manifestPath);
-    eq(manifest,"freezeStatus",Json::string("DEVELOPMENT_FROZEN"));eq(manifest,"formalEvidence",Json::boolean(false));eq(manifest,"sourceCommitSha",Json::string(sha));
+    const auto branch=formal?"main":"cpp-experiment-migration";
+    if(formal){
+        eq(identity,"branch",Json::string("main"));
+        eq(manifest,"freezeStatus",Json::string("FROZEN"));
+        eq(manifest,"sourceCommitSha",Json::string(sha));
+        eq(identity,"viewerSigningRequired",Json::boolean(true));
+        eq(identity,"viewerSignatureStatus",Json::string("Valid"));
+        need(revision=="70.29"||revision=="70.30"||revision=="70.31"||revision=="70.32","Unsupported formal revision");
+        verifyFormalAsset(asset,viewer);
+    }else{
+        eq(preparation,"status",Json::string("DEVELOPMENT_ASSET_READY"));eq(preparation,"formalEvidence",Json::boolean(false));
+        eq(identity,"formalEvidence",Json::boolean(false));eq(identity,"status",Json::string("DEVELOPMENT_SESSION_CREATED"));
+        eq(identity,"commit",field(preparation,"commit"));eq(identity,"sessionId",field(preparation,"sessionId"));
+        eq(manifest,"freezeStatus",Json::string("DEVELOPMENT_FROZEN"));eq(manifest,"formalEvidence",Json::boolean(false));eq(manifest,"sourceCommitSha",Json::string(sha));
+    }
     auto templatePath=repo/L"docs"/L"sample_assets"/L"final_runtime_suite_template.json";
     auto paramsPath=repo/L"docs"/L"sample_assets"/L"novelty01_frozen_parameters.json";
     auto hardwarePath=repo/L"benchmarks"/L"novelty01"/L"hardware_profiles.json";
-    auto plan=experimentRunPlan(repo,qualification,cycles);
+
+    const auto shaderHash=shaderTreeSha256(repo),contractHash=sha256File(repo/L"docs/experiments/NOVELTY01_FORMAL_CONTRACT_7032.json"),templateHash=sha256File(templatePath),parametersHash=sha256File(paramsPath),hardwareHash=sha256File(hardwarePath);
     const auto verify=[&](){
         eq(preparation,"viewerSha256",Json::string(sha256File(viewer)));
-        eq(preparation,"viewerSignatureEvidenceSha256",Json::string(sha256File(session/L"viewer_signature.json")));
-        auto signedRecord=load(session/L"viewer_signature.json");
-        eq(signedRecord,"signatureStatus",Json::string("Valid"));
-        eq(signedRecord,"viewerSha256",field(preparation,"viewerSha256"));
-        eq(signedRecord,"thumbprint",field(preparation,"viewerSignatureThumbprint"));
+        if(formal){
+            auto sign=session/L"integrity/formal_signing.json";
+            eq(preparation,"signingEvidenceSha256",Json::string(sha256File(sign)));
+            auto signedRecord=load(sign);eq(signedRecord,"status",Json::string("PASS"));eq(signedRecord,"signatureStatus",Json::string("Valid"));
+            eq(signedRecord,"viewerSha256",field(preparation,"viewerSha256"));
+        }else{
+            eq(preparation,"viewerSignatureEvidenceSha256",Json::string(sha256File(session/L"viewer_signature.json")));
+            auto signedRecord=load(session/L"viewer_signature.json");
+            eq(signedRecord,"signatureStatus",Json::string("Valid"));eq(signedRecord,"viewerSha256",field(preparation,"viewerSha256"));eq(signedRecord,"thumbprint",field(preparation,"viewerSignatureThumbprint"));
+            eq(preparation,"shaderBundleSha256",Json::string(shaderHash));eq(preparation,"contractSha256",Json::string(contractHash));eq(preparation,"templateSha256",Json::string(templateHash));eq(preparation,"frozenParametersSha256",Json::string(parametersHash));eq(preparation,"hardwareProfilesSha256",Json::string(hardwareHash));
+        }
         auto verified=verifyViewerSignature(viewer,scalar(field(preparation,"viewerSignatureThumbprint")));
         eq(verified,"viewerSha256",field(preparation,"viewerSha256"));
         eq(preparation,"assetManifestSha256",Json::string(sha256File(manifestPath)));
-        eq(preparation,"shaderBundleSha256",Json::string(shaderTreeSha256(repo)));
-        eq(preparation,"contractSha256",Json::string(sha256File(repo/L"docs"/L"experiments"/L"NOVELTY01_FORMAL_CONTRACT_7032.json")));
-        eq(preparation,"templateSha256",Json::string(sha256File(templatePath)));
-        eq(preparation,"frozenParametersSha256",Json::string(sha256File(paramsPath)));
-        eq(preparation,"hardwareProfilesSha256",Json::string(sha256File(hardwarePath)));
+        need(shaderTreeSha256(repo)==shaderHash&&sha256File(templatePath)==templateHash&&sha256File(paramsPath)==parametersHash&&sha256File(hardwarePath)==hardwareHash,"Source inputs changed");
         verifyMember(asset,manifest,"sourceAssetPath","sourceAssetSha256","asset/novelty01_100k.hairbin");
         verifyMember(asset,manifest,"generatedTopologyPath","generatedTopologySha256","topology/novelty01_100k_topology.bin");
         verifyMember(asset,manifest,"generatorSettingsPath","generatorSettingsSha256","settings/generator_settings.json");
     };
     verify();
-    const Json* found=nullptr;for(const auto& r:field(plan,"runs").array)if(scalar(field(r,"runKey"))==runKey){need(!found,"Duplicate run key");found=&r;}
-    need(found!=nullptr,"Run key is not in selected matrix");const auto& run=*found;
     auto id=scalar(field(run,"caseId")),method=scalar(field(run,"variant")),scenario=scalar(field(run,"scenario")),profile=scalar(field(run,"profile"));
-    auto base=session/L"development_runs"/(qualification?L"qualification":L"formal_design_diagnostic")/wide(scalar(field(run,"stage")))/wide(id);
+    auto runKey=scalar(field(run,"runKey"));
     need(fs::create_directories(base),"Case output already exists");
-    auto result=Json::record({{"schema",Json::string("hairsystem-cpp-development-case-result-v1")},{"formalEvidence",Json::boolean(false)},{"runKey",Json::string(runKey)},{"status",Json::string("RUNNING")}});
+    auto result=Json::record({{"schema",Json::string(formal?"hairsystem-native-formal-case-v1":"hairsystem-cpp-development-case-result-v1")},{"formalEvidence",Json::boolean(false)},{"runKey",Json::string(runKey)},{"status",Json::string("RUNNING")}});
     writeNewJson(base/L"run_started.json",result);
     try{
-        auto before=base/L"git_before";fs::create_directory(before);verifyGit(repo,before,git,sha);
+        auto before=base/L"git_before";fs::create_directory(before);verifyGit(repo,before,git,sha,branch);
         auto timeline=seededTimeline(repo,scenario,uintValue(field(run,"seed")),uintValue(field(run,"warmupFrames")),uintValue(field(run,"measurementFrames")));
         auto timelinePath=base/L"seeded_timeline.json";writeNewFile(timelinePath,dumpJson(timeline)+"\n");
         auto config=field(load(templatePath),"run_defaults");
@@ -94,14 +113,25 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
         c["warmup_frames"]=field(run,"warmupFrames");c["measurement_frames"]=field(run,"measurementFrames");c["measurement_mode"]=field(run,"measurementMode");
         c["follower_strand_count"]=Json::number(96000);c["scenario_timeline"]=pathJson(timelinePath);c["timeline_repeat"]=Json::boolean(true);
         c["asset_manifest"]=pathJson(manifestPath);c["shader_root"]=pathJson(repo/L"apps"/L"dx11_viewer"/L"shaders");
-        c["allowed_asset_source_branches"]=Json::list({Json::string("cpp-experiment-migration")});
+        c["allowed_asset_source_branches"]=Json::list({Json::string(branch)});
+        if(formal)c["formal_revision"]=Json::string(revision);
+        c["real_measurement_required"]=Json::boolean(true);
         c["scenario_input_sha256"]=Json::string(sha256File(timelinePath));c["physical_scenario_input_sha256"]=field(field(timeline,"seedInput"),"physicalInputSha256");
         c["seed_algorithm"]=field(field(timeline,"seedInput"),"algorithm");
         c["assertions"]=Json::record({{"min_applied_events",Json::number(field(timeline,"events").array.size())}});
+        if(formal){
+            auto tele=field(load(templatePath),"telemetry_contract");
+            c["required_telemetry_fields"]=field(tele,"required_fields");
+            // All profiles must expose actual frame/GPU timing and settings.
+            c["required_availability"]=Json::list({Json::string("FrameInterval"),Json::string("GpuTiming"),Json::string("ObservedSettings"),Json::string("AdapterIdentity"),Json::string("ResultIntegrity")});
+            c["minimum_process_memory_sample_coverage"]=parseJson("0.95");
+            c["maximum_process_private_memory_mib"]=Json::number(32768);
+        }
         c["minimum_visual_non_background_ratio"]=parseJson("0.001");c["minimum_visual_bounding_box_ratio"]=parseJson("0.001");c["minimum_visual_luminance_stddev"]=parseJson("0.0");
         c["visual_validation_policy"]=Json::string("foreground-occupancy-bounds-v3-100k-framing");
-        c["hardware_profile_strict"]=Json::boolean(profile!="pilot");
-        if(profile!="pilot"){
+        c["hardware_profile_strict"]=Json::boolean(profile!="pilot"&&profile!="smoke");
+        if(profile!="pilot"&&profile!="smoke"){
+            c["hardware_profile"]=Json::string("measurement_rtx4070ti_super");
             c["hardware_profile_contract"]=field(field(load(hardwarePath),"profiles"),"measurement_rtx4070ti_super");
             auto limits=field(c["hardware_profile_contract"],"executionContract");
             for(auto kv:std::map<std::string,std::string>{{"minimumGpuTimingCoverage","minimum_gpu_timing_coverage"},{"maximumProcessPrivateMemoryMiB","maximum_process_private_memory_mib"},{"targetProcessPrivateMemoryMiB","target_process_private_memory_mib"},{"maximumDxgiLocalUsageMiB","maximum_dxgi_local_usage_mib"},{"minimumProcessMemorySampleCoverage","minimum_process_memory_sample_coverage"}})c[kv.second]=field(limits,kv.first);
@@ -133,6 +163,12 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
         writeNewJson(casePath,config);
         ProcessSpec spec{viewer,viewer.parent_path(),base/L"process",{L"--formal-run",L"--no-local-capture"},uintValue(c["timeout_seconds"])*1000u};
         spec.isolateHairGpuEnvironment=true;spec.guardWindow=true;spec.sampleProcess=true;
+        if(formal){
+            spec.sampleIntervalMs=1000;
+            if(revision=="70.31"||revision=="70.32"){
+                spec.formalWindowRevision=revision;spec.formalWindowEvidence=base/wide(revision=="70.32"?"formal_window_guard_7032.json":"formal_window_guard_7031.json");
+            }
+        }
         auto set=[&](const std::string& name,const std::string& val){spec.environment[wide(name)]=wide(val);};
         for(const auto& kv:controls)set(kv.first,scalar(kv.second));
         for(auto k:{"EXPERIMENT_MODE","AUTO_EXIT_AFTER_CAPTURE","STRICT_VALIDATION","REAL_MEASUREMENT","AUTO_TELEMETRY","ASSET_FROZEN"})set(std::string("HAIRGPU_")+k,"1");
@@ -141,18 +177,28 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
         for(auto kv:std::map<std::string,fs::path>{{"CASE_JSON",casePath},{"OUTPUT_DIR",base},{"TELEMETRY_DIR",base},{"N01_TELEMETRY_DIR",base},{"TELEMETRY_CSV",frames},{"TELEMETRY_JSONL",jsonl},{"SETTINGS_JSON",file(L"_settings.json")},{"SUMMARY_JSON",file(L"_summary.json")},{"VISUAL_CAPTURE_BMP",file(L"_visual.bmp")},{"SCENARIO_TIMELINE",timelinePath},{"ASSET_MANIFEST",manifestPath},{"FROZEN_ASSET_MANIFEST",manifestPath},{"FORMAL_ASSET_PATH",asset/L"asset"/L"novelty01_100k.hairbin"}})set("HAIRGPU_"+kv.first,pathText(kv.second));
         set("HAIRGPU_TELEMETRY_RUN_NAME",id);set("HAIRGPU_COMMIT_SHA",sha);
         set("HAIRGPU_EXECUTABLE_SHA256",scalar(field(preparation,"viewerSha256")));set("HAIRGPU_SCENARIO_TIMELINE_SHA256",scalar(c["scenario_input_sha256"]));
-        set("HAIRGPU_ASSET_MANIFEST_SHA256",scalar(field(preparation,"assetManifestSha256")));set("HAIRGPU_SHADER_BUNDLE_SHA256",scalar(field(preparation,"shaderBundleSha256")));
+        set("HAIRGPU_ASSET_MANIFEST_SHA256",scalar(field(preparation,"assetManifestSha256")));set("HAIRGPU_SHADER_BUNDLE_SHA256",shaderHash);
         set("HAIRGPU_ASSET_SHA256",scalar(field(manifest,"sourceAssetSha256")));
         for(auto& kv:checkedAssetBinding(manifest,asset/L"asset/novelty01_100k.hairbin",asset/L"topology/novelty01_100k_topology.bin",asset/L"settings/generator_settings.json"))spec.environment[kv.first]=kv.second;
         auto methodHash=sha256Bytes(dumpJson(c["method_settings"]));set("HAIRGPU_REQUESTED_METHOD_SETTINGS_SHA256",methodHash);set("HAIRGPU_APPLIED_METHOD_SETTINGS_SHA256",methodHash);
         for(const auto& kv:c["method_settings"].object)set(kv.first=="forceAllDynamic"?"HAIRGPU_FORCEALLDYNAMIC":kv.first=="stateStorage"?"HAIRGPU_STATESTORAGE":flagEnvironment(kv.first),envValue(kv.second));
         std::map<std::string,Json> actual;for(const auto& kv:spec.environment)actual[utf8(kv.first)]=Json::string(utf8(kv.second));writeNewJson(base/L"runtime_environment.json",Json::record(std::move(actual)));
+        Json hostBefore,hostAfter;
+        if(formal)hostBefore=nativeFormalHostSnapshot(repo,nvidia,base/L"host_pre");
         auto r=runProcess(spec);result.object["nativeExitCode"]=Json::number(r.nativeExitCode);result.object["effectiveExitCode"]=Json::number(r.exitCode);
         need(!r.timedOut&&r.exitCode==0&&r.guardPassed,"Viewer or window guard failed");
         verify();need(sha256File(timelinePath)==scalar(c["scenario_input_sha256"]),"Timeline changed");
-        auto after=base/L"git_after";fs::create_directory(after);verifyGit(repo,after,git,sha);
+        auto after=base/L"git_after";fs::create_directory(after);verifyGit(repo,after,git,sha,branch);
+        if(formal){
+            hostAfter=nativeFormalHostSnapshot(repo,nvidia,base/L"host_post");
+            for(auto k:{"gpu","gpuDriver","gpuUuid","gpuVramMiB","physicalCpuCores"})eq(hostAfter,k,field(hostBefore,k));
+        }
         auto resources=auditProcessSamples(base/L"process"/L"development_process_samples.jsonl",config);
         writeNewJson(base/L"development_hardware_audit.json",resources);
+        if(formal){
+            auto status=scalar(field(resources,"status"));
+            need(status=="OBSERVED_WITHIN_LIMITS"||status=="THERMAL_OR_CLOCK_OUTCOME_MISSED","Process resource evidence missing or memory limit exceeded");
+        }
         auto audit=auditDevelopmentTelemetry(frames,jsonl,config);writeNewJson(base/L"development_telemetry_audit.json",audit);
         need(field(audit,"integrityPassed").scalar=="true","Frame telemetry audit failed");
         auto settings=load(file(L"_settings.json")),summary=load(file(L"_summary.json"));
@@ -161,6 +207,10 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
         if(method=="B0")validateBaselineEvidence(base,settings,summary);
         else {
             auto novelty=validateProposalTelemetry(file(L"_novelty01.csv"));
+            if(formal){
+                auto check=nativePreflight(repo,false,true,file(L"_novelty01.csv"));eq(check,"passed",Json::boolean(true));
+                writeNewJson(base/L"novelty01_telemetry_validation.json",check);
+            }
             writeNewJson(base/L"development_novelty_audit.json",novelty);
             auto decisionPath=file(L"_novelty01.jsonl");
             if(fs::is_regular_file(decisionPath)){
@@ -182,8 +232,114 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
         result.object["p95ThresholdPassed"]=field(audit,"p95ThresholdPassed");
         result.object["p95FrameMilliseconds"]=field(audit,"p95FrameMilliseconds");
         result.object["artifactIndex"]=evidenceIndex(base);
-        result.object["status"]=Json::string("CAPTURED_PENDING_FULL_VALIDATION");
-    }catch(...){result.object["status"]=Json::string("FAIL");try{writeNewJson(base/L"run_result.json",result);}catch(...){}throw;}
-    writeNewJson(base/L"run_result.json",result);
+        result.object["status"]=Json::string(formal?"NATIVE_FORMAL_CASE_VALID":"CAPTURED_PENDING_FULL_VALIDATION");
+        if(formal){
+            std::vector<Json> issues;
+            for(auto& outcome:field(audit,"performanceOutcomes").array)if(scalar(field(outcome,"passed"))!="true"){
+                issues.push_back(Json::record({{"code",Json::string("Q_"+scalar(field(outcome,"metric")))},{"severity",Json::string("quality")},{"expected",field(outcome,"threshold")},{"observed",field(outcome,"observed")}}));
+            }
+            for(auto kv:std::map<std::string,std::pair<std::string,double>>{{"gpuTemperatureMaxC",{"E_HARDWARE_GPU_TEMPERATURE",88}},{"gpuTemperatureSpreadC",{"E_HARDWARE_GPU_TEMPERATURE_SPREAD",12}},{"gpuClockDropRatio",{"E_HARDWARE_GPU_CLOCK_DROP",0.15}}}){
+                auto observed=field(resources,kv.first);need(observed.kind==Json::Kind::Number,"GPU health evidence unavailable");
+                if(std::stod(observed.scalar)>kv.second.second)issues.push_back(Json::record({{"code",Json::string(kv.second.first)},{"severity",Json::string("error")},{"expected",parseJson(std::to_string(kv.second.second))},{"observed",observed}}));
+            }
+            for(const auto& snapshot:{hostBefore,hostAfter})if(std::stod(scalar(field(snapshot,"temperatureC")))>88)issues.push_back(Json::record({{"code",Json::string("E_HARDWARE_GPU_TEMPERATURE_ENDPOINT")},{"severity",Json::string("error")},{"expected",Json::number(88)},{"observed",field(snapshot,"temperatureC")}}));
+            auto validation=Json::record({{"valid",Json::boolean(issues.empty()||std::none_of(issues.begin(),issues.end(),[](const Json& j){return j.object.at("severity").scalar=="error";}))},{"qualityGatePassed",Json::boolean(issues.empty())},{"issues",Json::list(issues)},{"aggregate",audit},{"processMemory",resources},{"visualMetrics",visual}});
+            if(revision!="70.29")validation=formalOutcomePolicy(validation,revision);
+            writeNewJson(file(L"_validation.json"),validation);
+            eq(validation,"valid",Json::boolean(true));
+            result.object["validation"]=validation;
+            result.object["scenarioInputSha256"]=c["scenario_input_sha256"];
+            result.object["physicalScenarioInputSha256"]=c["physical_scenario_input_sha256"];
+            result.object["formalEvidence"]=Json::boolean(true);
+            result.object["artifactIndex"]=evidenceIndex(base);
+        }
+    }catch(...){result.object["status"]=Json::string("FAIL");result.object["formalEvidence"]=Json::boolean(false);try{writeNewJson(base/L"run_result.json",result);}catch(...){}throw;}
+    writeNewJson(base/L"run_result.json",result);return result;
+}
+std::vector<std::string> splitList(const std::string& raw){
+    std::vector<std::string> out;std::set<std::string> seen;std::istringstream stream(raw);std::string part;
+    while(std::getline(stream,part,',')){need(!part.empty()&&seen.insert(part).second,"Invalid or duplicate matrix dimension");out.push_back(part);}
+    need(!out.empty(),"Empty matrix dimension");return out;
+}
+std::string caseId(const std::string& profile,const std::string& variant,const std::string& scenario,unsigned seed,unsigned rep){
+    std::ostringstream o;o<<"N01_"<<profile<<"_"<<variant<<"_"<<scenario<<"_seed"<<std::setw(3)<<std::setfill('0')<<seed<<"_r"<<std::setw(2)<<rep+1;return o.str();
+}
+}
+void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,const fs::path& git,bool qualification,unsigned cycles,const std::string& runKey){
+    auto repo=fs::canonical(repoInput),session=fs::canonical(sessionInput);auto plan=experimentRunPlan(repo,qualification,cycles);
+    const Json* found=nullptr;for(const auto& r:field(plan,"runs").array)if(scalar(field(r,"runKey"))==runKey){need(!found,"Duplicate run key");found=&r;}
+    need(found,"Run key is not in selected matrix");const auto& r=*found;
+    auto base=session/L"development_runs"/(qualification?L"qualification":L"formal_design_diagnostic")/wide(scalar(field(r,"stage")))/wide(scalar(field(r,"caseId")));
+    (void)captureNativeCase(repo,session,git,{},r,base,false,"70.32");
+}
+Json nativeFormalMatrixPlan(const fs::path& repo,const std::string& profile,const std::string& scenarios,const std::string& seeds,unsigned repetitions,const std::string& revision){
+    struct Profile{unsigned warm,frames;const char* mode;bool truth;};
+    const std::map<std::string,Profile> profiles={{"smoke",{120,360,"quality",true}},{"pilot",{300,1800,"quality",true}},{"formal",{600,6000,"quality",true}},{"performance",{600,6000,"performance",false}},{"determinism",{600,6000,"determinism",true}},{"soak",{600,108000,"robustness",true}}};
+    need(profiles.count(profile)==1&&repetitions>0&&repetitions<=100,"Invalid formal profile/repetitions");
+    need(revision=="70.29"||revision=="70.30"||revision=="70.31"||revision=="70.32","Invalid revision");
+    auto contract=load(repo/L"docs/experiments"/wide(revision=="70.29"?"NOVELTY01_FORMAL_CONTRACT.json":"NOVELTY01_FORMAL_CONTRACT_"+revision.substr(0,2)+revision.substr(3)+".json"));
+    auto pr=profiles.at(profile);std::vector<Json> ss,sd;
+    for(auto sc:splitList(scenarios)){need(sc.size()==3&&field(contract,"scenarios").object.count(sc)==1,"Unknown scenario");ss.push_back(Json::string(sc));}
+    for(auto raw:splitList(seeds)){unsigned seed=0;auto n=std::from_chars(raw.data(),raw.data()+raw.size(),seed);need(n.ec==std::errc{}&&n.ptr==raw.data()+raw.size()&&seed>0,"Invalid seed");sd.push_back(Json::number(seed));}
+    for(auto m:{"B0","P"})eq(field(field(contract,"baselines"),m),"method",Json::string(m));
+    auto order=legacyMatrixOrder(Json::record({{"variants",Json::list({Json::string("B0"),Json::string("P")})},{"scenarios",Json::list(ss)},{"seeds",Json::list(sd)},{"repetitions",Json::number(repetitions)},{"schedule",Json::string("counterbalanced")}}));
+    std::vector<Json> rows;for(auto& line:order.array){
+        auto sc=scalar(line.array[1]),method=scalar(line.array[4]);auto seed=uintValue(line.array[2]),rep=uintValue(line.array[3]);
+        auto id=caseId(profile,method,sc,seed,rep);auto runtime=field(field(field(contract,"scenarios"),sc),"runtimeScenarioName");
+        rows.push_back(Json::record({{"caseId",Json::string(id)},{"runKey",Json::string(id)},{"profile",Json::string(profile)},{"stage",Json::string(profile)},{"runOrder",line.array[0]},{"variant",line.array[4]},{"scenario",line.array[1]},{"runtimeScenario",runtime},{"seed",line.array[2]},{"repetition",line.array[3]},{"warmupFrames",Json::number(pr.warm)},{"measurementFrames",Json::number(pr.frames)},{"measurementMode",Json::string(pr.mode)},{"groundTruth",Json::boolean(pr.truth)}}));
+    }
+    return Json::record({{"profile",Json::string(profile)},{"scenarios",Json::list(ss)},{"seeds",Json::list(sd)},{"repetitions",Json::number(repetitions)},{"schedule",Json::string("counterbalanced")},{"runs",Json::list(rows)},{"formalEvidence",Json::boolean(false)}});
+}
+int runNativeFormalMatrix(const fs::path& repoInput,const fs::path& sessionInput,const fs::path& git,const fs::path& nvidia,const fs::path& outInput,const std::string& profile,const std::string& scenarios,const std::string& seeds,unsigned repetitions,const std::string& revision){
+    auto repo=fs::canonical(repoInput),session=fs::canonical(sessionInput),out=fs::absolute(outInput);
+    need(fs::is_directory(out)&&fs::is_empty(out),"Formal output must be a fresh empty directory");
+    need(git.is_absolute()&&nvidia.is_absolute()&&fs::is_regular_file(git)&&fs::is_regular_file(nvidia),"Explicit tool paths required");
+    auto manifest=load(session/L"formal_session.json");eq(manifest,"measurementEngine",Json::string("native-cpp"));eq(manifest,"branch",Json::string("main"));
+    auto plan=nativeFormalMatrixPlan(repo,profile,scenarios,seeds,repetitions,revision);writeNewJson(out/L"native_matrix_plan.json",plan);
+    auto preflight=nativePreflight(repo,true,true);writeNewJson(out/L"novelty01_preflight.json",preflight);eq(preflight,"passed",Json::boolean(true));
+    std::vector<Json> results,parity,variation,determinism;bool aborted=false;std::string reason;
+    std::map<std::tuple<std::string,std::string,std::string>,std::pair<std::string,std::string>> paired;
+    std::map<std::pair<std::string,std::string>,std::map<std::string,std::string>> seedHashes;
+    std::map<std::tuple<std::string,std::string,std::string>,std::vector<Json>> repeats;
+    for(const auto& run:field(plan,"runs").array){
+        auto id=scalar(field(run,"caseId")),variant=scalar(field(run,"variant")),sc=scalar(field(run,"scenario")),seed=scalar(field(run,"seed")),rep=scalar(field(run,"repetition"));
+        Json row=Json::record({{"caseId",field(run,"caseId")},{"runOrder",field(run,"runOrder")},{"variant",field(run,"variant")},{"scenario",field(run,"scenario")},{"seed",field(run,"seed")},{"repetition",field(run,"repetition")},{"ok",Json::boolean(false)}});
+        try{
+            auto dir=out/wide(id);auto capture=captureNativeCase(repo,session,git,nvidia,run,dir,true,revision);
+            auto summary=load(dir/(wide(id)+L"_summary.json"));auto h=scalar(field(capture,"scenarioInputSha256")),ph=scalar(field(capture,"physicalScenarioInputSha256"));
+            row.object["scenarioInputSha256"]=Json::string(h);row.object["physicalScenarioInputSha256"]=Json::string(ph);
+            row.object["seedAlgorithm"]=Json::string("sha256-scenario-physical-input-v2");row.object["result"]=field(capture,"validation");
+            row.object["nativeCaseResultSha256"]=Json::string(sha256File(dir/L"run_result.json"));
+            row.object["independentBaselineEvidence"]=variant=="B0"?Json::record({{"baselineContractComplete",Json::boolean(true)},{"method",Json::string("B0")},{"novelty01TelemetryFiles",Json::number(0)}}):Json{};
+            auto key=std::make_tuple(sc,seed,rep);auto prior=paired.find(key);if(prior==paired.end())paired.emplace(key,std::make_pair(h,ph));else if(prior->second!=std::make_pair(h,ph))parity.push_back(Json::record({{"caseId",Json::string(id)},{"issue",Json::string("paired input mismatch")}}));
+            seedHashes[{sc,variant}][seed]=ph;
+            if(profile=="determinism"){
+                Json hashes=Json::record({});for(auto k:{"stateSequenceHash","compactionSequenceHash","finalPositionHash"}){auto v=field(summary,k);need(!v.scalar.empty()&&v.scalar!="0"&&v.kind!=Json::Kind::Null,"Missing deterministic hash");hashes.object[k]=v;}
+                repeats[{sc,seed,variant}].push_back(hashes);
+            }
+            row.object["ok"]=Json::boolean(true);
+        }catch(const std::exception& ex){aborted=true;reason=ex.what();row.object["error"]=Json::string(reason);}
+        results.push_back(row);if(aborted)break;
+    }
+    for(const auto& kv:seedHashes){std::set<std::string> hashes;for(const auto& x:kv.second)hashes.insert(x.second);if(hashes.size()!=kv.second.size())variation.push_back(Json::string("different seeds produced identical physical inputs"));}
+    for(auto& kv:repeats){for(auto& hash:kv.second)if(dumpJson(hash)!=dumpJson(kv.second.front())){determinism.push_back(Json::record({{"scenario",Json::string(std::get<0>(kv.first))},{"variant",Json::string(std::get<2>(kv.first))},{"issue",Json::string("determinism hash mismatch")}}));break;}}
+    bool passed=!aborted&&parity.empty()&&variation.empty()&&results.size()==field(plan,"runs").array.size()&&(revision!="70.29"||determinism.empty());
+    auto summary=Json::record({{"schema",Json::string("novelty01-matrix-native-v1")},{"measurementEngine",Json::string("native-cpp")},{"formalRevision",Json::string(revision)},{"profile",Json::string(profile)},{"variants",Json::list({Json::string("B0"),Json::string("P")})},{"scenarios",field(plan,"scenarios")},{"seeds",field(plan,"seeds")},{"repetitions",field(plan,"repetitions")},{"schedule",field(plan,"schedule")},{"runCount",Json::number(results.size())},{"passed",Json::boolean(passed)},{"aborted",Json::boolean(aborted)},{"abortReason",Json::string(reason)},{"dryRun",Json::boolean(false)},{"scenarioInputParityIssues",Json::list(parity)},{"seedVariationIssues",Json::list(variation)},{"determinismIssues",Json::list(revision=="70.29"?determinism:std::vector<Json>{})},{"determinismOutcomeIssues",Json::list(revision=="70.29"?std::vector<Json>{}:determinism)},{"results",Json::list(results)}});
+    writeNewJson(out/L"novelty01_matrix_summary.json",summary);std::cout<<dumpJson(summary)<<"\n";return passed?0:2;
+}
+void verifyNativeFormalCase(const fs::path& directory,const Json& row,const Json& session){
+    auto p=directory/L"run_result.json";eq(row,"nativeCaseResultSha256",Json::string(sha256File(p)));auto result=load(p);
+    eq(result,"status",Json::string("NATIVE_FORMAL_CASE_VALID"));eq(result,"formalEvidence",Json::boolean(true));
+    eq(result,"scenarioInputSha256",field(row,"scenarioInputSha256"));eq(result,"physicalScenarioInputSha256",field(row,"physicalScenarioInputSha256"));
+    verifyEvidenceIndex(directory,field(result,"artifactIndex"));eq(field(result,"validation"),"valid",Json::boolean(true));
+    auto id=scalar(field(row,"caseId"));auto caseJson=load(directory/(wide(id)+L"_case.json"));
+    eq(caseJson,"case_id",field(row,"caseId"));eq(caseJson,"method",field(row,"variant"));eq(caseJson,"seed",field(row,"seed"));
+    eq(caseJson,"repetition_index",field(row,"repetition"));
+    auto settings=load(directory/(wide(id)+L"_settings.json"));eq(settings,"commitSha",field(session,"formalCommit"));eq(settings,"executableSha256",field(session,"viewerSha256"));eq(settings,"assetManifestSha256",field(session,"assetManifestSha256"));
+}
+void nativeFormalMatrixSelfTest(const fs::path& repo){
+    auto p=nativeFormalMatrixPlan(repo,"determinism","S01,S13","1,2",2,"70.32");
+    auto rows=field(p,"runs").array;need(rows.size()==16&&scalar(field(rows[0],"variant"))=="B0"&&scalar(field(rows[2],"variant"))=="P"&&scalar(field(rows[8],"variant"))=="P","Native formal ordering mismatch");
+    need(scalar(field(rows[0],"measurementFrames"))=="6000"&&scalar(field(rows[0],"caseId"))=="N01_determinism_B0_S01_seed001_r01","Native formal case contract mismatch");
 }
 }

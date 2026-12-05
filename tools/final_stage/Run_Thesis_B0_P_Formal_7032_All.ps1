@@ -376,7 +376,7 @@ function Approve-HardwareProfile {
 
     foreach ($field in @(
         "cpu", "gpu", "gpuDriver", "windowsVersion", "windowsBuild",
-        "visualStudioVersion", "msvcVersion", "windowsSdkVersion", "pythonVersion"
+        "visualStudioVersion", "msvcVersion", "windowsSdkVersion", "measurementEngine"
     )) {
         if (
             -not ($profile.PSObject.Properties.Name -contains $field) -or
