@@ -230,6 +230,7 @@
             N01UnbindCompute(m_context.Get());
         }
 
+        if (!runtime.contiguousGuideGroups)
         {
             ID3D11Buffer* localCb = runtime.constantBuffer.Get();
             m_context->CSSetConstantBuffers(0u, 1u, &localCb);
@@ -241,8 +242,7 @@
                 nullptr
             };
             ID3D11UnorderedAccessView* uavs[5] =
-            if (!runtime.contiguousGuideGroups)
-        {
+            {
                 nullptr,
                 nullptr,
                 nullptr,
