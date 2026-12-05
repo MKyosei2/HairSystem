@@ -105,6 +105,8 @@ int completionGate(const fs::path& config,const fs::path& output,const std::stri
 void completionGateSelfTest();
 int preNoveltyAggregate(const fs::path& root,const fs::path& config,const fs::path& repo,const fs::path& git,const fs::path& tar,unsigned seed,bool v2);
 void preNoveltySelfTest();
+int finalEvidenceReport(const fs::path& root,const fs::path& output);
+void finalEvidenceSelfTest();
 void preNoveltySourceContracts(const fs::path& repo);
 void finalDatabaseSelfTest(const fs::path& schema,const fs::path& output);
 void noveltySourceContracts(const fs::path& repo);

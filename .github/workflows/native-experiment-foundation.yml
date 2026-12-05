@@ -178,20 +178,13 @@ jobs:
           $j = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
           if ($j.counts.groups -ne 508000 -or $j.counts.blocks -ne 15875 -or $j.counts.totalPoints -ne 12800000) { throw "Resource geometry mismatch" }
           if ($j.totals.qualityRunPeakEstimateBytes -ne ($j.totals.proposalSteadyBytes + $j.totals.commonViewerBytes + $j.totals.groundTruthAdditionalBytes)) { throw "Resource total mismatch" }
-      - name: Run native-bridge trajectory regression fixtures
-        shell: powershell
-        run: |
-          python -m unittest discover -s tests/final_stage -p test_novelty01_final_evidence.py -v
-          if ($LASTEXITCODE -ne 0) { throw "Trajectory bridge regression failed" }
       - name: Verify migrated extended and exploratory analyses and legacy bridge
         shell: python
         run: |
           import sys, pathlib
           sys.path.insert(0,str(pathlib.Path("tools/final_stage").resolve()))
-          import hairgpu_final_evidence as e
           import subprocess, json
           import hairgpu_runtime_suite as r
-          assert e.crossover([],[]) == {}
           exe = pathlib.Path("bin/Release/HairSystemExperiment/HairSystemExperiment.exe").resolve()
           for phase,count in (("scale",5),("shape",6),("multi-scalp",3),("fiber-patch",2)):
               plan = json.loads(subprocess.check_output([str(exe),"--exploratory-plan",phase]))

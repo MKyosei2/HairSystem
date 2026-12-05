@@ -15,7 +15,7 @@ canonical frozen-100k asset manifest, run:
 .\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase guide-reference -Output out/thesis_guide_reference -AssetManifest PATH_TO_FROZEN_MANIFEST -ContinueOnError
 .\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase mechanisms -Output out/thesis_mechanisms -AssetManifest PATH_TO_FROZEN_MANIFEST -ContinueOnError
 .\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase reference -Output out/thesis_follower_reference -AssetManifest PATH_TO_FROZEN_MANIFEST -ContinueOnError
-python tools/final_stage/hairgpu_final_evidence.py --session out --output out/thesis_final_evidence.json
+bin/Release/HairSystemExperiment/HairSystemExperiment.exe --final-evidence out out/thesis_final_evidence.json
 ~~~
 
 Use separate new directories for sensitivity, fault, feedback, memory,
@@ -61,7 +61,7 @@ for final_experiment phases; set HAIRGPU_FROZEN_ASSET_MANIFEST or pass
 .\tools\final_stage\Run-NativeDiagnostic.ps1 -Exploratory -Phase shape -Output out/shape -Quality
 .\tools\final_stage\Run-NativeDiagnostic.ps1 -Exploratory -Phase multi-scalp -Output out/multi_scalp -Quality
 .\tools\final_stage\Run-NativeDiagnostic.ps1 -Exploratory -Phase fiber-patch -Output out/fiber_patch -Quality
-python tools/final_stage/hairgpu_final_evidence.py --session out --output out/extended_evidence.json
+bin/Release/HairSystemExperiment/HairSystemExperiment.exe --final-evidence out out/extended_evidence.json
 ~~~
 
 - Scale: 25k/50k/100k displayed strands; 32/64/128 points. Exploratory
@@ -189,7 +189,7 @@ Run the same built Release viewer with a fresh output directory:
 
 ```powershell
 .\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase performance-causes -Output results/performance_causes_20261205
-python tools/final_stage/hairgpu_final_evidence.py --session results/performance_causes_20261205 --output results/performance_causes_report.json
+bin/Release/HairSystemExperiment/HairSystemExperiment.exe --final-evidence results/performance_causes_20261205 results/performance_causes_report.json
 ```
 
 Four successive B0/P configurations isolate strict CPU admission, dense

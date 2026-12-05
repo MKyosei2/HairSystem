@@ -21,7 +21,7 @@ Set the actual absolute path from the existing formal session (not a dummy):
 ```powershell
 $env:HAIRGPU_FROZEN_ASSET_MANIFEST = (Resolve-Path "PATH_TO_PREVIOUS_SESSION/asset/frozen_asset_manifest.json").Path
 .\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase qualification -Output evidence/qualification
-python tools/final_stage/hairgpu_final_evidence.py --session evidence/qualification --output evidence/qualification_report.json
+bin/Release/HairSystemExperiment/HairSystemExperiment.exe --final-evidence evidence/qualification evidence/qualification_report.json
 ```
 
 Qualification is four actual short B0/P runs (S01 and S15). Check errors,
@@ -41,7 +41,7 @@ large confirmation matrix. Build and shader gate success alone is not GPU proof.
 .\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase memory -Output evidence/memory
 .\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase ablation -Output evidence/ablation
 .\tools\final_stage\Run-NativeDiagnostic.ps1 -Phase confirmation -Arm optimized -Output evidence/confirmation
-python tools/final_stage/hairgpu_final_evidence.py --session evidence --output evidence/final_report.json
+bin/Release/HairSystemExperiment/HairSystemExperiment.exe --final-evidence evidence evidence/final_report.json
 ```
 
 Choose confirmation settings from diagnostic results and freeze the choice
