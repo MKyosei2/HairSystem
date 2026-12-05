@@ -97,6 +97,13 @@ void validateDevelopmentQualification(const fs::path& repo,const fs::path& sessi
 Json resourceEstimate(const fs::path& repo);
 Json namingAudit(const fs::path& repo);
 void sourceContractTests(const fs::path& repo);
+void extendedSourceContracts(const fs::path& repo);
+Json compareTrajectories(const fs::path& left,const fs::path& reference,std::uint64_t first,std::uint64_t stop,double dt);
+Json auditStaticClassification(const fs::path& left,const fs::path& reference,const fs::path& flags,std::uint64_t first,std::uint64_t stop,double threshold);
+void trajectorySelfTest();
+void bundleLock(const fs::path& bundle,const fs::path& config,const fs::path& repo,const fs::path& git,bool refreeze);
+void bundleLockSelfTest();
+int startupTest(const fs::path& viewer,const fs::path& report,unsigned repetitions,unsigned startupMs,unsigned runMs,unsigned shutdownMs);
 void captureDevelopmentQualification(const fs::path& repo,const fs::path& session,const fs::path& git,const fs::path& nvidia);
 struct WindowGuard {
     explicit WindowGuard(std::uint32_t pid);

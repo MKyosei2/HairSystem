@@ -8,6 +8,7 @@ import json
 import math
 import random
 import statistics
+import subprocess
 from pathlib import Path
 
 BUDGET = 1000.0 / 60.0
@@ -32,6 +33,27 @@ GPU_PASSES = ("gpuHairMilliseconds", "gpuSimulationMilliseconds",
               "followerReconstructionGpuMilliseconds", "renderPreparationGpuMilliseconds",
               "hairDrawGpuMilliseconds", "telemetryReductionGpuMilliseconds")
 COST_COVERAGE = 0.90
+
+
+def _native_trajectory(*args):
+    exe = Path(__file__).resolve().parents[2] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not exe.is_file():
+        raise ValueError("Build HairSystemExperiment.vcxproj Release x64 before trajectory analysis")
+    try:
+        cp = subprocess.run([str(exe), *map(str, args)], capture_output=True, text=True, encoding="utf-8", timeout=3600)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"Native trajectory analysis failed: {exc}") from exc
+    if cp.returncode:
+        raise ValueError(cp.stderr.strip() or "Native trajectory validation failed")
+    return json.loads(cp.stdout)
+
+
+def compare_trajectory(left, reference, first, stop, dt=1/60):
+    return _native_trajectory("--compare-trajectory", left, reference, first, stop, dt)
+
+
+def audit_static_classification(left, reference, classification, first, stop, threshold_mm=0.5):
+    return _native_trajectory("--audit-static-classification", left, reference, classification, first, stop, threshold_mm)
 
 
 def load(path):
@@ -492,12 +514,10 @@ def analyze(root):
                     try:
                         if applied_mismatches != 0 or not (other.get("novelty") or {}).get("reference_all_update_verified"):
                             raise ValueError("reference route or actual input parity not qualified")
-                        from hairgpu_guide_trajectory import compare
-                        traj = compare(p["trajectory_path"],other["trajectory_path"],p["performance"]["first"],p["performance"]["stop"])
+                        traj = compare_trajectory(p["trajectory_path"],other["trajectory_path"],p["performance"]["first"],p["performance"]["stop"])
                         trajectory={"proposal":p["case"],"reference":other["case"],"arm":p["arm"],"seed":key[1],"scenario":key[0],"status":"INCONCLUSIVE" if traj["invalid_points"] else "OBSERVED",**traj}
                         if p.get("certificate_path"):
                             try:
-                                from hairgpu_guide_trajectory import audit_static_classification
                                 trajectory["certificate_audit"] = audit_static_classification(
                                     p["trajectory_path"], other["trajectory_path"], p["certificate_path"],
                                     p["performance"]["first"], p["performance"]["stop"])
@@ -514,7 +534,7 @@ def analyze(root):
                                 writes=(n.get("counter_sum") or {}).get("follower_written")
                                 if observed<5 or (n.get("counter_coverage_of_partial") or 0)<.25 or writes!=observed*followers*(particles-1):
                                     raise ValueError("full follower writes not verified on observed reference frames")
-                                ftraj=compare(p["follower_trajectory_path"],other["follower_trajectory_path"],p["performance"]["first"],p["performance"]["stop"])
+                                ftraj=compare_trajectory(p["follower_trajectory_path"],other["follower_trajectory_path"],p["performance"]["first"],p["performance"]["stop"])
                                 for sample in ftraj["samples"]:
                                     if sample["guides"]!=min(128,followers) or sample["particles_per_guide"]!=particles:
                                         raise ValueError("follower sampling layout mismatch")

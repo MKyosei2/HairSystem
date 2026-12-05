@@ -215,3 +215,18 @@ Retired paths:
 - `tests/final_stage/test_novelty01_d3d11_binding_counts.py`
 - `tests/final_stage/test_visual_evidence_contract.py`
 - `tests/final_stage/test_novelty01_package_completion_contract.py`
+
+
+## Native trajectory, bundle lock and startup test
+
+Guide/follower trajectory and certificate classification comparisons stream
+one binary snapshot at a time and reject missing, truncated or mismatched
+identities. The legacy final evidence module invokes the native executable
+for these operations. The native lock verifies immutable bundle membership,
+sizes and hashes; the older batch still calls the existing Python freeze
+generator and verifier before creating/rechecking the native lock. The
+startup test launches the real Viewer and requires WM_CLOSE followed by
+zero exit; reports are checkpointed. It is not a substitute for an actual
+GPU startup test. The old safe runtime wrapper has been consolidated into
+its original authoritative runtime suite. The obsolete one-time environment
+patch generator is retired, since it would restore removed scripts.

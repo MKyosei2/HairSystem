@@ -176,3 +176,8 @@ jobs:
           $j = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
           if ($j.counts.groups -ne 508000 -or $j.counts.blocks -ne 15875 -or $j.counts.totalPoints -ne 12800000) { throw "Resource geometry mismatch" }
           if ($j.totals.qualityRunPeakEstimateBytes -ne ($j.totals.proposalSteadyBytes + $j.totals.commonViewerBytes + $j.totals.groundTruthAdditionalBytes)) { throw "Resource total mismatch" }
+      - name: Run native-bridge trajectory regression fixtures
+        shell: powershell
+        run: |
+          python -m unittest discover -s tests/final_stage -p test_novelty01_final_evidence.py -v
+          if ($LASTEXITCODE -ne 0) { throw "Trajectory bridge regression failed" }

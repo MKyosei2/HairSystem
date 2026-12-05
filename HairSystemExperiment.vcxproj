@@ -51,6 +51,10 @@
     <ClCompile Include="tools\final_stage\native\EvidenceContracts.cpp" />
     <ClCompile Include="tools\final_stage\native\SourceContractTests.cpp" />
     <ClCompile Include="tools\final_stage\native\EngineeringAudits.cpp" />
+    <ClCompile Include="tools\final_stage\native\TrajectoryAudit.cpp" />
+    <ClCompile Include="tools\final_stage\native\BundleLock.cpp" />
+    <ClCompile Include="tools\final_stage\native\StartupTest.cpp" />
+    <ClCompile Include="tools\final_stage\native\ExtendedSourceContracts.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

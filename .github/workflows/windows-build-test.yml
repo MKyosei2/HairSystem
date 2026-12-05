@@ -85,7 +85,6 @@ jobs:
             'tests/final_stage/test_novelty01_complete_contract.py',
             'tests/final_stage/test_novelty01_runtime_contract.py',
             'tests/final_stage/test_novelty01_formal_asset_binding_contract.py',
-            'tests/final_stage/test_post_sign_execution_readiness_7029.py',
             'tests/final_stage/test_thesis_formal_experiment_contract_7030.py',
             'tests/final_stage/test_thesis_formal_experiment_contract_7031.py'
           )

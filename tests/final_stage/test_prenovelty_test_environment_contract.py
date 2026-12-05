@@ -222,7 +222,7 @@ class PrenoveltyTestEnvironmentContractTests(unittest.TestCase):
         batch = (ROOT / "tools/final_stage/Run_Final_Runtime_Suite.bat").read_text(
             encoding="utf-8"
         )
-        self.assertIn("hairgpu_startup_self_test.py", batch)
+        self.assertIn("--startup-test", batch)
         self.assertIn("mode is required", batch)
 
 

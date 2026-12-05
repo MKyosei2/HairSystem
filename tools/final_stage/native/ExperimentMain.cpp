@@ -84,6 +84,8 @@ void selfTest(const fs::path& ownExe) {
     runtimeSelfTest();
     visualSelfTest();
     reportingSelfTest();
+    trajectorySelfTest();
+    bundleLockSelfTest();
     preparationSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
@@ -155,8 +157,27 @@ int wmain(int argc,wchar_t** argv) {
             materializeDevelopmentInputs(argv[2],argv[3],mode==L"qualification",cycles);
             std::cout<<"DEVELOPMENT_INPUTS_MATERIALIZED (execution disabled)\n";return 0;
         }
+        if(argc>=2&&(std::wstring_view(argv[1])==L"--compare-trajectory"||std::wstring_view(argv[1])==L"--audit-static-classification")){
+            const bool cert=std::wstring_view(argv[1])==L"--audit-static-classification";
+            if(argc!=(cert?8:7))throw std::runtime_error("Invalid trajectory argument count");
+            auto uintArg=[](const wchar_t* p){std::wstring s(p);if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid frame");return std::stoull(s);};
+            auto decimal=[](const wchar_t* p){std::wstring s(p);std::size_t n=0;double d=std::stod(s,&n);if(n!=s.size())throw std::runtime_error("Invalid decimal");return d;};
+            auto r=cert?auditStaticClassification(argv[2],argv[3],argv[4],uintArg(argv[5]),uintArg(argv[6]),decimal(argv[7])):
+                compareTrajectories(argv[2],argv[3],uintArg(argv[4]),uintArg(argv[5]),decimal(argv[6]));
+            std::cout<<dumpJson(r)<<"\n";return 0;
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--bundle-lock"){
+            if(argc!=7)throw std::runtime_error("bundle-lock expects BUNDLE CONFIG REPO GIT_EXE ensure|refreeze");
+            std::wstring_view mode=argv[6];if(mode!=L"ensure"&&mode!=L"refreeze")throw std::runtime_error("Invalid lock mode");
+            bundleLock(argv[2],argv[3],argv[4],argv[5],mode==L"refreeze");return 0;
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--startup-test"){
+            if(argc!=8)throw std::runtime_error("startup-test expects VIEWER REPORT REPETITIONS STARTUP_MS RUN_MS SHUTDOWN_MS");
+            auto n=[](const wchar_t* p){std::wstring s(p);if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid startup test number");auto v=std::stoull(s);if(v==0||v>3600000)throw std::runtime_error("Startup test number out of range");return static_cast<unsigned>(v);};
+            return startupTest(argv[2],argv[3],n(argv[4]),n(argv[5]),n(argv[6]),n(argv[7]));
+        }
         if(argc==3&&std::wstring_view(argv[1])==L"--source-contract-tests"){
-            sourceContractTests(argv[2]);std::cout<<"SOURCE_CONTRACT_TESTS: PASS\n";return 0;
+            sourceContractTests(argv[2]);extendedSourceContracts(argv[2]);std::cout<<"SOURCE_CONTRACT_TESTS: PASS\n";return 0;
         }
         if(argc==3&&std::wstring_view(argv[1])==L"--naming-audit"){
             auto report=namingAudit(argv[2]);std::cout<<dumpJson(report)<<"\n";
