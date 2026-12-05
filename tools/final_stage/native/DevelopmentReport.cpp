@@ -318,6 +318,15 @@ void validateDevelopmentQualification(const fs::path& repo,const fs::path& sessi
     const auto& records=get(q,"capturedRuns");
     need(records.kind==Json::Kind::Array&&records.array.size()==30+2*cycles&&str(q,"runCount")==std::to_string(records.array.size()),"Qualification count mismatch");
     const auto& runs=get(plan,"runs").array;
+    const auto& thermal=get(q,"thermalSamples");need(thermal.kind==Json::Kind::Array&&thermal.array.size()==cycles,"Qualification thermal evidence count mismatch");
+    std::vector<double> loaded;for(const auto& sample:thermal.array)if(str(sample,"loaded")=="true"){
+        auto t=number(str(get(sample,"loadedSample"),"gpuTemperatureC"));
+        need(t&&*t>=0&&*t<=150&&str(sample,"temperatureC")==str(get(sample,"loadedSample"),"gpuTemperatureC"),"Invalid loaded thermal sample");
+        loaded.push_back(*t);
+    }
+    bool plateau=loaded.size()>=2&&std::abs(loaded.back()-loaded[loaded.size()-2])<=3.0;
+    need(str(q,"thermalPlateauObserved")== (plateau?"true":"false"),"Qualification thermal plateau mismatch");
+    need(str(q,"thermalStatus")== (plateau?"PASS_LOADED_PLATEAU":loaded.empty()?"DIAGNOSTIC_ONLY_NOT_LOADED":"DIAGNOSTIC_ONLY_UNSTABLE"),"Qualification thermal classification mismatch");
     for(std::size_t i=0;i<runs.size();++i){
         const auto& run=runs[i];const auto& record=records.array[i];
         equal(get(run,"runKey"),get(record,"runKey"),"Qualification run order");
@@ -327,6 +336,10 @@ void validateDevelopmentQualification(const fs::path& repo,const fs::path& sessi
         need(str(result,"status")=="CAPTURED_PENDING_FULL_VALIDATION"&&str(result,"formalEvidence")=="false","Qualification case incomplete");
         equal(get(result,"runKey"),get(run,"runKey"),"Qualification case key");
         verifyEvidenceIndex(base,get(result,"artifactIndex"));
+        auto cfg=read(base/(wide(str(run,"caseId"))+L"_case.json"));
+        auto hardware=auditProcessSamples(base/L"process/development_process_samples.jsonl",cfg);
+        equal(hardware,read(base/L"development_hardware_audit.json"),"Qualification resource recheck");
+        need(str(hardware,"status")=="OBSERVED_WITHIN_LIMITS"||str(hardware,"status")=="THERMAL_OR_CLOCK_OUTCOME_MISSED","Qualification resource integrity failed");
         auto guard=read(base/L"process"/L"development_window_guard.json");
         need(str(guard,"status")=="PASS"&&str(guard,"nativeExitCode")=="0"&&str(guard,"effectiveExitCode")=="0"&&str(guard,"referenceRevision")=="fixed-client-window-guard-v2"&&get(guard,"violations").array.empty(),"Qualification window guard failed");
     }
@@ -354,7 +367,7 @@ Json checkDevelopmentReady(const fs::path& repoInput,const fs::path& sessionInpu
     }
     validateDevelopmentQualification(repo,session);
     auto q=read(session/L"development_qualification_capture/result.json");
-    return Json::record({{"schema",Json::string("hairsystem-cpp-development-readiness-v1")},{"status",Json::string("DEVELOPMENT_READY_FOR_DIAGNOSTIC_MATRIX")},{"formalEvidence",Json::boolean(false)},{"commit",get(p,"commit")},{"sessionId",get(p,"sessionId")},{"preparationSha256",Json::string(sha256File(session/L"preparation_result.json"))},{"qualificationSha256",Json::string(sha256File(session/L"development_qualification_capture/result.json"))},{"qualificationRunCount",get(q,"runCount")},{"checkedAtUtc",Json::string(utcNow())}});
+    return Json::record({{"schema",Json::string("hairsystem-cpp-development-readiness-v1")},{"status",Json::string("DEVELOPMENT_READY_FOR_DIAGNOSTIC_MATRIX")},{"formalEvidence",Json::boolean(false)},{"commit",get(p,"commit")},{"sessionId",get(p,"sessionId")},{"preparationSha256",Json::string(sha256File(session/L"preparation_result.json"))},{"qualificationSha256",Json::string(sha256File(session/L"development_qualification_capture/result.json"))},{"qualificationRunCount",get(q,"runCount")},{"thermalStatus",get(q,"thermalStatus")},{"checkedAtUtc",Json::string(utcNow())}});
 }
 void captureDevelopmentMatrix(const fs::path& repo,const fs::path& session,const fs::path& git){
     validateDevelopmentQualification(repo,session);

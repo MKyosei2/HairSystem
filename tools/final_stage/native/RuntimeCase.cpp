@@ -448,6 +448,17 @@ Json verifyNativeQualification(const fs::path& repo,const fs::path& session,cons
     auto thermal=load(root/L"thermal_conditioning/thermal_conditioning.json");
     eq(thermal,"formalEvidence",Json::boolean(false));
     auto cycles=field(thermal,"states").array.size();need(cycles>=1&&cycles<=3,"Invalid conditioning cycle count");
+    std::vector<double> loaded;
+    for(std::size_t i=0;i<cycles;++i){
+        auto& state=field(thermal,"states").array[i];eq(state,"cycle",Json::number(i+1));
+        if(scalar(field(state,"loaded"))=="true"){
+            auto t=std::stod(scalar(field(state,"temperatureC")));need(std::isfinite(t)&&t>=0&&t<=150,"Invalid loaded thermal observation");
+            need(scalar(field(state,"pstate"))!="P8"&&std::stod(scalar(field(state,"graphicsClockMHz")))>=1000&&std::stod(scalar(field(state,"utilizationPercent")))>=20,"Invalid loaded-state admission");
+            loaded.push_back(t);
+        }
+    }
+    bool plateau=loaded.size()>=2&&std::abs(loaded.back()-loaded[loaded.size()-2])<=3.0;
+    eq(thermal,"status",Json::string(plateau?"PASS_LOADED_PLATEAU":loaded.empty()?"DIAGNOSTIC_ONLY_NOT_LOADED":"DIAGNOSTIC_ONLY_UNSTABLE"));
     for(unsigned i=1;i<=cycles;++i)expected.push_back({"thermal_conditioning/cycle_0"+std::to_string(i),"pilot","S13",1});
     std::set<fs::path> summaries;std::size_t total=0;
     for(auto& x:expected){

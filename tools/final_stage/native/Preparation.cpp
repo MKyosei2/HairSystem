@@ -348,6 +348,7 @@ Json nativeFormalHostSnapshot(const fs::path& repo,const fs::path& nvidia,const 
     unsigned cores=0;for(DWORD off=0;off<bytes;){auto* info=reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data()+off);need(info->Size>0&&info->Size<=bytes-off,"Invalid CPU topology");++cores;off+=info->Size;}
     auto row=gpuRow(queryNvidia(nvidia,repo,evidence/L"gpu",{L"--query-gpu=name,memory.total,driver_version,temperature.gpu,uuid",L"--format=csv,noheader,nounits"}),5);
     auto vram=parseUInt(row[1]),temperature=parseUInt(row[3]);
+    auto gpuName=trim(row[0]);need(gpuName=="NVIDIA GeForce RTX 4070 Ti SUPER"||gpuName=="GeForce RTX 4070 Ti SUPER","Formal host GPU name mismatch");
     need(temperature<=150&&vram>=15000&&vram<=17000&&cores>=6&&powerOk&&ac&&display&&capture&&!trim(row[2]).empty()&&!trim(row[4]).empty(),"Formal host contract mismatch");
     auto j=Json::record({{"schema",Json::string("hairsystem-native-host-snapshot-v1")},{"gpu",Json::string(trim(row[0]))},{"gpuDriver",Json::string(trim(row[2]))},{"gpuUuid",Json::string(trim(row[4]))},{"gpuVramMiB",Json::number(vram)},{"temperatureC",Json::number(temperature)},{"physicalCpuCores",Json::number(cores)},{"acPower",Json::boolean(ac)},{"highPerformancePowerPlan",Json::boolean(powerOk)},{"backgroundCaptureDisabled",Json::boolean(capture)},{"display1920x1080",Json::boolean(display)},{"capturedAtUtc",Json::string(utcNow())}});
     writeNewJson(evidence/L"host.json",j);return j;

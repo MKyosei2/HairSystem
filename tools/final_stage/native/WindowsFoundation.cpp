@@ -399,6 +399,7 @@ ProcessResult runProcess(const ProcessSpec& spec) {
         DWORD exitCode=0;if(!GetExitCodeProcess(process.h,&exitCode))winFail("GetExitCodeProcess");
         result.nativeExitCode=exitCode;
         result.exitCode=exitCode;haveExit=true;
+        if(spec.guardWindow)guard.finish();
         if(spec.sampleProcess){
             record.object["samplingDurationMs"]=Json::number(sampleDuration);
             record.object["samplingIntervalMs"]=Json::number(std::max<std::uint32_t>(100,spec.sampleIntervalMs));
@@ -407,7 +408,6 @@ ProcessResult runProcess(const ProcessSpec& spec) {
             writeNewFile(dir/L"development_process_samples.jsonl",lines);
         }
         if(spec.guardWindow){
-            guard.finish();
             result.guardPassed=guard.passed();
             writeNewJson(dir/L"development_window_guard.json",guard.evidence(exitCode));
             if(!spec.formalWindowRevision.empty()){

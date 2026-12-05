@@ -18,6 +18,13 @@ try{
     Remove-Item -LiteralPath (Join-Path $matrix 'run_result.json')
     $archive=Move-InterruptedFormalStage -SessionDirectory $session -OutputRoot $root -SessionId fixture -Stage Quality
     if((Test-Path -LiteralPath $matrix) -or -not (Test-Path -LiteralPath (Join-Path $archive 'matrix\partial.txt')) -or -not (Test-Path -LiteralPath (Join-Path $archive 'recovery.json'))){throw 'Interrupted evidence was not preserved'}
+    $manifest=Join-Path $session 'formal_session.json'
+    [IO.File]::WriteAllText($manifest,'{"status":"ASSET_FROZEN","completedStages":["Prepare","Asset","Pilot","Quality","Performance","Determinism","Soak"]}')
+    New-Item -ItemType Directory -Path (Join-Path $session 'report') -Force|Out-Null
+    [IO.File]::WriteAllText((Join-Path $session 'report\partial.txt'),'partial report')
+    [IO.File]::WriteAllText((Join-Path $session 'measurement.txt'),'preserve measurement')
+    Reset-InterruptedFormalPostprocessing -SessionDirectory $session -OutputRoot $root -SessionId fixture
+    if((Test-Path -LiteralPath (Join-Path $session 'report')) -or -not(Test-Path -LiteralPath (Join-Path $session 'measurement.txt'))){throw 'Postprocessing recovery touched measurements or failed to preserve report'}
     Write-Host 'FORMAL_RECOVERY_CONTRACTS_PASS'
 }finally{Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
 exit 0

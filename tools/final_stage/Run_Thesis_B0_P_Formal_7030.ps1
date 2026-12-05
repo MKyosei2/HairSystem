@@ -241,7 +241,21 @@ function Invoke-SoakThermalConditioning {
 
         Start-Sleep -Milliseconds 250
         $gpu = Get-NvidiaFormalGpuState
-        $isLoaded = (
+        $endpoint = $gpu
+        $live = $null
+        $matrixResult = Read-JsonFile -Path (Join-Path $cycleOutput 'novelty01_matrix_summary.json')
+        foreach ($row in @($matrixResult.results)) {
+            $sampleFile = Join-Path (Join-Path $cycleOutput ([string]$row.caseId)) 'process\development_process_samples.jsonl'
+            foreach ($line in [IO.File]::ReadLines($sampleFile)) {
+                if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                $sample = $line | ConvertFrom-Json
+                if ($null -ne $sample.gpuPState -and [int]$sample.gpuPState -ne 8 -and $null -ne $sample.gpuTemperatureC -and [double]$sample.gpuUtilizationPercent -ge $minimumLoadedUtilizationPercent -and [double]$sample.gpuGraphicsClockMHz -ge $minimumLoadedClockMHz) {
+                    $live = [PSCustomObject]@{temperatureC=$sample.gpuTemperatureC; graphicsClockMHz=$sample.gpuGraphicsClockMHz; utilizationPercent=$sample.gpuUtilizationPercent; pstate=('P'+$sample.gpuPState); powerDrawW=if($null -ne $sample.gpuPowerMilliwatts){[double]$sample.gpuPowerMilliwatts/1000}else{$null}; powerLimitW=if($null -ne $sample.gpuPowerLimitMilliwatts){[double]$sample.gpuPowerLimitMilliwatts/1000}else{$null}; sourceCaseId=[string]$row.caseId; elapsedMs=$sample.elapsedMs}
+                }
+            }
+        }
+        if ($null -ne $live) { $gpu = $live }
+        $isLoaded = ($null -ne $live -and
             [string]$gpu.pstate -ne "P8" -and
             [double]$gpu.utilizationPercent -ge $minimumLoadedUtilizationPercent -and
             [double]$gpu.graphicsClockMHz -ge $minimumLoadedClockMHz
@@ -253,9 +267,11 @@ function Invoke-SoakThermalConditioning {
             graphicsClockMHz = [double]$gpu.graphicsClockMHz
             utilizationPercent = [double]$gpu.utilizationPercent
             pstate = [string]$gpu.pstate
-            powerDrawW = [double]$gpu.powerDrawW
-            powerLimitW = [double]$gpu.powerLimitW
+            powerDrawW = $gpu.powerDrawW
+            powerLimitW = $gpu.powerLimitW
             loaded = [bool]$isLoaded
+            liveSample = $live
+            endpoint = $endpoint
         }
         $states += $state
         if ($isLoaded) {

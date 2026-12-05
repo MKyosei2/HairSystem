@@ -301,6 +301,14 @@ void exportNativeFormalDatabase(const fs::path& sessionInput,const fs::path& sch
         writeNewJson(output/L"result.json",started);
     }catch(const std::exception& ex){started.object["status"]=Json::string("FAIL");started.object["runCount"]=Json::number(runs);started.object["failureReason"]=Json::string(ex.what());try{writeNewJson(output/L"result.json",started);}catch(...){}throw;}
 }
+void workbookScaleSelfTest(const fs::path& output){
+    need(fs::create_directories(output),"Scale fixture directory already exists");
+    constexpr std::size_t count=906000;
+    NativeSqlite db(output/L"synthetic.sqlite");
+    auto rows=db.streamRows("WITH RECURSIVE series(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM series WHERE n<906000) SELECT n AS synthetic_index, n*0.125 AS synthetic_value FROM series",{},count);
+    writeNativeWorkbook(output/L"synthetic_906000.xlsx",{{"SYNTHETIC_NOT_MEASURED",std::move(rows)}});
+    writeNewJson(output/L"result.json",Json::record({{"status",Json::string("PASS")},{"formalEvidence",Json::boolean(false)},{"syntheticRowCount",Json::number(count)},{"workbookSha256",Json::string(sha256File(output/L"synthetic_906000.xlsx"))}}));
+}
 void finalDatabaseSelfTest(const fs::path& schema,const fs::path& output){
     need(fs::create_directories(output),"Final DB fixture already exists");auto dir=output/L"case";fs::create_directory(dir);
     writeNewJson(dir/L"r_summary.json",parseJson(R"({"validationStatus":"quality_gate_failed","realMeasurement":true,"requestedMethodCode":"P","appliedMethodCode":"P","observedMethodCode":"P","sampleCount":1,"p95FrameMs":21.5,"seed":1,"repetitionIndex":0})"));

@@ -1,7 +1,7 @@
 # Native migration entry point. Development evidence only, never a formal gate.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Validate','Prepare','Qualification','CheckPrepared','Matrix','Archive','PrepareOnly','RunAll')][string]$Stage,
+    [Parameter(Mandatory=$true)][ValidateSet('Validate','Prepare','Qualification','RetryQualification','CheckPrepared','Matrix','Archive','PrepareOnly','RunAll')][string]$Stage,
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedCommit,
     [string]$Repo = (Join-Path $PSScriptRoot '..\..'),
     [string]$OutputRoot = 'C:\HairSystemNativeResults',
@@ -56,7 +56,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $head -cne $ExpectedCommit) { throw 'HEAD differs from ExpectedCommit.' }
     $dirty = @(& $git status --porcelain=v1 --untracked-files=all)
     if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) { throw 'Dirty worktree.' }
-    if ($Stage -in @('Prepare','Qualification','Matrix') -and (Get-Process -Name HairSystem,HairSystemExperiment -ErrorAction SilentlyContinue)) { throw 'Close other HairSystem instances before capture.' }
+    if ($Stage -in @('Prepare','Qualification','RetryQualification','Matrix') -and (Get-Process -Name HairSystem,HairSystemExperiment -ErrorAction SilentlyContinue)) { throw 'Close other HairSystem instances before capture.' }
     if (-not $MSBuildExe -and $Stage -in @('Validate','Prepare')) {
         $cmd = Get-Command msbuild.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($cmd) { $MSBuildExe = $cmd.Source }
@@ -96,7 +96,7 @@ try {
         $signature = Get-AuthenticodeSignature -LiteralPath $exe
         if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine [string]$preparation.viewerSignatureThumbprint) { throw 'Native executable signature changed after preparation.' }
     }
-    if ($Stage -in @('Prepare','Qualification','Matrix')) {
+    if ($Stage -in @('Prepare','Qualification','RetryQualification','Matrix')) {
         if (-not $NvidiaSmiExe) { $NvidiaSmiExe = Resolve-Application 'nvidia-smi.exe' }
         $NvidiaSmiExe = (Resolve-Path -LiteralPath $NvidiaSmiExe).ProviderPath
     }
@@ -116,7 +116,17 @@ try {
             [IO.File]::WriteAllText($bindingPath,($binding | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
             Write-Host "DEVELOPMENT_ASSET_READY: $Session"
         }
-        'Qualification' {
+        {$_ -in @('Qualification','RetryQualification')} {
+            if($Stage -eq 'RetryQualification'){
+                if(Test-Path -LiteralPath (Join-Path $Session 'development_preparation_ready.json')){throw 'Qualification already verified.'}
+                $attempt=Join-Path (Join-Path $OutputRoot 'development_attempts') ($SessionId+'_'+[guid]::NewGuid().ToString('N'))
+                [IO.Directory]::CreateDirectory($attempt)|Out-Null
+                foreach($entry in @(@{path='development_qualification_capture';name='capture'},@{path='development_runs\qualification';name='runs'},@{path='host_admission_qualification';name='host'})){
+                    $previous=Join-Path $Session $entry.path
+                    if(Test-Path -LiteralPath $previous){Move-Item -LiteralPath $previous -Destination (Join-Path $attempt $entry.name) -ErrorAction Stop}
+                }
+                Write-Host "Previous diagnostic qualification retained: $attempt"
+            }
             Invoke-Checked $exe @('--verify-development-host',$Repo,$Session,$NvidiaSmiExe,'qualification')
             Invoke-Checked $exe @('--capture-development-qualification',$Repo,$Session,$git,$NvidiaSmiExe)
         }
@@ -128,7 +138,7 @@ try {
             $readyPath = Join-Path $Session 'development_preparation_ready.json'
             if (Test-Path -LiteralPath $readyPath) {
                 $previous = Get-Content -LiteralPath $readyPath -Raw -Encoding UTF8 | ConvertFrom-Json
-                foreach($key in @('status','formalEvidence','commit','sessionId','preparationSha256','qualificationSha256','qualificationRunCount')) {
+                foreach($key in @('status','formalEvidence','commit','sessionId','preparationSha256','qualificationSha256','qualificationRunCount','thermalStatus')) {
                     if ([string]$previous.$key -cne [string]$record.$key) { throw "Readiness identity changed: $key" }
                 }
             } else { [IO.File]::WriteAllText($readyPath,($record | ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false))) }

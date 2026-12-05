@@ -46,3 +46,31 @@ function Move-InterruptedFormalStage {
     [IO.File]::WriteAllText((Join-Path $archive 'recovery.json'),($record|ConvertTo-Json -Depth 6),(New-Object Text.UTF8Encoding($false)))
     return $archive
 }
+
+function Reset-InterruptedFormalPostprocessing {
+    param([string]$SessionDirectory,[string]$OutputRoot,[string]$SessionId)
+    $manifest=Join-Path $SessionDirectory 'formal_session.json'
+    $state=Get-Content -LiteralPath $manifest -Raw -Encoding UTF8|ConvertFrom-Json
+    $order=@('Prepare','Asset','Pilot','Quality','Performance','Determinism','Soak','Report','VerifyBranches','FinalGate','Archive')
+    $completed=@($state.completedStages)
+    if($completed.Count -lt 7 -or $completed.Count -ge $order.Count -or $state.status -notin @('ASSET_FROZEN','FORMAL_COMPLETE_VALID')){throw 'Postprocessing recovery requires a valid incomplete session with all 90 measurements.'}
+    for($i=0;$i -lt $completed.Count;$i++){if($completed[$i] -cne $order[$i]){throw 'Invalid completed stage prefix'}}
+    $gate=Join-Path $SessionDirectory 'integrity\final_gate.json'
+    if(Test-Path -LiteralPath $gate){$g=Get-Content -LiteralPath $gate -Raw -Encoding UTF8|ConvertFrom-Json;if($g.status -ne 'PASS'){throw 'A recorded failed final gate cannot be reset.'}}
+    $branchFailure=Join-Path $SessionDirectory 'integrity\LOCAL_BRANCH_CHANGE_DETECTED.txt'
+    if(Test-Path -LiteralPath $branchFailure){throw 'Recorded branch change invalidates evidence.'}
+    $branch=Join-Path $SessionDirectory 'integrity\branch_integrity_result.json'
+    if(Test-Path -LiteralPath $branch){$b=Get-Content -LiteralPath $branch -Raw -Encoding UTF8|ConvertFrom-Json;if($b.status -ne 'PASS'){throw 'Recorded branch verification failed.'}}
+    $archive=Join-Path (Join-Path $OutputRoot 'postprocessing_attempts') ($SessionId+'_'+[guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($archive)|Out-Null
+    Copy-Item -LiteralPath $manifest -Destination (Join-Path $archive 'prior_formal_session.json')
+    $zip=Join-Path (Join-Path $OutputRoot 'archives') ($SessionId+'.zip')
+    $candidates=@(@{source=(Join-Path $SessionDirectory 'report');name='report'},@{source=$gate;name='final_gate.json'},@{source=$branch;name='branch_integrity_result.json'},@{source=(Join-Path $SessionDirectory 'integrity\local_branches_after.txt');name='local_branches_after.txt'},@{source=$zip;name='archive.zip'},@{source=($zip+'.sha256');name='archive.zip.sha256'})
+    foreach($entry in $candidates){if(Test-Path -LiteralPath $entry.source){Move-Item -LiteralPath $entry.source -Destination (Join-Path $archive $entry.name) -ErrorAction Stop}}
+    $state.completedStages=@($order[0..6]);$state.status='ASSET_FROZEN'
+    foreach($property in @('archivePath','archiveSha256')){if($state.PSObject.Properties.Name -contains $property){$state.PSObject.Properties.Remove($property)}}
+    $tmp=$manifest+'.recovery.'+[guid]::NewGuid().ToString('N')
+    [IO.File]::WriteAllText($tmp,($state|ConvertTo-Json -Depth 100),(New-Object Text.UTF8Encoding($false)))
+    [IO.File]::Replace($tmp,$manifest,$null)
+    Write-Host "Postprocessing artifacts retained: $archive. No measurement was moved."
+}

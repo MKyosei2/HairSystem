@@ -137,6 +137,12 @@ jobs:
           $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
           & $ps51 -NoProfile -NonInteractive -File .\tests\final_stage\Test-FormalRecovery.ps1 -Repo "$PWD"
           if ($LASTEXITCODE -ne 0) { throw "Recovery fixture failed (exit $LASTEXITCODE)" }
+      - name: Formal storage and verified archive fixture
+        shell: powershell
+        run: |
+          $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $ps51 -NoProfile -NonInteractive -File .\tests\final_stage\Test-FormalStorageArchive.ps1 -Repo "$PWD"
+          if ($LASTEXITCODE -ne 0) { throw "Storage/archive fixture failed" }
       - name: Native branch context integration test with temporary local Git
         if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
         shell: powershell
@@ -172,3 +178,22 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP ("formal_db_" + [guid]::NewGuid().ToString("N"))
           & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --final-database-self-test "$PWD\tools\final_stage\schema.sql" $out
           if ($LASTEXITCODE -ne 0) { throw "Formal DB integrity fixture failed" }
+      - name: Streaming workbook synthetic 906000-row scale fixture
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.viewer_build.outcome == 'success' }}
+        shell: powershell
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP ("workbook_scale_" + [guid]::NewGuid().ToString("N"))
+          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --workbook-scale-self-test $out
+          if ($LASTEXITCODE -ne 0) { throw "Workbook scale fixture failed" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $out 'synthetic_906000.xlsx'))
+          try {
+            $entry=$zip.GetEntry('xl/worksheets/sheet1.xml')
+            if($null -eq $entry){throw 'Worksheet missing'}
+            $reader=[Xml.XmlReader]::Create($entry.Open())
+            try{
+              $count=0
+              while($reader.Read()){if($reader.NodeType -eq [Xml.XmlNodeType]::Element -and $reader.LocalName -eq 'row'){$count++}}
+              if($count -ne 906001){throw "Expected 906000 synthetic data rows plus header, got $count"}
+            }finally{$reader.Dispose()}
+          }finally{$zip.Dispose()}

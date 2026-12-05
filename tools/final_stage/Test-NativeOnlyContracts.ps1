@@ -14,6 +14,11 @@ foreach($file in $files){
     $body=[IO.File]::ReadAllText((Join-Path $Repo $file))
     if($body -match '(?im)^\s*(?:&\s*)?(?:python(?:3|\.exe)?|py\.exe)\s+[-"\x27]' -or $body -match '(?im)actions/setup-python@|shell:\s*python\s*$|legacy_interpreter\b|runProcess\(\{python,|ProcessSpec\s+\w+\{python,'){throw "Interpreter launch dependency: $file"}
 }
+foreach($script in @('FormalRecovery.ps1','FormalStorage.ps1','FormalArchive.ps1','Run_Thesis_B0_P_Native.ps1','Run_Thesis_B0_P_Formal_7032_FIXED.ps1')){
+    $tokens=$null;$parseErrors=$null
+    $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Repo ('tools/final_stage/'+$script)),[ref]$tokens,[ref]$parseErrors)
+    if($parseErrors.Count){throw ($parseErrors|Out-String)}
+}
 & $exe --self-test
 if($LASTEXITCODE -ne 0){throw 'Native self-test failed.'}
 & $exe --source-contract-tests $Repo

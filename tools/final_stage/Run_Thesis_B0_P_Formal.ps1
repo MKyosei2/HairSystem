@@ -2155,10 +2155,8 @@ switch ($Stage) {
             throw "Archive already exists. Refusing overwrite: $destination"
         }
 
-        Compress-Archive `
-            -LiteralPath $session.Directory `
-            -DestinationPath $destination `
-            -CompressionLevel Optimal
+        . (Join-Path $Repo 'tools\final_stage\FormalArchive.ps1')
+        New-VerifiedFormalArchive -SessionDirectory $session.Directory -Destination $destination
 
         $archiveHash = (
             Get-FileHash -LiteralPath $destination -Algorithm SHA256

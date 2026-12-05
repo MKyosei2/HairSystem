@@ -44,7 +44,7 @@ void captureDevelopmentQualification(const fs::path& repoInput,const fs::path& s
     auto output=Json::record({{"schema",Json::string("hairsystem-cpp-development-qualification-capture-v1")},
         {"formalEvidence",Json::boolean(false)},{"status",Json::string("RUNNING")},{"startedAtUtc",Json::string(utcNow())}});
     writeNewJson(root/L"started.json",output);
-    std::vector<Json> captures,states;std::vector<double> loadedTemps;bool stable=false;unsigned cycles=0;
+    std::vector<Json> captures,states;std::vector<double> loadedTemps;Json pairLoaded;std::string pairRunKey;bool stable=false;unsigned cycles=0;
     try{
         for(const auto& run:plan.object.at("runs").array){
             const auto stage=str(run,"stage"),id=str(run,"caseId"),key=str(run,"runKey");
@@ -59,21 +59,21 @@ void captureDevelopmentQualification(const fs::path& repoInput,const fs::path& s
             need(health=="OBSERVED_WITHIN_LIMITS"||health=="THERMAL_OR_CLOCK_OUTCOME_MISSED","Qualification resource evidence missing or memory limit exceeded");
             captures.push_back(Json::record({{"runKey",Json::string(key)},{"resultSha256",Json::string(sha256File(base/L"run_result.json"))},
                 {"p95FrameMilliseconds",result.object.at("p95FrameMilliseconds")},{"p95ThresholdPassed",result.object.at("p95ThresholdPassed")}}));
+            if(isThermal){
+                if(str(run,"stageRunOrder")=="0"){pairLoaded=Json{};pairRunKey.clear();}
+                for(const auto& r:parseJsonLines(readFile(base/L"process/development_process_samples.jsonl"))){
+                    auto t=r.object.find("gpuTemperatureC"),cl=r.object.find("gpuGraphicsClockMHz"),u=r.object.find("gpuUtilizationPercent"),p=r.object.find("gpuPState");
+                    if(t==r.object.end()||cl==r.object.end()||u==r.object.end()||p==r.object.end()||t->second.kind!=Json::Kind::Number||cl->second.kind!=Json::Kind::Number||u->second.kind!=Json::Kind::Number||p->second.kind!=Json::Kind::Number)continue;
+                    if(numeric(cl->second.scalar)>=1000&&numeric(u->second.scalar)>=20&&numeric(p->second.scalar)!=8&&numeric(t->second.scalar)>=0&&numeric(t->second.scalar)<=150){pairLoaded=r;pairRunKey=key;}
+                }
+            }
             if(isThermal&&str(run,"stageRunOrder")=="1"){
-                ++cycles;
-                auto sample=thermal(repo,nvidia,root/(L"thermal_"+std::to_wstring(cycles)),cycles);
+                ++cycles;auto sample=thermal(repo,nvidia,root/(L"thermal_"+std::to_wstring(cycles)),cycles);
                 sample.object["endpointLoaded"]=sample.object.at("loaded");
-                sample.object["loaded"]=Json::boolean(false);
-                // Use only observations taken while the exact Viewer was alive.
-                // The last loaded sample from this pair is the cycle observation.
-                for(const auto& r:parseJsonLines(readFile(base/L"process"/L"development_process_samples.jsonl"))){
-                    auto t=r.object.find("gpuTemperatureC"),c=r.object.find("gpuGraphicsClockMHz"),u=r.object.find("gpuUtilizationPercent"),p=r.object.find("gpuPState");
-                    if(t==r.object.end()||c==r.object.end()||u==r.object.end()||p==r.object.end()||t->second.kind!=Json::Kind::Number||c->second.kind!=Json::Kind::Number||u->second.kind!=Json::Kind::Number||p->second.kind!=Json::Kind::Number)continue;
-                    if(numeric(c->second.scalar)>=1000&&numeric(u->second.scalar)>=20&&numeric(p->second.scalar)!=8&&numeric(t->second.scalar)<=150){
-                        sample.object["loaded"]=Json::boolean(true);
-                        sample.object["temperatureC"]=t->second;
-                        sample.object["loadedSample"]=r;
-                    }
+                sample.object["loaded"]=Json::boolean(pairLoaded.kind==Json::Kind::Object);
+                if(pairLoaded.kind==Json::Kind::Object){
+                    sample.object["temperatureC"]=pairLoaded.object.at("gpuTemperatureC");
+                    sample.object["loadedSample"]=pairLoaded;sample.object["loadedRunKey"]=Json::string(pairRunKey);
                 }
                 if(str(sample,"loaded")=="true"){
                     loadedTemps.push_back(numeric(str(sample,"temperatureC")));

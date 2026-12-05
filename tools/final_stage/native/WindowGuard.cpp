@@ -87,6 +87,7 @@ void WindowGuard::observe(){
     if(GetWindowLongPtrW(hwnd,GWL_STYLE)&(WS_THICKFRAME|WS_MAXIMIZEBOX))fail("window-lock-style-changed");
 }
 void WindowGuard::finish(){
+    if(finished_)return;
     finished_=true;
     if(!locked_)fail("window-not-locked-before-exit");
     else if(lost_&&lossExpired(GetTickCount64()-lostAt_,graceMs_))fail("window-lost-before-process-exit");
