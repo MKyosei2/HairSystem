@@ -159,11 +159,12 @@ class Novelty01PerformanceReadbackStabilityTests(unittest.TestCase):
 
     def test_counter_feedback_keeps_fast_path_inputs_without_cpu_group_lists(self) -> None:
         wrapper = self._wrapper()
+        self.assertNotIn("activeFollowers.assign", wrapper)
+        self.assertNotIn("activeGuides.clear", wrapper)
         for marker in (
             "runtime->latestCounters.values.data()",
             "hairgpu::novelty01::kCounterCount",
             "Counter_DirtyFollowers",
-            "runtime->activeFollowers.assign(dirtyFollowers, 0u);",
             "runtime->counters.buffer.Get()",
         ):
             self.assertIn(marker, wrapper)

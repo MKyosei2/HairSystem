@@ -435,6 +435,7 @@
             uint32_t ageFrames = 0u;
             bool issued = false;
             bool formalMetricsIssued = false;
+            bool debugListsIssued = false;
         };
 
         bool ready = false;
@@ -552,8 +553,8 @@
         std::vector<N01Block> cpuBlocks;
         std::vector<uint32_t> followerOffsets;
         std::vector<uint32_t> followerEntries;
-        std::vector<uint32_t> activeGuides;
-        std::vector<uint32_t> activeFollowers;
+        // Dirty follower count comes from the GPU counter snapshot, not
+        // a second CPU reconstruction of the dependency graph.
         // Interactive thesis visualization only. Formal runs force Natural
         // rendering and never consume this CPU-side diagnostic classification.
         std::vector<uint8_t> latestThesisUpdateCategories;
@@ -2075,31 +2076,22 @@
                 continue;
             }
 
-            D3D11_MAPPED_SUBRESOURCE dynamicMap = {};
-            const HRESULT dynamicResult = m_context->Map(
-                slot.dynamicList.Get(),
-                0u,
-                D3D11_MAP_READ,
-                D3D11_MAP_FLAG_DO_NOT_WAIT,
-                &dynamicMap);
-            if (dynamicResult != S_OK)
+            D3D11_MAPPED_SUBRESOURCE dynamicMap = {}, repairMap = {};
+            if (slot.debugListsIssued)
             {
-                m_context->Unmap(slot.counters.Get(), 0u);
-                continue;
-            }
-
-            D3D11_MAPPED_SUBRESOURCE repairMap = {};
-            const HRESULT repairResult = m_context->Map(
-                slot.repairList.Get(),
-                0u,
-                D3D11_MAP_READ,
-                D3D11_MAP_FLAG_DO_NOT_WAIT,
-                &repairMap);
-            if (repairResult != S_OK)
-            {
-                m_context->Unmap(slot.dynamicList.Get(), 0u);
-                m_context->Unmap(slot.counters.Get(), 0u);
-                continue;
+                if (m_context->Map(slot.dynamicList.Get(), 0u, D3D11_MAP_READ,
+                    D3D11_MAP_FLAG_DO_NOT_WAIT, &dynamicMap) != S_OK)
+                {
+                    m_context->Unmap(slot.counters.Get(), 0u);
+                    continue;
+                }
+                if (m_context->Map(slot.repairList.Get(), 0u, D3D11_MAP_READ,
+                    D3D11_MAP_FLAG_DO_NOT_WAIT, &repairMap) != S_OK)
+                {
+                    m_context->Unmap(slot.dynamicList.Get(), 0u);
+                    m_context->Unmap(slot.counters.Get(), 0u);
+                    continue;
+                }
             }
 
             D3D11_MAPPED_SUBRESOURCE formalMap = {};
@@ -2112,6 +2104,18 @@
                     D3D11_MAP_READ,
                     D3D11_MAP_FLAG_DO_NOT_WAIT,
                     &formalMap);
+                if (formalResult != S_OK)
+                {
+                    // Preserve the source frame and retry the whole slot.
+                    // A not-yet-ready metric must not silently disappear.
+                    if (slot.debugListsIssued)
+                    {
+                        m_context->Unmap(slot.repairList.Get(), 0u);
+                        m_context->Unmap(slot.dynamicList.Get(), 0u);
+                    }
+                    m_context->Unmap(slot.counters.Get(), 0u);
+                    continue;
+                }
                 if (formalResult == S_OK)
                 {
                     formalMapped = true;
@@ -2191,11 +2195,6 @@
                 sizeof(uint32_t) * hairgpu::novelty01::kCounterCount);
             runtime.latestCountersValid = true;
             runtime.latestCounterSourceFrame = slot.sourceFrame;
-            runtime.activeGuides.clear();
-            std::vector<uint8_t> guideSelected(
-                m_asset.guideStrandCount,
-                0u);
-
             const uint32_t dynamicCount = std::min<uint32_t>(
                 runtime.latestCounters.Get(
                     hairgpu::novelty01::Counter_Dynamic),
@@ -2209,7 +2208,7 @@
             const uint32_t* repairIndices =
                 static_cast<const uint32_t*>(repairMap.pData);
 
-            if (!IsExperimentModeEnabled() &&
+            if (slot.debugListsIssued && !IsExperimentModeEnabled() &&
                 m_debugColorMode == DebugColorMode::ThesisUpdateState)
             {
                 runtime.latestThesisUpdateCategories.assign(
@@ -2246,67 +2245,19 @@
                 m_gpuDebugLinesDirty = true;
             }
 
-            const auto addGroups = [&](const uint32_t* groups, uint32_t count)
-            {
-                for (uint32_t index = 0u; index < count; ++index)
-                {
-                    const uint32_t groupIndex = groups[index];
-                    if (groupIndex >= runtime.cpuCores.size())
-                    {
-                        continue;
-                    }
-                    const uint32_t guideIndex =
-                        runtime.cpuCores[groupIndex].strandId;
-                    if (guideIndex < guideSelected.size() &&
-                        guideSelected[guideIndex] == 0u)
-                    {
-                        guideSelected[guideIndex] = 1u;
-                        runtime.activeGuides.push_back(guideIndex);
-                    }
-                }
-            };
-            addGroups(dynamicIndices, dynamicCount);
-            addGroups(repairIndices, repairCount);
-
-            runtime.activeFollowers.clear();
-            const bool transitionUnstable =
-                runtime.latestCounters.Get(
-                    hairgpu::novelty01::Counter_Transitions) > 0u ||
-                runtime.latestCounters.Get(
-                    hairgpu::novelty01::Counter_FalseStatic) > 0u ||
-                runtime.latestCounters.Get(
-                    hairgpu::novelty01::Counter_RepairFailure) > 0u;
-
-            if (runtime.forceAllFollowers || transitionUnstable)
-            {
-                runtime.activeFollowers = runtime.followerEntries;
-            }
-            else
-            {
-                for (uint32_t guideIndex : runtime.activeGuides)
-                {
-                    if (guideIndex + 1u >= runtime.followerOffsets.size())
-                    {
-                        continue;
-                    }
-                    const uint32_t begin = runtime.followerOffsets[guideIndex];
-                    const uint32_t end = runtime.followerOffsets[guideIndex + 1u];
-                    runtime.activeFollowers.insert(
-                        runtime.activeFollowers.end(),
-                        runtime.followerEntries.begin() + begin,
-                        runtime.followerEntries.begin() + end);
-                }
-            }
-
             if (formalMapped)
             {
                 m_context->Unmap(slot.formalMetrics.Get(), 0u);
             }
-            m_context->Unmap(slot.repairList.Get(), 0u);
-            m_context->Unmap(slot.dynamicList.Get(), 0u);
+            if (slot.debugListsIssued)
+            {
+                m_context->Unmap(slot.repairList.Get(), 0u);
+                m_context->Unmap(slot.dynamicList.Get(), 0u);
+            }
             m_context->Unmap(slot.counters.Get(), 0u);
             slot.issued = false;
             slot.formalMetricsIssued = false;
+            slot.debugListsIssued = false;
             slot.ageFrames = 0u;
             ++m_counterReadbackResolvedCount;
         }
@@ -2926,8 +2877,8 @@
             m_noveltyTelemetry.predictiveWakeEvaluatedCount = shadowSamples;
             m_noveltyTelemetry.followerReconstructionGpuMilliseconds =
                 0.0f;
-            const uint32_t activeFollowerCount =
-                static_cast<uint32_t>(runtime.activeFollowers.size());
+            const uint32_t activeFollowerCount = std::min<uint32_t>(
+                get(hairgpu::novelty01::Counter_DirtyFollowers), m_asset.followerStrandCount);
             m_noveltyTelemetry.renderSkipCount =
                 activeFollowerCount < m_asset.followerStrandCount
                 ? m_asset.followerStrandCount - activeFollowerCount
@@ -3900,20 +3851,23 @@
                 ensureStaging(
                     runtime.groundTruthMetrics.buffer.Get(),
                     slot.formalMetrics);
+            const bool needDebugLists = !IsExperimentModeEnabled() &&
+                m_debugColorMode == DebugColorMode::ThesisUpdateState;
+            const bool debugStagingReady = !needDebugLists ||
+                (ensureStaging(runtime.dynamicList.buffer.Get(), slot.dynamicList) &&
+                 ensureStaging(runtime.repairList.buffer.Get(), slot.repairList));
             if (ensureStaging(runtime.counters.buffer.Get(), slot.counters) &&
-                ensureStaging(runtime.dynamicList.buffer.Get(), slot.dynamicList) &&
-                ensureStaging(runtime.repairList.buffer.Get(), slot.repairList) &&
-                formalStagingReady)
+                debugStagingReady && formalStagingReady)
             {
                 m_context->CopyResource(
                     slot.counters.Get(),
                     runtime.counters.buffer.Get());
-                m_context->CopyResource(
-                    slot.dynamicList.Get(),
-                    runtime.dynamicList.buffer.Get());
-                m_context->CopyResource(
-                    slot.repairList.Get(),
-                    runtime.repairList.buffer.Get());
+                slot.debugListsIssued = needDebugLists;
+                if (needDebugLists)
+                {
+                    m_context->CopyResource(slot.dynamicList.Get(), runtime.dynamicList.buffer.Get());
+                    m_context->CopyResource(slot.repairList.Get(), runtime.repairList.buffer.Get());
+                }
                 slot.formalMetricsIssued =
                     runtime.formalGroundTruthValidThisFrame;
                 if (slot.formalMetricsIssued)

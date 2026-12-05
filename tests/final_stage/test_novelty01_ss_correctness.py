@@ -38,6 +38,14 @@ class SSCorrectness(unittest.TestCase):
         self.assertNotIn("propagateFollowerRenderRangesCS", guide_only)
         self.assertIn("buildGuideDirtyRangesCS", guide_only)
 
+    def test_cpu_readback_lists_are_debug_only(self):
+        self.assertIn("const bool needDebugLists = !IsExperimentModeEnabled()", HOST)
+        self.assertIn("slot.debugListsIssued = needDebugLists", HOST)
+        self.assertIn("if (slot.debugListsIssued)", HOST)
+        self.assertNotIn("runtime.activeFollowers", HOST)
+        self.assertIn("get(hairgpu::novelty01::Counter_DirtyFollowers)", HOST)
+        self.assertIn("if (formalResult != S_OK)", HOST)
+
     def test_fused_block_and_guide_reduction(self):
         block = section("N01BuildBlocksCS","N01InvalidateBlocksCS")
         self.assertIn("N01InvalidateBlock(block)",block)

@@ -228,3 +228,13 @@ entrypoints are retained for compatibility. Follower propagation reuses its
 already validated parent interval. Re-run all formal quality and performance
 arms: the reduction changes scheduling, not equations, and may not win for
 every GPU or workload.
+
+The normal legacy readback now transfers counters and requested quality metrics
+only. Dynamic/repair lists are retained exclusively for the interactive thesis
+update-color view. CPU-side Guide/Follower list reconstruction and the
+performance wrapper's dummy follower vector have been removed; telemetry
+reads the actual GPU dirty-follower count. A pending formal metric Map no
+longer consumes its slot prematurely. On the 508000-group asset, the two
+legacy list copies would otherwise total 4064000 bytes per submitted slot;
+this is a logical transfer reduction, not measured PCIe bandwidth. The
+existing query-gated performance feedback controller is retained.
