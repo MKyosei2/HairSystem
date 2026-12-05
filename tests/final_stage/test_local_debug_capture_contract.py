@@ -13,12 +13,6 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class LocalDebugCaptureContractTests(unittest.TestCase):
-    def test_visual_studio_arguments_are_kept_for_debug_and_release(self) -> None:
-        text = (ROOT / "HairSystem.vcxproj.user").read_text(encoding="utf-8-sig")
-        arguments = "--local-capture --local-capture-warmup 120 --local-capture-frames 1800"
-        self.assertEqual(text.count(arguments), 2)
-        self.assertEqual(text.count("<LocalDebuggerCommand>$(TargetPath)</LocalDebuggerCommand>"), 2)
-
     def test_cpp_contract_contains_streaming_and_startup_recovery(self) -> None:
         app = (ROOT / "apps/dx11_viewer/src/AppMain.cpp").read_text(encoding="utf-8-sig")
         header = (ROOT / "apps/dx11_viewer/src/GpuHairViewer.h").read_text(encoding="utf-8-sig")

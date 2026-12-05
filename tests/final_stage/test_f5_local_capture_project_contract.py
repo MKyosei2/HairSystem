@@ -12,23 +12,28 @@ class F5LocalCaptureProjectContractTests(unittest.TestCase):
         self.assertTrue(USER_PROJECT.is_file())
         root = ET.parse(USER_PROJECT).getroot()
         groups = root.findall("m:PropertyGroup", MSBUILD_NS)
-        observed = {}
-        for group in groups:
-            condition = group.attrib.get("Condition", "")
-            arguments = group.find("m:LocalDebuggerCommandArguments", MSBUILD_NS)
-            if arguments is not None:
-                observed[condition] = arguments.text or ""
-
+        expected_arguments = [
+            "--local-capture", "--local-capture-warmup", "10",
+            "--local-capture-frames", "120", "--local-capture-method", "DEV",
+        ]
         for configuration in ("Debug", "Release"):
-            condition = f"'$(Configuration)|$(Platform)'=='{configuration}|x64'"
-            self.assertIn(condition, observed)
-            arguments = observed[condition]
-            self.assertIn("--local-capture", arguments)
-            self.assertIn("--local-capture-warmup 10", arguments)
-            self.assertIn("--local-capture-frames 120", arguments)
-            self.assertIn("--local-capture-method DEV", arguments)
-            self.assertNotIn("--local-capture-autocommit", arguments)
-            self.assertNotIn("--local-capture-push", arguments)
+            with self.subTest(configuration=configuration):
+                condition = f"'$(Configuration)|$(Platform)'=='{configuration}|x64'"
+                matches = [group for group in groups if group.get("Condition") == condition]
+                self.assertEqual(len(matches), 1, "Exactly one debugger configuration is required")
+                group = matches[0]
+                for tag, expected in (
+                    ("LocalDebuggerCommand", "$(TargetPath)"),
+                    ("LocalDebuggerWorkingDirectory", "$(OutDir)"),
+                    ("DebuggerFlavor", "WindowsLocalDebugger"),
+                ):
+                    values = group.findall("m:" + tag, MSBUILD_NS)
+                    self.assertEqual(len(values), 1, tag)
+                    self.assertEqual(values[0].text, expected, tag)
+                arguments = group.findall("m:LocalDebuggerCommandArguments", MSBUILD_NS)
+                self.assertEqual(len(arguments), 1)
+                # Exact tokens reject wrong numeric values, duplicates, and auto-commit/push.
+                self.assertEqual((arguments[0].text or "").split(), expected_arguments)
 
 
 if __name__ == "__main__":

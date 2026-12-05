@@ -195,26 +195,13 @@ jobs:
             -ValidateTransformOnly
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Novelty01 contract tests
+      - name: All final-stage regression tests
         shell: pwsh
         run: |
-          $patterns = @(
-            'test_novelty01_complete_contract.py',
-            'test_novelty01_runtime_contract.py',
-            'test_novelty01_ss_correctness.py',
-            'test_novelty01_final_evidence.py',
-            'test_novelty01_extended_analysis.py',
-            'test_novelty01_formal_asset_binding_contract.py',
-            'test_thesis_edit_evaluation_contract.py',
-            'test_prenovelty_test_environment_contract.py',
-            'test_post_sign_execution_readiness_7029.py',
-            'test_thesis_formal_experiment_contract_7030.py',
-            'test_thesis_formal_experiment_contract_7031.py'
-          )
-          foreach ($pattern in $patterns) {
-            python -m unittest discover -s tests/final_stage -p $pattern -v
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          python -m unittest discover -s tests/final_stage -p "test_*.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tools/final_stage -p "test_hairgpu_novelty01_preflight.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Strict source and shader preflight
         shell: pwsh
