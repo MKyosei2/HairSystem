@@ -67,7 +67,7 @@ if ($source.IndexOf("7030", [StringComparison]::Ordinal) -ge 0) {
 }
 
 foreach ($requiredBinding in @(
-    "hairgpu_formal_revision.py",
+    "hairgpu_novelty01_matrix.py",
     "--formal-report",
     "--formal-final-gate",
     "NOVELTY01_FORMAL_CONTRACT_7031.json",

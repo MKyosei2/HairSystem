@@ -15,7 +15,7 @@ if str(FINAL_STAGE_DIR) not in sys.path:
 
 RUNNER = FINAL_STAGE_DIR / "Run_Thesis_B0_P_Formal_7030.ps1"
 LEGACY_RUNNER = FINAL_STAGE_DIR / "Run_Thesis_B0_P_Formal.ps1"
-MATRIX = FINAL_STAGE_DIR / "hairgpu_formal_revision.py"
+MATRIX = FINAL_STAGE_DIR / "hairgpu_novelty01_matrix.py"
 REPORT = FINAL_STAGE_DIR / "native/DevelopmentReport.cpp"
 FINAL_GATE = FINAL_STAGE_DIR / "native/FormalFinalGate.cpp"
 CONTRACT = ROOT / "docs" / "experiments" / "NOVELTY01_FORMAL_CONTRACT_7030.json"
@@ -106,7 +106,7 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
 
     def test_7030_runner_uses_7030_matrix_report_and_final_gate(self) -> None:
         source = RUNNER.read_text(encoding="utf-8")
-        self.assertIn("hairgpu_formal_revision.py", source)
+        self.assertIn("hairgpu_novelty01_matrix.py", source)
         self.assertIn("--formal-report", source)
         self.assertIn("--formal-final-gate", source)
         self.assertIn("NOVELTY01_FORMAL_CONTRACT_7030.json", source)
@@ -125,12 +125,14 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
             self.assertIn(marker, source)
 
     def test_7030_matrix_binds_policy_to_production_execute_case(self) -> None:
-        module = importlib.import_module("hairgpu_formal_revision")
-        bound = module.legacy.final_run.execute_case.__globals__.get("validate_outputs")
-        self.assertIs(bound, module._validate_outputs_7030)
+        module = importlib.import_module("hairgpu_final_run")
+        import inspect
+        self.assertIn("finalize_case_validation(normalized", inspect.getsource(module.execute_case))
+        self.assertIn("run_formal_viewer(", inspect.getsource(module.execute_case))
+        self.assertIn("revision=revision", inspect.getsource(module.execute_case))
 
     def test_7030_matrix_demotes_only_finite_thermal_clock_outcomes(self) -> None:
-        module = importlib.import_module("hairgpu_formal_revision")
+        module = importlib.import_module("hairgpu_final_run")
         payload = {
             "valid": False,
             "qualityGatePassed": False,
@@ -149,7 +151,7 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
                 },
             ],
         }
-        result = module._demote_nonfatal_outcomes(payload)
+        result = module._demote_nonfatal_outcomes(payload, "70.30")
         self.assertTrue(result["valid"])
         self.assertFalse(result["qualityGatePassed"])
         self.assertEqual(len(result["nonFatalOutcomeIssues"]), 2)
@@ -168,13 +170,13 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
                                 "observed": observed,
                             }
                         ],
-                    }
+                    }, "70.30"
                 )
                 self.assertFalse(fatal["valid"])
                 self.assertEqual(fatal["issues"][0]["severity"], "error")
 
     def test_7030_production_binding_applies_demotion_not_just_helper(self) -> None:
-        module = importlib.import_module("hairgpu_formal_revision")
+        module = importlib.import_module("hairgpu_final_run")
         payload = {
             "valid": False,
             "qualityGatePassed": False,
@@ -187,18 +189,16 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
                 }
             ],
         }
-        original = module._original_validate_outputs
-        try:
-            module._original_validate_outputs = lambda *args, **kwargs: payload
-            bound = module.legacy.final_run.execute_case.__globals__["validate_outputs"]
-            result = bound(object(), object(), object(), object())
-        finally:
-            module._original_validate_outputs = original
+        from unittest.mock import patch
+        with patch.object(module, "validate_outputs", return_value=payload):
+            result = module.finalize_case_validation({"formal_revision":"70.30"}, {}, {}, {})
+            unchanged = module.finalize_case_validation({"formal_revision":"70.29"}, {}, {}, {})
+            self.assertFalse(unchanged["valid"])
         self.assertTrue(result["valid"])
         self.assertEqual(result["issues"][0]["severity"], "quality")
 
     def test_7030_hardware_identity_and_integrity_failures_stay_fatal(self) -> None:
-        module = importlib.import_module("hairgpu_formal_revision")
+        module = importlib.import_module("hairgpu_final_run")
         for code, observed in (
             ("E_HARDWARE_GPU_NAME", "Wrong GPU"),
             ("E_HARDWARE_AC_POWER", False),
@@ -215,25 +215,26 @@ class ThesisFormalExperiment7030Tests(unittest.TestCase):
                         "issues": [
                             {"severity": "error", "code": code, "observed": observed}
                         ],
-                    }
+                    }, "70.30"
                 )
                 self.assertFalse(result["valid"])
                 self.assertEqual(result["issues"][0]["severity"], "error")
 
     def test_7030_matrix_source_keeps_integrity_validator_and_binding_guard(self) -> None:
         source = MATRIX.read_text(encoding="utf-8")
-        self.assertIn("NON_FATAL_HARDWARE_OUTCOME_CODES", source)
-        self.assertIn('"E_HARDWARE_GPU_TEMPERATURE_SPREAD"', source)
-        self.assertIn('"E_HARDWARE_GPU_CLOCK_DROP"', source)
-        policy = (ROOT / "tools/final_stage/native/FormalOutcomePolicy.cpp").read_text(encoding="utf-8")
-        self.assertIn('--formal-outcome-policy', source)
+        runner = (FINAL_STAGE_DIR / "hairgpu_final_run.py").read_text(encoding="utf-8")
+        policy = (FINAL_STAGE_DIR / "native/FormalOutcomePolicy.cpp").read_text(encoding="utf-8")
+        self.assertIn('"E_HARDWARE_GPU_TEMPERATURE_SPREAD"', policy)
+        self.assertIn('"E_HARDWARE_GPU_CLOCK_DROP"', policy)
+        self.assertIn('--formal-outcome-policy', runner)
         self.assertIn('item.object["severity"]=Json::string("quality")', policy)
         self.assertIn('result.object["valid"]=Json::boolean(valid)', policy)
-        self.assertIn('legacy.final_run.execute_case.__globals__', source)
-        self.assertIn('_RUNTIME_GLOBALS["validate_outputs"] = _validate_outputs_7030', source)
+        self.assertIn('finalize_case_validation(normalized', runner)
+        self.assertIn('case["formal_revision"] = revision', source)
         self.assertIn('determinismOutcomeIssues', source)
         self.assertIn('payload["determinismIssues"] = []', source)
         self.assertIn('scenarioInputParityIssues', source)
+        self.assertIn('seedVariationIssues', source)
 
     def test_7030_final_gate_requires_90_45_45_without_smoke(self) -> None:
         source = FINAL_GATE.read_text(encoding="utf-8")
@@ -279,21 +280,18 @@ class NativeFormalWindowContractTests(unittest.TestCase):
                 self.assertFalse(guard["normalShutdownWindowLossIsViolation"])
                 self.assertTrue(guard["guardFailureAfterNativeSuccessIsFatal"])
 
-    def test_revision_binding_is_exact_and_restorable(self):
-        module = importlib.import_module("hairgpu_formal_revision")
-        try:
-            for revision in ("70.30","70.31","70.32"):
-                module.configure_revision(revision)
-                self.assertEqual(module.FORMAL_REVISION, revision)
-                self.assertEqual(module.legacy.FORMAL_CONTRACT_RELATIVE, Path("docs/experiments/NOVELTY01_FORMAL_CONTRACT_" + revision.replace(".","") + ".json"))
-                bound = module.legacy.final_run.execute_case.__globals__
-                self.assertIs(bound["validate_outputs"], module._validate_outputs_7030)
-                self.assertIs(bound["run_process"], module._original_run_process if revision == "70.30" else module._run_process_guarded)
-        finally:
-            module.configure_revision("70.30")
+    def test_revision_binding_is_explicit_and_does_not_mutate_imports(self):
+        matrix = importlib.import_module("hairgpu_novelty01_matrix")
+        runner = importlib.import_module("hairgpu_final_run")
+        original = runner.validate_outputs
+        for revision in ("70.30","70.31","70.32"):
+            self.assertEqual(matrix.formal_contract_relative(revision), Path("docs/experiments/NOVELTY01_FORMAL_CONTRACT_" + revision.replace(".","") + ".json"))
+            self.assertIs(runner.validate_outputs, original)
+        self.assertEqual(matrix.formal_contract_relative(), matrix.FORMAL_CONTRACT_RELATIVE)
+        self.assertIs(runner.validate_outputs, original)
 
     def test_native_error_preservation_and_guard_filter(self):
-        module = importlib.import_module("hairgpu_formal_revision")
+        module = importlib.import_module("hairgpu_final_run")
         self.assertTrue(module._is_formal_viewer_command([r"C:\x\HairSystem.exe","--formal-run"]))
         self.assertFalse(module._is_formal_viewer_command([r"C:\x\HairSystem.exe","--native-self-test"]))
         self.assertFalse(module._is_formal_viewer_command(["other.exe","--formal-run"]))
@@ -317,7 +315,7 @@ class NativeFormalWindowContractTests(unittest.TestCase):
     def test_transformed_runners_bind_shared_adapter(self):
         for rev,base in (("7031","7030"),("7032","7031")):
             source = (FINAL_STAGE_DIR / f"Run_Thesis_B0_P_Formal_{rev}.ps1").read_text(encoding="utf-8")
-            for marker in (f"Run_Thesis_B0_P_Formal_{base}.ps1","hairgpu_formal_revision.py","test_thesis_formal_revision_contract.py",f"NOVELTY01_FORMAL_CONTRACT_{rev}.json","--formal-report","--formal-final-gate"):
+            for marker in (f"Run_Thesis_B0_P_Formal_{base}.ps1","hairgpu_novelty01_matrix.py","test_thesis_formal_revision_contract.py",f"NOVELTY01_FORMAL_CONTRACT_{rev}.json","--formal-report","--formal-final-gate"):
                 self.assertIn(marker,source)
 
 if __name__ == "__main__":

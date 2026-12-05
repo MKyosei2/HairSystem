@@ -184,8 +184,16 @@ def load_json(path: Path) -> dict[str, Any]:
     return payload
 
 
-def load_formal_contract(repo: Path) -> dict[str, Any]:
-    contract = load_json(repo / FORMAL_CONTRACT_RELATIVE)
+def formal_contract_relative(revision: str = "70.29") -> Path:
+    if revision == "70.29":
+        return FORMAL_CONTRACT_RELATIVE
+    if revision not in ("70.30", "70.31", "70.32"):
+        raise ValueError("Unsupported formal revision: " + revision)
+    return Path("docs/experiments/NOVELTY01_FORMAL_CONTRACT_" + revision.replace(".", "") + ".json")
+
+
+def load_formal_contract(repo: Path, revision: str = "70.29") -> dict[str, Any]:
+    contract = load_json(repo / formal_contract_relative(revision))
     if contract.get("schema") != "hairgpu-novelty01-formal-contract-v1":
         raise ValueError("Unexpected Novelty 01 formal contract schema")
     return contract
@@ -982,6 +990,7 @@ def build_matrix_summary(
     dry_run: bool,
     aborted: bool = False,
     abort_reason: str = "",
+    formal_revision: str = "70.29",
 ) -> dict[str, Any]:
     determinism_issues = (
         validate_determinism(results) if profile == "determinism" and not dry_run else []
@@ -1018,6 +1027,21 @@ def build_matrix_summary(
         "determinismIssues": determinism_issues,
         "results": results,
     }
+    if formal_revision not in ("70.29", "70.30", "70.31", "70.32"):
+        raise ValueError("Unsupported formal revision")
+    if formal_revision != "70.29":
+        payload["determinismOutcomeIssues"] = determinism_issues
+        payload["determinismIssues"] = []
+        payload["formalRevision"] = formal_revision
+        payload["samplingPolicy"] = "paired-thesis-90-v1"
+        payload["fatalIssuePolicy"] = "nan-inf-crash-input-mismatch-corruption-v1"
+        payload["passed"] = (
+            not aborted and all(item.get("ok") is True for item in results)
+            and not input_parity_issues and not seed_variation_issues
+        )
+        if formal_revision in ("70.31", "70.32"):
+            payload["formalWindowGuardRevision"] = "fixed-client-window-guard-v2" if formal_revision == "70.32" else "fixed-client-window-guard-v1"
+            payload["viewerExit92RemainsFatal"] = True
     return payload
 
 
@@ -1052,7 +1076,8 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
     template_path = args.template.resolve()
     suite_template = load_json(template_path)
     template = materialize_case_template(suite_template, template_path)
-    contract = load_formal_contract(repo)
+    revision = getattr(args, "formal_revision", "70.29")
+    contract = load_formal_contract(repo, revision)
     validate_contract(contract)
     frozen_environment = load_frozen_environment(repo)
     hardware_profile_contract = (
@@ -1099,6 +1124,8 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
             contract=contract,
             hardware_profile_contract=hardware_profile_contract,
         )
+        if revision != "70.29":
+            case["formal_revision"] = revision
         if args.profile in {"exploratory", "exploratory-quality"}:
             from hairgpu_final_run import validate_generation
             VERSION = "sgapt-exploratory-v1"
@@ -1272,6 +1299,7 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                         dry_run=args.dry_run,
                         aborted=True,
                         abort_reason=detail,
+                        formal_revision=revision,
                     )
                     write_matrix_summary(output, partial)
                     raise RuntimeError(detail) from exc
@@ -1286,6 +1314,7 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
         results=results,
         started=started,
         dry_run=args.dry_run,
+        formal_revision=revision,
     )
     write_matrix_summary(output, payload)
     return payload
@@ -1293,6 +1322,8 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--formal-revision", choices=("70.29","70.30","70.31","70.32"),
+                        default=os.environ.get("HAIRGPU_FORMAL_REVISION", "70.29"))
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--viewer", type=Path, required=True)
     parser.add_argument(
@@ -1347,6 +1378,8 @@ def main() -> int:
     parser.add_argument("--decision-audit", action="store_true",
                         help="Record route-decision evidence separately from the formal gate.")
     args = parser.parse_args()
+    if args.formal_revision not in ("70.29","70.30","70.31","70.32"):
+        parser.error("Invalid formal revision")
     if args.render_lod_cycle and not args.render_lod_stride:
         parser.error("LOD cycle requires explicit LOD stride")
     if args.render_lod_stride and args.profile not in {"performance","smoke"}:

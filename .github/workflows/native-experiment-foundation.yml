@@ -364,19 +364,13 @@ jobs:
               assert len(wb.findall("s:sheets/s:sheet",ns))==14
               ab=ET.fromstring(z.read("xl/worksheets/sheet14.xml"))
               assert ab.find(".//s:c[@r='E2']/s:v",ns).text=="-8"
-      - name: Verify legacy runner binds native formal outcome policy
+      - name: Verify direct revision binding to native formal outcome policy
         shell: python
         run: |
-          import pathlib, subprocess, types, unittest, sys
-          repo=pathlib.Path.cwd()
-          rel="tests/final_stage/test_7030_runtime_validation_binding.py"
-          m=types.ModuleType("historical_outcome_binding")
-          m.__file__=str(repo/rel)
-          sys.modules[m.__name__]=m
-          historical = subprocess.check_output(["git","show","28fe6158aff8ac0f224e945fdc5dc01285800cfb:"+rel], encoding="utf-8")
-          historical = historical.replace('"hairgpu_novelty01_matrix_7030"', '"hairgpu_formal_revision"')
-          exec(compile(historical,rel,"exec"),m.__dict__)
-          assert unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromModule(m)).wasSuccessful()
+          import pathlib, sys, unittest
+          sys.path.insert(0,str(pathlib.Path.cwd()/"tests/final_stage"))
+          import test_thesis_formal_revision_contract as regression
+          assert unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromModule(regression)).wasSuccessful()
       - name: Verify native final workbook layout and numeric comparison
         shell: python
         run: |

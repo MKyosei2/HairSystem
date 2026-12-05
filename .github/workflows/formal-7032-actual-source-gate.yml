@@ -46,7 +46,7 @@ jobs:
         shell: pwsh
         run: |
           $targets = @(
-            'tools/final_stage/hairgpu_formal_revision.py',
+            'tools/final_stage/hairgpu_novelty01_matrix.py',
             'tests/final_stage/test_thesis_formal_revision_contract.py'
           )
           foreach ($target in $targets) {

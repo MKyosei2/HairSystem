@@ -2262,11 +2262,119 @@ def _artifact_manifest(paths: Mapping[str, Path], case: Mapping[str, Any], finge
     return payload
 
 
+def _demote_nonfatal_outcomes(validation: Mapping[str, Any], revision: str) -> dict[str, Any]:
+    """Native classification; the old runner still owns case execution and binding."""
+    native = Path(__file__).resolve().parents[2] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not native.is_file():
+        raise RuntimeError("Build HairSystemExperiment Release x64 before legacy formal execution")
+    # Strict JSON has no NaN or Inf. Preserve these as non-numeric text so they
+    # cannot be misclassified as a measured thermal outcome.
+    def safe(value):
+        if isinstance(value, float) and not math.isfinite(value):
+            return str(value)
+        if isinstance(value, Mapping):
+            return {k: safe(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [safe(v) for v in value]
+        return value
+    with tempfile.TemporaryDirectory(prefix="hairgpu-outcome-") as temp:
+        source = Path(temp) / "validation.json"
+        source.write_text(json.dumps(safe(validation), ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        result = subprocess.check_output([str(native), "--formal-outcome-policy", str(source), revision], encoding="utf-8")
+    return json.loads(result)
+
+
+def _is_formal_viewer_command(command):
+    return bool(command) and Path(str(command[0])).name.lower() == "hairsystem.exe" and any(
+        str(a).strip().lower() == "--formal-run" for a in command[1:])
+
+def _guard_result_return_code(native, evidence):
+    if int(native) != 0:
+        return int(native)
+    if not isinstance(evidence, Mapping) or evidence.get("status") != "PASS" or evidence.get("violations") != []:
+        return 96
+    return 0
+
+def run_formal_viewer(command, cwd, environment, timeout_seconds, on_started=None, *, revision="70.29"):
+    if revision not in ("70.31", "70.32") or not _is_formal_viewer_command(command):
+        return run_process(command, cwd, environment, timeout_seconds, on_started=on_started)
+    target = Path(environment.get("HAIRGPU_N01_TELEMETRY_DIR") or cwd).resolve() / (
+        "formal_window_guard_" + revision.replace(".", "") + ".json")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        raise RuntimeError("Refusing to overwrite formal window guard evidence")
+    exe = Path(__file__).resolve().parents[2] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not exe.is_file():
+        raise RuntimeError("Native window guard executable missing")
+    monitor = None
+    errors = []
+    def started(process):
+        nonlocal monitor
+        try:
+            monitor = subprocess.Popen([str(exe), "--monitor-formal-window", str(process.pid),
+                                        str(Path(command[0]).resolve()), str(target), revision],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            errors.append(str(exc))
+        if on_started is not None:
+            on_started(process)
+    try:
+        native, stdout, stderr, timed_out = run_process(
+            command, cwd, environment, timeout_seconds, on_started=started)
+    finally:
+        if monitor is not None:
+            try:
+                if monitor.wait(timeout=10) != 0:
+                    errors.append("Native monitor exited unsuccessfully")
+            except subprocess.TimeoutExpired:
+                monitor.kill()
+                monitor.wait()
+                errors.append("Native monitor failed to finish")
+    evidence = None
+    try:
+        evidence = json.loads(target.read_text(encoding="utf-8"))
+        expected_guard = "fixed-client-window-guard-v2" if revision == "70.32" else "fixed-client-window-guard-v1"
+        if (not isinstance(evidence, dict) or evidence.get("formalRevision") != revision
+                or evidence.get("guardRevision") != expected_guard
+                or evidence.get("viewerExitCode") != (int(native) & 0xffffffff)
+                or evidence.get("viewerExit92RemainsFatal") is not True
+                or evidence.get("autoRecoveryAfterActualResize") is not False):
+            errors.append("Native guard evidence identity mismatch")
+    except (OSError, ValueError) as exc:
+        errors.append(str(exc))
+    if errors:
+        # Do not replace a malformed/failed native record with a synthetic PASS.
+        if not target.exists():
+            with target.open("x", encoding="utf-8") as stream:
+                json.dump({"formalRevision": revision,
+                           "guardRevision": "fixed-client-window-guard-v2" if revision == "70.32" else "fixed-client-window-guard-v1",
+                           "status": "FAIL", "failureReason": "; ".join(errors), "violations": [],
+                           "viewerExitCode": int(native), "viewerExit92RemainsFatal": True,
+                           "autoRecoveryAfterActualResize": False,
+                           "normalShutdownWindowGraceSeconds": 2 if revision == "70.32" else 0}, stream)
+        evidence = None
+    guarded = _guard_result_return_code(native, evidence)
+    if guarded != native or errors:
+        stderr += "\nNative formal window guard: " + ("; ".join(errors) or "failed closed") + "\n"
+    return guarded, stdout, stderr, timed_out
+
+def finalize_case_validation(case, paths, process_summary, environment_summary=None):
+    """Direct production binding; no import-time mutation of other modules."""
+    revision = str(case.get("formal_revision", "70.29"))
+    if revision not in ("70.29", "70.30", "70.31", "70.32"):
+        raise ValueError("Unsupported formal revision: " + revision)
+    validation = validate_outputs(case, paths, process_summary, environment_summary)
+    return _demote_nonfatal_outcomes(validation, revision) if revision != "70.29" else validation
+
+
 def execute_case(case: Mapping[str, Any], viewer_exe: Path, output_dir: Path,
                  repo_root: Path, dry_run: bool = False) -> dict[str, Any]:
     output_dir = Path(output_dir).resolve(); output_dir.mkdir(parents=True, exist_ok=True)
     viewer_exe = Path(viewer_exe).resolve(); repo_root = Path(repo_root).resolve()
     normalized = materialize_repeated_timeline(normalize_case(case), output_dir, repo_root)
+    revision = str(normalized.get("formal_revision", "70.29"))
+    if revision not in ("70.29", "70.30", "70.31", "70.32"):
+        raise ValueError("Unsupported formal revision: " + revision)
     paths = output_paths(output_dir, str(normalized["run_name"]))
     timeline_path = resolve_path(normalized.get("scenario_timeline"), repo_root)
     asset_manifest_path = resolve_path(os.environ.get("HAIRGPU_FROZEN_ASSET_MANIFEST") or normalized.get("asset_manifest"), repo_root)
@@ -2326,10 +2434,10 @@ def execute_case(case: Mapping[str, Any], viewer_exe: Path, output_dir: Path,
     with RunLease(paths, normalized["run_name"], fingerprint) as lease:
         try:
             pre_hardware = collect_hardware_probe(str(normalized.get("hardware_profile", "")), "pre")
-            return_code, stdout, stderr, timed_out = run_process(
+            return_code, stdout, stderr, timed_out = run_formal_viewer(
                 [str(viewer_exe), "--formal-run"], cwd=viewer_exe.parent,
                 environment=environment, timeout_seconds=_to_int(normalized.get("timeout_seconds"), 900),
-                on_started=sampler.attach_process,
+                on_started=sampler.attach_process, revision=revision,
             )
             sampler.stop()
             atomic_write_bytes(paths["stdout"], stdout.encode("utf-8", errors="replace"))
@@ -2390,7 +2498,7 @@ def execute_case(case: Mapping[str, Any], viewer_exe: Path, output_dir: Path,
                 value = asset_manifest.get("_resolvedMembers", {}).get(key)
                 if value and sha256_file(Path(value)) != before:
                     raise FormalRunError("Frozen asset bundle changed during execution.", EXIT_OUTPUT_INTEGRITY_FAILURE, [issue("E_ASSET_POST_RUN_HASH", "Frozen asset changed during execution.", observed=key)])
-            validation = validate_outputs(normalized, paths, process_summary, environment_payload)
+            validation = finalize_case_validation(normalized, paths, process_summary, environment_payload)
             write_json(paths["validation"], validation)
             if not validation["valid"]:
                 raise FormalRunError("Output integrity validation failed.", EXIT_OUTPUT_INTEGRITY_FAILURE, validation.get("issues", []))
