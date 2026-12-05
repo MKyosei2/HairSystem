@@ -56,6 +56,13 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
     auto plan=experimentRunPlan(repo,qualification,cycles);
     const auto verify=[&](){
         eq(preparation,"viewerSha256",Json::string(sha256File(viewer)));
+        eq(preparation,"viewerSignatureEvidenceSha256",Json::string(sha256File(session/L"viewer_signature.json")));
+        auto signedRecord=load(session/L"viewer_signature.json");
+        eq(signedRecord,"signatureStatus",Json::string("Valid"));
+        eq(signedRecord,"viewerSha256",field(preparation,"viewerSha256"));
+        eq(signedRecord,"thumbprint",field(preparation,"viewerSignatureThumbprint"));
+        auto verified=verifyViewerSignature(viewer,scalar(field(preparation,"viewerSignatureThumbprint")));
+        eq(verified,"viewerSha256",field(preparation,"viewerSha256"));
         eq(preparation,"assetManifestSha256",Json::string(sha256File(manifestPath)));
         eq(preparation,"shaderBundleSha256",Json::string(shaderTreeSha256(repo)));
         eq(preparation,"contractSha256",Json::string(sha256File(repo/L"docs"/L"experiments"/L"NOVELTY01_FORMAL_CONTRACT_7032.json")));
@@ -103,6 +110,10 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
         c["minimum_average_fps"]=parseJson(method=="P"?"60.0":"24.0");c["minimum_target_fps_ratio"]=parseJson("0.95");
         c["maximum_p95_frame_ms"]=parseJson(method=="P"?"16.6667":"41.6667");c["maximum_p99_frame_ms"]=parseJson(method=="P"?"20.0":"50.0");
         c["maximum_single_frame_ms"]=parseJson(method=="P"?"50.0":"100.0");
+        c["evaluation_phase"]=Json::string(method=="P"?"proposal":"prenovelty");
+        c["minimum_sixty_fps_ratio"]=parseJson("0.95");
+        c["maximum_frame_budget_overrun_rate"]=parseJson("0.05");
+        c["maximum_frames_over_100ms"]=Json::number(0);
         if(profile=="soak")c["timeout_seconds"]=Json::number(7200);
         auto parameters=field(load(paramsPath),"parameters");
         std::map<std::string,Json> controls;
@@ -147,6 +158,16 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
         auto settings=load(file(L"_settings.json")),summary=load(file(L"_summary.json"));
         need(settings.kind==Json::Kind::Object&&summary.kind==Json::Kind::Object,"Settings/summary missing");
         validateObservedSettings(config,settings,summary,spec.environment);
+        if(method=="B0")validateBaselineEvidence(base,settings,summary);
+        else {
+            auto decisionPath=file(L"_novelty01.jsonl");
+            if(fs::is_regular_file(decisionPath)){
+                auto decision=auditDecisionLog(decisionPath,0,0,false);
+                writeNewJson(base/L"development_decision_audit.json",decision);
+                result.object["decisionAuditStatus"]=field(decision,"status");
+                need(scalar(field(decision,"status"))!="INVALID","Invalid decision evidence");
+            }else result.object["decisionAuditStatus"]=Json::string("UNAVAILABLE");
+        }
         auto visual=auditVisualBmp(file(L"_visual.bmp"),config);
         writeNewJson(base/L"development_visual_audit.json",visual);
         need(field(visual,"integrityPassed").scalar=="true","Visual capture audit failed");
@@ -155,6 +176,7 @@ void runDevelopmentCase(const fs::path& repoInput,const fs::path& sessionInput,c
             need(value=="true"||value=="1"||value=="True"||value=="pass"||value=="passed","Viewer visual validation failed");
         }
         result.object["hardwareStatus"]=field(resources,"status");
+        result.object["performanceGatePassed"]=field(audit,"performanceGatePassed");
         result.object["p95ThresholdPassed"]=field(audit,"p95ThresholdPassed");
         result.object["p95FrameMilliseconds"]=field(audit,"p95FrameMilliseconds");
         result.object["artifactIndex"]=evidenceIndex(base);

@@ -149,26 +149,10 @@ jobs:
                       if isinstance(v,float): assert math.isclose(actual[k],v,rel_tol=1e-10,abs_tol=1e-10), (k,actual[k],v)
                       else: assert actual[k] == v, (k,actual[k],v)
           print("VISUAL_METRICS_PARITY: 3/3 PASS")
-      - name: Compare native decision audit with Python reference
-        shell: python
+      - name: Check retired Python decision audit is absent
+        shell: powershell
         run: |
-          import pathlib, tempfile, json, subprocess, sys
-          repo = pathlib.Path.cwd()
-          sys.path.insert(0, str(repo / "tools/final_stage"))
-          import hairgpu_decision_audit as legacy
-          exe = repo / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
-          with tempfile.TemporaryDirectory() as td:
-              base = pathlib.Path(td)
-              rows = [
-                  dict(frame=0, full_dynamic_reason_mask=1, used_full_dynamic=True, decision_counter_valid=False),
-                  dict(frame=1, full_dynamic_reason_mask=0, used_full_dynamic=False, decision_counter_valid=False),
-                  dict(frame=2, full_dynamic_reason_mask=128, used_full_dynamic=True, decision_counter_valid=True, decision_counter_source_frame=1),
-              ]
-              for i, stop in enumerate((3, 4)):
-                  src, dst = base / f"{i}.jsonl", base / f"{i}.json"
-                  src.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-                  run = subprocess.run([str(exe), "--decision-audit", str(src), str(dst), "0", str(stop)])
-                  expected = legacy.audit(src, 0, stop)
-                  assert json.loads(dst.read_text(encoding="utf-8")) == expected
-                  assert run.returncode == (0 if expected["status"] == "OBSERVED" else 2)
-          print("DECISION_AUDIT_PARITY: PASS")
+          if (Test-Path 'tools/final_stage/hairgpu_decision_audit.py') { throw "Retired implementation exists" }
+          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          & $exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Native replacement regressions failed" }

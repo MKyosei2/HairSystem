@@ -162,6 +162,25 @@ void freezeDevelopmentAsset(const PrepareSpec& p,const fs::path& session,const f
         {"generatorSettingsPath",Json::string("settings/generator_settings.json")},{"generatorSettingsSha256",field(members.array[1],"sha256")},
         {"generatedTopologyPath",Json::string("topology/novelty01_100k_topology.bin")},{"generatedTopologySha256",field(members.array[2],"sha256")},
         {"frozenAtUtc",Json::string(utcNow())}});
+    // Record the canonical format identifiers without misrepresenting this
+    // migration-branch bundle as the main-branch formal frozen artifact.
+    for(const auto& kv:model.object)if(!manifest.object.count(kv.first))manifest.object[kv.first]=kv.second;
+    manifest.object["manifestVersion"]=Json::string("novelty01-100k-v1.6");
+    manifest.object["assetFormatVersion"]=Json::number(1);
+    manifest.object["topologyFormatVersion"]=Json::number(1);
+    manifest.object["minimumCompatibleRuntimeVersion"]=Json::number(5);
+    manifest.object["generationMode"]=Json::string("viewer-canonical-export");
+    manifest.object["generatorSettingsSchemaVersion"]=Json::string("novelty01-generator-settings-v1");
+    manifest.object["sourceAssetSizeBytes"]=field(members.array[0],"sizeBytes");
+    manifest.object["assetSourceCommitSha"]=Json::string(p.expectedCommit);
+    manifest.object["sourceRefType"]=Json::string("branch");
+    manifest.object["sourceCommitPolicy"]=Json::string("exact-runtime-head-recorded");
+    manifest.object["assetInternalValidation"]=Json::string("PASS");
+    manifest.object["topologyInternalValidation"]=Json::string("PASS");
+    manifest.object["roundTripValidation"]=Json::string("PASS");
+    manifest.object["freezeTool"]=Json::string("HairSystemExperiment.exe");
+    manifest.object["freezeToolVersion"]=Json::string("cpp-development-v1");
+    manifest.object["evidenceGate"].object["requireMainBranchAtFreeze"]=Json::boolean(true);
     writeNewJson(stage/L"development_asset_manifest.json",manifest);
     // Same-volume, no replace: publish only after all source and target validations.
     auto dest=session/L"development_asset";
@@ -212,6 +231,8 @@ void prepareDevelopment(const PrepareSpec& raw){
         execute(p.powershell,p.repo,session/L"viewer_sign",{L"-NoProfile",L"-NonInteractive",L"-File",sign.wstring(),
             L"-BuildRoot",viewer.parent_path().wstring(),L"-Thumbprint",p.signingThumbprint,L"-StoreScope",L"CurrentUser",
             L"-EvidenceRoot",(session/L"signing_evidence").wstring()},900000);
+        const auto signature=verifyViewerSignature(viewer,utf8(p.signingThumbprint));
+        writeNewJson(session/L"viewer_signature.json",signature);
         auto viewerHash=sha256File(viewer);
         execute(viewer,viewer.parent_path(),session/L"viewer_native_test",{L"--native-self-test"},600000);
         execute(viewer,viewer.parent_path(),session/L"viewer_shader_test",{L"--shader-self-test"},600000);
@@ -220,6 +241,9 @@ void prepareDevelopment(const PrepareSpec& raw){
         writeNewJson(session/L"qualification_plan.json",qualificationPlan());
         writeNewJson(session/L"qualification_matrix_max.json",experimentRunPlan(p.repo,true,3));
         writeNewJson(session/L"formal_matrix_plan.json",experimentRunPlan(p.repo,false));
+        need(sha256File(viewer)==viewerHash,"Viewer changed after signing");
+        state.object["viewerSignatureThumbprint"]=signature.object.at("thumbprint");
+        state.object["viewerSignatureEvidenceSha256"]=Json::string(sha256File(session/L"viewer_signature.json"));
         state.object["viewerSha256"]=Json::string(viewerHash);
         state.object["shaderBundleSha256"]=Json::string(shaderTreeSha256(p.repo));
         state.object["contractSha256"]=Json::string(sha256File(p.repo/L"docs"/L"experiments"/L"NOVELTY01_FORMAL_CONTRACT_7032.json"));

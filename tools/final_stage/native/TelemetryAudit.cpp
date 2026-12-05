@@ -47,7 +47,17 @@ Json audit(const std::vector<std::vector<std::string>>& csv,const std::vector<Js
     need(expected>0&&expected<=1000000&&rows.size()==expected&&csv.size()==rows.size()+1,"Frame count mismatch");
     std::map<std::string,std::size_t> columns;
     for(std::size_t i=0;i<csv[0].size();++i)need(!csv[0][i].empty()&&columns.emplace(csv[0][i],i).second,"Duplicate/empty CSV header");
-    const std::set<std::string> required={"caseId","scenario","seed","sourceFrameIndex","frameMilliseconds","gpuHairMilliseconds","totalStrandCount","availabilityMask","metricAvailabilityMask","syntheticMetricCount","sameFrameReadbackCount","nanStateCount","infiniteStateCount","fatalFailure","fatalFailureCode"};
+    std::set<std::string> required={"caseId","scenario","seed","sourceFrameIndex","frameMilliseconds","gpuHairMilliseconds","totalStrandCount","availabilityMask","metricAvailabilityMask","syntheticMetricCount","sameFrameReadbackCount","nanStateCount","infiniteStateCount","fatalFailure","fatalFailureCode"};
+    if(auto it=cfg.object.find("required_telemetry_fields");it!=cfg.object.end()){
+        need(it->second.kind==Json::Kind::Array,"Invalid required telemetry field list");
+        for(const auto& v:it->second.array)required.insert(scalar(v));
+    }
+    const std::map<std::string,unsigned> availability={{"FrameInterval",0},{"CpuFrameWork",1},{"GpuTiming",2},{"GpuCounters",3},{"Scenario",4},{"ObservedSettings",5},{"CollisionGroundTruth",6},{"WakeGroundTruth",7},{"RepairVerification",8},{"BoundaryComparison",9},{"DeterminismHash",10},{"AdapterIdentity",11},{"FalseStaticGroundTruth",12},{"PerformanceEnvironment",13},{"ResultIntegrity",14}};
+    std::uint64_t requiredMask=0;
+    if(auto it=cfg.object.find("required_availability");it!=cfg.object.end()){
+        need(it->second.kind==Json::Kind::Array,"Invalid required availability list");
+        for(const auto& v:it->second.array)requiredMask|=1ull<<availability.at(scalar(v));
+    }
     for(const auto& k:required)need(columns.count(k)==1,"Required CSV header absent");
     auto first=integer(scalar(field(rows.front(),"sourceFrameIndex")));
     need(first<=std::numeric_limits<std::uint64_t>::max()-rows.size(),"Frame index overflow");
@@ -62,13 +72,29 @@ Json audit(const std::vector<std::vector<std::string>>& csv,const std::vector<Js
         for(const auto* k:{"syntheticMetricCount","sameFrameReadbackCount","nanStateCount","infiniteStateCount","fatalFailure","fatalFailureCode"}){
             auto s=get(k);need(s=="false"||s=="0","Fatal telemetry state or synthetic metric");
         }
-        (void)integer(get("availabilityMask"));(void)integer(get("metricAvailabilityMask"));
+        const auto mask=integer(get("availabilityMask"))|integer(get("metricAvailabilityMask"));
+        need((mask&requiredMask)==requiredMask,"Required availability missing");
         auto f=numeric(get("frameMilliseconds")),g=numeric(get("gpuHairMilliseconds"));
         need(f>0&&g>=0,"Invalid frame duration");frame.push_back(f);++gpuCount;if(f>100.0)++over100;
     }
     const auto budget=numeric(scalar(field(cfg,"maximum_p95_frame_ms")));
-    auto stats=summarize(frame,16.6667);
+    auto stats=summarize(frame,1000.0/60.0);
     bool p95=stats.p95<=budget;
+    auto threshold=[&](const char* k,double fallback){auto it=cfg.object.find(k);return it==cfg.object.end()?fallback:numeric(scalar(it->second));};
+    std::vector<Json> outcomes;
+    bool gate=true;
+    auto compare=[&](const char* key,double observed,double limit,bool minimum){
+        bool passed=minimum?observed>=limit:observed<=limit;gate=gate&&passed;
+        outcomes.push_back(Json::record({{"metric",Json::string(key)},{"observed",real(observed)},{"threshold",real(limit)},{"passed",Json::boolean(passed)}}));
+    };
+    compare("averageFps",1000.0/stats.mean,threshold("minimum_average_fps",60),true);
+    compare("sixtyFpsRatio",1-stats.overBudgetRate,threshold("minimum_sixty_fps_ratio",0.95),true);
+    compare("frameBudgetOverrunRate",stats.overBudgetRate,threshold("maximum_frame_budget_overrun_rate",0.05),false);
+    compare("p95FrameMilliseconds",stats.p95,budget,false);
+    compare("p99FrameMilliseconds",stats.p99,threshold("maximum_p99_frame_ms",20),false);
+    compare("maximumFrameMilliseconds",stats.maximum,threshold("maximum_single_frame_ms",50),false);
+    compare("framesOver100Milliseconds",static_cast<double>(over100),threshold("maximum_frames_over_100ms",0),false);
+    compare("gpuTimingNumericCoverage",static_cast<double>(gpuCount)/rows.size(),threshold("minimum_gpu_timing_coverage",0.99),true);
     return Json::record({{"schema",Json::string("hairsystem-cpp-development-telemetry-audit-v1")},
         {"formalEvidence",Json::boolean(false)},{"integrityPassed",Json::boolean(true)},
         {"scope",Json::string("FRAME_TELEMETRY_ONLY")},{"frameCount",Json::number(stats.count)},
@@ -77,6 +103,7 @@ Json audit(const std::vector<std::vector<std::string>>& csv,const std::vector<Js
         {"maximumFrameMilliseconds",real(stats.maximum)},{"framesOver100Milliseconds",Json::number(over100)},
         {"frameBudgetOverrunRate",real(stats.overBudgetRate)},{"gpuTimingNumericCoverage",real(static_cast<double>(gpuCount)/rows.size())},
         {"p95ThresholdMilliseconds",real(budget)},{"p95ThresholdPassed",Json::boolean(p95)},
+        {"performanceGatePassed",Json::boolean(gate)},{"performanceOutcomes",Json::list(outcomes)},
         {"scientificOutcome",Json::string(p95?"P95_TARGET_MET":"P95_TARGET_MISSED")}});
 }
 }

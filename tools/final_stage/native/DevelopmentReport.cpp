@@ -77,6 +77,10 @@ void validateObservedSettings(const Json& cfg,const Json& settings,const Json& s
     need(req.kind==Json::Kind::Object&&!req.object.empty(),"Requested flags missing");
     equal(req,app,"requested/applied flags");equal(app,obs,"applied/observed flags");
     auto method=str(cfg,"method");
+    const auto& requestedConfig=get(cfg,"method_settings");
+    for(const auto& kv:requestedConfig.object){
+        need(req.object.count(kv.first)&&scalarEqual(req.object.at(kv.first),kv.second),"Requested flag differs from case: "+kv.first);
+    }
     for(auto k:{"requestedMethodCode","appliedMethodCode"})need(str(settings,k)==method,"Method route mismatch");
     const auto& runtime=get(settings,"observed");
     for(const auto& kv:std::map<std::string,std::string>{{"renderWidth","width"},{"renderHeight","height"},{"displayStrandCount","display_strand_count"},{"guideCount","guide_strand_count"},{"particlesPerGuide","particles_per_guide"},{"solverIterations","solver_iterations"},{"vsync","vsync"},{"presentSyncInterval","present_sync_interval"}})
@@ -111,6 +115,10 @@ void reportDevelopmentMatrix(const fs::path& repoInput,const fs::path& sessionIn
     need(str(prep,"status")=="DEVELOPMENT_ASSET_READY"&&str(prep,"formalEvidence")=="false","Prepared development session required");
     equal(get(prep,"commit"),get(identity,"commit"),"session commit");
     equal(get(prep,"contractSha256"),get(plan,"contractSha256"),"contract identity");
+    auto signedRecord=read(session/L"viewer_signature.json");
+    need(sha256File(session/L"viewer_signature.json")==str(prep,"viewerSignatureEvidenceSha256")&&str(signedRecord,"signatureStatus")=="Valid","Signing evidence mismatch");
+    equal(get(signedRecord,"viewerSha256"),get(prep,"viewerSha256"),"signed Viewer hash");
+    equal(get(signedRecord,"thumbprint"),get(prep,"viewerSignatureThumbprint"),"signature thumbprint");
     auto manifest=read(session/L"development_asset"/L"development_asset_manifest.json");
     need(sha256File(session/L"development_asset"/L"development_asset_manifest.json")==str(prep,"assetManifestSha256"),"Asset manifest changed");
     for(auto keys:{std::pair<const char*,const char*>{"sourceAssetPath","sourceAssetSha256"},{"generatedTopologyPath","generatedTopologySha256"},{"generatorSettingsPath","generatorSettingsSha256"}}){
@@ -144,6 +152,7 @@ void reportDevelopmentMatrix(const fs::path& repoInput,const fs::path& sessionIn
         auto env=read(dir/L"runtime_environment.json");std::map<std::wstring,std::wstring> environment;
         for(const auto& kv:env.object)environment.emplace(wide(kv.first),wide(value(kv.second)));
         validateObservedSettings(cfg,settings,summary,environment);
+        if(variant=="B0")validateBaselineEvidence(dir,settings,summary);
         for(const auto& kv:std::map<std::string,std::string>{{"commitSha","commit"},{"executableSha256","viewerSha256"},{"shaderBundleSha256","shaderBundleSha256"},{"assetManifestSha256","assetManifestSha256"}})equal(get(settings,kv.first),get(prep,kv.second),kv.first);
         auto telemetry=auditDevelopmentTelemetry(file(L"_frames.csv"),file(L"_telemetry.jsonl"),cfg);
         need(str(telemetry,"integrityPassed")=="true","Telemetry revalidation failed");
@@ -155,6 +164,7 @@ void reportDevelopmentMatrix(const fs::path& repoInput,const fs::path& sessionIn
             {"scenarioInputSha256",get(cfg,"scenario_input_sha256")},{"physicalScenarioInputSha256",Json::string(physical)},
             {"p95ThresholdPassed",get(telemetry,"p95ThresholdPassed")},{"artifactIndexSha256",Json::string(sha256Bytes(dumpJson(get(result,"artifactIndex"))))}});
         row.object["hardwareAudit"]=hardware;
+        row.object["performanceGatePassed"]=get(telemetry,"performanceGatePassed");
         for(auto& kv:metrics){row.object[kv.first]=kv.second;if(str(kv.second,"available")=="true"&&kv.first!="nanStateCount"&&kv.first!="infiniteStateCount"&&kv.first!="fatalFailure")groups[{profile,variant,scenario,kv.first}].push_back(med(kv.second));}
         for(auto metric:{"frameMilliseconds","gpuHairMilliseconds"})need(str(get(row,metric),"available")=="true","Missing timing metrics");
         auto key=PairKey{profile,scenario,str(run,"seed"),str(run,"repetition")};
@@ -252,6 +262,8 @@ void archiveDevelopmentSession(const fs::path& input,const fs::path& output,cons
 }
 void reportingSelfTest(){
     hardwareSelfTest();
+    // Exact behavior of the retired Python decision audit, including missing,
+    // overlapping and invalid counter-source cases, stays covered natively.
     auto s=stats({8,9,10,11,12,13,14,15,17,20},true);
     need(std::abs(med(s)-12.5)<1e-12&&std::abs(*number(str(s,"p95"))-18.65)<1e-12,"Report statistics");
     auto no=stats({},false);need(str(no,"available")=="false","Missing report metric");
@@ -262,6 +274,17 @@ void reportingSelfTest(){
         writeNewFile(log,"{\"frame\":0,\"full_dynamic_reason_mask\":1,\"used_full_dynamic\":true,\"decision_counter_valid\":false}\n{\"frame\":1,\"full_dynamic_reason_mask\":0,\"used_full_dynamic\":false,\"decision_counter_valid\":false}\n");
         auto decision=auditDecisionLog(log,0,2,true);need(str(decision,"status")=="OBSERVED"&&str(decision,"full_dynamic_frames")=="1","Decision audit");
         need(str(auditDecisionLog(log,0,3,true),"status")=="INCONCLUSIVE","Decision missing frame");
+        auto checkDecision=[&](const wchar_t* name,const char* bytes,const char* expected){
+            auto p=path/name;writeNewFile(p,bytes);auto v=auditDecisionLog(p,0,0,false);
+            need(str(v,"status")==expected,"Decision audit regression");
+            return v;
+        };
+        auto overlap=checkDecision(L"overlap.jsonl","{\"frame\":1,\"full_dynamic_reason_mask\":384,\"used_full_dynamic\":true,\"decision_counter_valid\":true,\"decision_counter_source_frame\":0}\n{\"frame\":2,\"full_dynamic_reason_mask\":0,\"used_full_dynamic\":false,\"decision_counter_valid\":false}\n","OBSERVED");
+        need(str(get(overlap,"reason_counts"),"dynamic_ratio")=="1"&&str(get(overlap,"reason_counts"),"payload_overflow")=="1","Overlapping reason counts");
+        checkDecision(L"duplicate.jsonl","{\"frame\":1,\"full_dynamic_reason_mask\":0,\"used_full_dynamic\":false,\"decision_counter_valid\":false}\n{\"frame\":1,\"full_dynamic_reason_mask\":0,\"used_full_dynamic\":false,\"decision_counter_valid\":false}\n","INVALID");
+        checkDecision(L"legacy.jsonl","{\"frame\":1,\"used_full_dynamic\":true}\n","INCONCLUSIVE");
+        checkDecision(L"no_source.jsonl","{\"frame\":1,\"full_dynamic_reason_mask\":256,\"used_full_dynamic\":true,\"decision_counter_valid\":false}\n","INVALID");
+        checkDecision(L"repeat_source.jsonl","{\"frame\":1,\"full_dynamic_reason_mask\":256,\"used_full_dynamic\":true,\"decision_counter_valid\":true,\"decision_counter_source_frame\":0}\n{\"frame\":2,\"full_dynamic_reason_mask\":256,\"used_full_dynamic\":true,\"decision_counter_valid\":true,\"decision_counter_source_frame\":0}\n","INVALID");
         auto index=evidenceIndex(path);verifyEvidenceIndex(path,index);
         writeNewFile(path/L"extra.txt","changed");
         bool rejected=false;try{verifyEvidenceIndex(path,index);}catch(...){rejected=true;}need(rejected,"Extra evidence not rejected");

@@ -16,6 +16,7 @@ double numeric(std::string s){
 }
 Json real(double d){char b[128];auto r=std::to_chars(b,b+sizeof(b),d,std::chars_format::general);need(r.ec==std::errc{},"Metric serialization");return parseJson(std::string_view(b,r.ptr-b));}
 Json thermal(const fs::path& repo,const fs::path& nvidia,const fs::path& dir,unsigned cycle){
+    // Endpoint data is diagnostic only; do not use it as loaded-run evidence.
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
     auto r=runProcess({nvidia,repo,dir,{L"--query-gpu=name,temperature.gpu,clocks.current.graphics,utilization.gpu,pstate,power.draw,power.limit",L"--format=csv,noheader,nounits"},30000});
     need(!r.timedOut&&r.exitCode==0,"NVIDIA thermal probe failed");
@@ -55,7 +56,21 @@ void captureDevelopmentQualification(const fs::path& repoInput,const fs::path& s
             captures.push_back(Json::record({{"runKey",Json::string(key)},{"resultSha256",Json::string(sha256File(base/L"run_result.json"))},
                 {"p95FrameMilliseconds",result.object.at("p95FrameMilliseconds")},{"p95ThresholdPassed",result.object.at("p95ThresholdPassed")}}));
             if(isThermal&&str(run,"stageRunOrder")=="1"){
-                ++cycles;auto sample=thermal(repo,nvidia,root/(L"thermal_"+std::to_wstring(cycles)),cycles);
+                ++cycles;
+                auto sample=thermal(repo,nvidia,root/(L"thermal_"+std::to_wstring(cycles)),cycles);
+                sample.object["endpointLoaded"]=sample.object.at("loaded");
+                sample.object["loaded"]=Json::boolean(false);
+                // Use only observations taken while the exact Viewer was alive.
+                // The last loaded sample from this pair is the cycle observation.
+                for(const auto& r:parseJsonLines(readFile(base/L"process"/L"development_process_samples.jsonl"))){
+                    auto t=r.object.find("gpuTemperatureC"),c=r.object.find("gpuGraphicsClockMHz"),u=r.object.find("gpuUtilizationPercent"),p=r.object.find("gpuPState");
+                    if(t==r.object.end()||c==r.object.end()||u==r.object.end()||p==r.object.end()||t->second.kind!=Json::Kind::Number||c->second.kind!=Json::Kind::Number||u->second.kind!=Json::Kind::Number||p->second.kind!=Json::Kind::Number)continue;
+                    if(numeric(c->second.scalar)>=1000&&numeric(u->second.scalar)>=20&&numeric(p->second.scalar)!=8&&numeric(t->second.scalar)<=150){
+                        sample.object["loaded"]=Json::boolean(true);
+                        sample.object["temperatureC"]=t->second;
+                        sample.object["loadedSample"]=r;
+                    }
+                }
                 if(str(sample,"loaded")=="true"){
                     loadedTemps.push_back(numeric(str(sample,"temperatureC")));
                     if(loadedTemps.size()>=2)stable=std::abs(loadedTemps.back()-loadedTemps[loadedTemps.size()-2])<=3.0;

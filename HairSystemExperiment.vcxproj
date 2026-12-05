@@ -30,7 +30,7 @@
       <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
-    <Link><SubSystem>Console</SubSystem><AdditionalDependencies>bcrypt.lib;ole32.lib;powrprof.lib;psapi.lib;pdh.lib;user32.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
+    <Link><SubSystem>Console</SubSystem><AdditionalDependencies>bcrypt.lib;ole32.lib;powrprof.lib;psapi.lib;pdh.lib;user32.lib;wintrust.lib;crypt32.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
   </ItemDefinitionGroup>
   <ItemGroup><ClInclude Include="tools\final_stage\native\Foundation.h" /></ItemGroup>
   <ItemGroup>
@@ -48,6 +48,7 @@
     <ClCompile Include="tools\final_stage\native\DecisionAudit.cpp" />
     <ClCompile Include="tools\final_stage\native\DevelopmentReport.cpp" />
     <ClCompile Include="tools\final_stage\native\HardwareAudit.cpp" />
+    <ClCompile Include="tools\final_stage\native\EvidenceContracts.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

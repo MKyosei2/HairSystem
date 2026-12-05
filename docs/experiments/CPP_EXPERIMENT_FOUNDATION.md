@@ -167,3 +167,22 @@ temperature/clock outcomes, memory peaks and resource slopes. It remains
 a development diagnostic, not formal host admission or soak certification.
 PDH/NVML availability, sampling overhead, and real GPU behavior require
 verification on the target host.
+
+## Replacement and trust verification
+
+The decision-audit Python implementation and its Python unit-test file are
+removed. Their six core regression behaviors are covered by native self-tests,
+and the old matrix's optional --decision-audit mode invokes the native
+Release executable (build HairSystemExperiment.vcxproj first). This removes
+one real runtime implementation rather than leaving two active copies.
+The prior decision oracle passed on commit 936c927; the remaining native
+tests include the observed, missing, overlapping and invalid cases.
+
+Preparation records a cache-only WinVerifyTrust result and the exact expected
+signer SHA-1 thumbprint and signed Viewer SHA-256. Runtime verifies them again.
+No online revocation check is performed by this native verifier. Development
+asset manifest includes canonical format metadata but retains DEVELOPMENT_FROZEN
+and the migration source branch. The baseline contamination audit and eight
+frame performance thresholds are now connected. Qualification uses in-process
+loaded GPU samples for thermal evidence rather than post-exit utilization.
+These are not a claim of formal gate parity or actual GPU execution.

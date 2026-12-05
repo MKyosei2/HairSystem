@@ -16,6 +16,7 @@ import json
 import math
 import os
 import sys
+import subprocess
 import time
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
@@ -1156,6 +1157,9 @@ def write_matrix_summary(output: Path, payload: Mapping[str, Any]) -> Path:
 def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
     repo = args.repo.resolve()
     viewer = args.viewer.resolve()
+    decision_exe = repo / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if getattr(args, "decision_audit", False) and not args.dry_run and not decision_exe.is_file():
+        raise RuntimeError("Native decision audit missing; build HairSystemExperiment.vcxproj Release x64 before --decision-audit.")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
 
@@ -1314,15 +1318,21 @@ def execute_matrix(args: argparse.Namespace) -> dict[str, Any]:
                         )
                 decision_audit = None
                 if getattr(args, "decision_audit", False) and not args.dry_run and variant not in {"B0", "B1", "B8"}:
-                    from hairgpu_decision_audit import audit
                     decision_path = case_output / (str(case["run_name"]) + "_novelty01.jsonl")
+                    decision_output = case_output / "decision_audit.json"
                     if decision_path.is_file():
-                        decision_audit = audit(decision_path)
+                        completed = subprocess.run(
+                            [str(decision_exe), "--decision-audit", str(decision_path), str(decision_output)],
+                            cwd=repo, capture_output=True, text=True, timeout=300, check=False,
+                        )
+                        if completed.returncode not in (0, 2) or not decision_output.is_file():
+                            raise RuntimeError("Native decision audit failed: " + completed.stderr)
+                        decision_audit = load_json(decision_output)
+                        if (completed.returncode == 0) != (decision_audit.get("status") == "OBSERVED"):
+                            raise RuntimeError("Native decision audit status/exit mismatch")
                     else:
                         decision_audit = {"status": "INCONCLUSIVE", "issues": ["decision telemetry missing"]}
-                    (case_output / "decision_audit.json").write_text(
-                        json.dumps(decision_audit, indent=2) + "\n", encoding="utf-8"
-                    )
+                        decision_output.write_text(json.dumps(decision_audit, indent=2) + "\n", encoding="utf-8")
                 independent_evidence = validate_independent_baseline_evidence(
                     result,
                     case_output,
