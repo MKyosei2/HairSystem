@@ -1413,8 +1413,8 @@ function Invoke-Matrix {
     Assert-FrozenInputs -Session $Session
     Enter-FormalHostGuard
     Assert-FormalDisplayResolution -Session $Session
+    # This guard creates the new directory as well as rejecting pre-existing evidence.
     Assert-NewOutputDirectory -Path $Output
-    New-Item -ItemType Directory -Path $Output -ErrorAction Stop | Out-Null
 
     $native = Assert-NativeFormalTool -Session $Session
     $gitExe = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source

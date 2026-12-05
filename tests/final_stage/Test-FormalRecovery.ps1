@@ -20,3 +20,4 @@ try{
     if((Test-Path -LiteralPath $matrix) -or -not (Test-Path -LiteralPath (Join-Path $archive 'matrix\partial.txt')) -or -not (Test-Path -LiteralPath (Join-Path $archive 'recovery.json'))){throw 'Interrupted evidence was not preserved'}
     Write-Host 'FORMAL_RECOVERY_CONTRACTS_PASS'
 }finally{Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
+exit 0
