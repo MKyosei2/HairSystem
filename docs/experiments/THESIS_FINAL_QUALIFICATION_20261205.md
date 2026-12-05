@@ -293,3 +293,12 @@ and previous-position repair behavior. Nonuniform and injected-fault runs
 retain the candidate/resolve path. Scratch candidates are allocated only
 when that path is used. Compare both paths against quality references before
 claiming equivalence; these are not measured performance results.
+
+Candidate classification no longer performs three classes of global atomic
+counting that the mandatory prefix scan overwrites. The scan remains the
+single authoritative count source. Clean static owner validation avoids
+redundant metadata stores. Fixed-slot retirement compares the remapped
+current generation (not the old generation); a retained owner is counted
+as reuse rather than allocation, preserving its original allocation epoch.
+Historical allocation/retirement counters are not directly comparable to
+this corrected accounting. Full certificate and invariant coverage remains.

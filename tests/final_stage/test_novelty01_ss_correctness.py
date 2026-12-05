@@ -146,6 +146,17 @@ class SSCorrectness(unittest.TestCase):
         self.assertNotIn("extension.rootTransformVersion != gRootTransformVersion",body)
         self.assertIn("core.dirtyFlags = 0u",body)
 
+    def test_candidate_totals_and_retirement_are_not_double_counted(self):
+        body = section("N01DescribeClassifyCS","N01FinalizeBlocksCS")
+        self.assertNotIn("N01CounterAdd(N01_COUNTER_CANDIDATE_",body)
+        scan = section("N01ScanBlocksCS","N01ScatterListsCS")
+        self.assertIn("N01Counters[N01_COUNTER_CANDIDATE_DYNAMIC] = running.x",scan)
+        owner = section("N01WritePayloadOwnersCS","N01RetirePayloadOwnersCS")
+        self.assertIn("if (retainedOwner || oldSlot.state == 3u",owner)
+        retire = SHADER.split("void N01RetirePayloadOwnersCS(",1)[1].split("#endif // mode 7",1)[0]
+        self.assertIn("extension.payloadGeneration == gPayloadGeneration",retire)
+        self.assertNotIn("extension.payloadGeneration == owner.generation",retire)
+
     def test_fixed_slot_payload_persists_without_srv_uav_alias(self):
         self.assertIn("return UsesDensePayloadStorage() ? generation : 0u;", HOST)
         self.assertIn("runtime.UsesDensePayloadStorage() ? runtime.payloads[oldPayloadIndex].srv.Get() : nullptr", HOST)

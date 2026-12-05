@@ -1316,18 +1316,17 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     {
         flags.z = 1u;
         flags.w = candidateState == N01_STATE_INVALID ? 1u : 0u;
-        N01CounterAdd(N01_COUNTER_CANDIDATE_REPAIR, 1u);
     }
     else if (candidateState <= N01_STATE_STATIC_TRANSFORM)
     {
         flags.y = 1u;
-        N01CounterAdd(N01_COUNTER_CANDIDATE_STATIC, 1u);
     }
     else
     {
         flags.x = 1u;
-        N01CounterAdd(N01_COUNTER_CANDIDATE_DYNAMIC, 1u);
     }
+    // The mandatory candidate scan publishes the exact totals, including
+    // cached shortcuts. Do not atomically accumulate values it overwrites.
     N01Flags[groupIndex] = flags;
 
     if (core.dirtyFlags != 0u)
@@ -4318,10 +4317,11 @@ void N01ValidatePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
                     N01_COUNTER_DESCRIPTOR_VIOLATION,
                     1u);
             }
+            N01LifecycleCoresOut[groupIndex] = core;
+            N01LifecycleExtensionsOut[groupIndex] = extension;
         }
-
-        N01LifecycleCoresOut[groupIndex] = core;
-        N01LifecycleExtensionsOut[groupIndex] = extension;
+        // Clean static groups have no references to clear; do not write
+        // identical core/extension records back to global memory.
         return;
     }
 
@@ -4457,7 +4457,12 @@ void N01WritePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
     else
     {
-        if (oldSlot.state == 3u ||
+        const bool retainedOwner = oldSlot.state == 1u &&
+            oldSlot.groupIndex == groupIndex &&
+            oldSlot.payloadVersion == extension.payloadVersion;
+        if (retainedOwner)
+            newOwner.allocationEpoch = oldSlot.allocationEpoch;
+        if (retainedOwner || oldSlot.state == 3u ||
             (oldSlot.state == 2u &&
              gFrameIndex >= oldSlot.safeReuseEpoch))
         {
@@ -4531,7 +4536,10 @@ void N01RetirePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         remainsActive =
             (core.flags & N01_CORE_PAYLOAD_VALID) != 0u &&
             extension.payloadIndex == payloadIndex &&
-            extension.payloadGeneration == owner.generation &&
+            // Remap already advanced continuing fixed-slot metadata to
+            // this generation. Comparing to the old generation falsely
+            // counted all retained owners as retired every frame.
+            extension.payloadGeneration == gPayloadGeneration &&
             extension.payloadVersion == owner.payloadVersion &&
             core.state == N01_STATE_DYNAMIC;
     }
