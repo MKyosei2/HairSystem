@@ -102,6 +102,7 @@ int formalStatisticalReport(const fs::path& input,const std::string& revision){
             need(result.kind==Json::Kind::Object,"Invalid result row");auto id=stringField(result,"caseId"),variant=stringField(result,"variant"),scenario=stringField(result,"scenario");
             auto name=fs::path(wide(id));need(!id.empty()&&name==name.filename()&&name!=L"."&&name!=L"..","Invalid case directory identity");
             auto dir=path.parent_path()/name;std::vector<fs::path> frames;
+            if(stringField(manifest,"measurementEngine")=="native-cpp")verifyNativeFormalCase(dir,result,manifest);
             if(fs::is_directory(dir))for(const auto& e:fs::directory_iterator(dir))if(e.is_regular_file()){
                 auto n=e.path().filename().wstring();if(n.size()>=11&&n.substr(n.size()-11)==L"_frames.csv")frames.push_back(e.path());
             }

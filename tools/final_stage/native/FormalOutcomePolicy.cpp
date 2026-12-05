@@ -11,7 +11,7 @@ std::string str(const Json& j,const std::string& k){return get(j,k).scalar;}
 void need(bool ok,const char* m){if(!ok)throw std::runtime_error(m);}
 const std::set<std::string> codes={"E_HARDWARE_GPU_TEMPERATURE","E_HARDWARE_GPU_TEMPERATURE_SPREAD","E_HARDWARE_GPU_CLOCK_DROP","E_HARDWARE_GPU_TEMPERATURE_ENDPOINT"};
 bool finite(const Json& j){
-    if(j.kind==Json::Kind::Bool)return true;
+    if(j.kind==Json::Kind::Bool)return false;
     if(j.kind!=Json::Kind::Number&&j.kind!=Json::Kind::String)return false;
     auto s=j.scalar;auto a=s.find_first_not_of(" \t\r\n");if(a==std::string::npos)return false;s=s.substr(a,s.find_last_not_of(" \t\r\n")-a+1);if(s[0]=='+')s.erase(0,1);if(s.empty())return false;
     double v=0;auto r=std::from_chars(s.data(),s.data()+s.size(),v);return r.ec==std::errc{}&&r.ptr==s.data()+s.size()&&std::isfinite(v);
@@ -30,7 +30,7 @@ Json formalOutcomePolicy(const Json& input,const std::string& revision){
 }
 void formalOutcomeSelfTest(){
     auto test=[](const std::string& code,const Json& observed,bool expected){auto j=Json::record({{"valid",Json::boolean(false)},{"qualityGatePassed",Json::boolean(false)},{"issues",Json::list({Json::record({{"severity",Json::string("error")},{"code",Json::string(code)},{"observed",observed}})})}});auto r=formalOutcomePolicy(j,"70.32");need(str(r,"valid")==std::string(expected?"true":"false")&&str(r,"qualityGatePassed")=="false"&&get(r,"nonFatalOutcomeIssues").array.size()==(expected?1:0),"Formal outcome classification");};
-    for(auto& code:codes){test(code,Json::number(23),true);test(code,Json::string("0.9226519337016574"),true);for(auto v:{"NaN","Infinity","-Infinity","missing"})test(code,Json::string(v),false);test(code,Json{},false);}
+    for(auto& code:codes){test(code,Json::number(23),true);test(code,Json::string("0.9226519337016574"),true);for(auto v:{"NaN","Infinity","-Infinity","missing"})test(code,Json::string(v),false);test(code,Json{},false);test(code,Json::boolean(true),false);}
     for(auto code:{"E_HARDWARE_GPU_NAME","E_HARDWARE_AC_POWER","E_HARDWARE_POWER_SCHEME","E_HARDWARE_GPU_CLOCK_SAMPLES","E_HARDWARE_GPU_STABILITY_WINDOW","E_NAN_STATE","E_INF_STATE","E_FORMAL_ASSET_HASH"})test(code,Json::number(1),false);
     bool rejected=false;try{formalOutcomePolicy(parseJson(R"({"issues":[null]})"),"70.32");}catch(...){rejected=true;}need(rejected,"Malformed issue accepted");
 }

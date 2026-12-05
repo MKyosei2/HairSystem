@@ -73,6 +73,10 @@ try {
         $MSBuildExe = (Resolve-Path -LiteralPath $MSBuildExe).ProviderPath
         Invoke-Checked $MSBuildExe @((Join-Path $Repo 'HairSystemExperiment.vcxproj'),'/m','/t:Rebuild','/p:Configuration=Release','/p:Platform=x64')
         & (Join-Path $PSScriptRoot 'Test-NativePreparationContracts.ps1') -Repo $Repo -NoBuild
+        & (Join-Path $PSScriptRoot 'Test-NativeOnlyContracts.ps1') -Repo $Repo
+        $preflightPath = Join-Path ([IO.Path]::GetTempPath()) ("HairSystem_preflight_"+[guid]::NewGuid().ToString('N')+".json")
+        Write-Host "Strict preflight evidence: $preflightPath"
+        Invoke-Checked $exe @('--preflight',$Repo,$preflightPath,'required','clean')
     } else {
         if (-not [IO.File]::Exists($exe)) { throw 'Native executable unavailable; run Validate first.' }
         $preparation = Get-Content -LiteralPath (Join-Path $Session 'preparation_result.json') -Raw | ConvertFrom-Json

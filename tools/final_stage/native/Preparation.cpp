@@ -42,6 +42,14 @@ std::string execute(const fs::path& exe,const fs::path& cwd,const fs::path& log,
         " exit="+std::to_string(r.exitCode)+" evidence="+utf8(log.wstring()));
     return readFile(log/L"stdout.log");
 }
+std::string queryNvidia(const fs::path& exe,const fs::path& cwd,const fs::path& log,const std::vector<std::wstring>& args){
+    std::string error;
+    for(unsigned attempt=1;attempt<=3;++attempt){
+        try{return execute(exe,cwd,log/wide("attempt_"+std::to_string(attempt)),args,30000);}
+        catch(const std::exception& ex){error=ex.what();if(attempt<3)std::this_thread::sleep_for(std::chrono::seconds(2));}
+    }
+    throw std::runtime_error("NVIDIA query failed after 3 attempts: "+error);
+}
 std::string git(const PrepareSpec& p,const fs::path& session,const wchar_t* label,std::vector<std::wstring> args){
     return trim(execute(p.git,p.repo,session/label,std::move(args),30000));
 }
@@ -98,14 +106,14 @@ Json hostAdmission(const PrepareSpec& p,const fs::path& session){
     need(cores>=6,"At least six physical CPU cores required");
     constexpr unsigned long long minFree=20ull*1024*1024*1024;
     need(fs::space(session).available>=minFree&&fs::space(p.repo).available>=minFree,"At least 20 GiB free on repo and output volumes required");
-    auto row=gpuRow(execute(p.nvidia,p.repo,session/L"gpu_identity",
-        {L"--query-gpu=name,memory.total,driver_version",L"--format=csv,noheader,nounits"},30000),3);
+    auto row=gpuRow(queryNvidia(p.nvidia,p.repo,session/L"gpu_identity",
+        {L"--query-gpu=name,memory.total,driver_version",L"--format=csv,noheader,nounits"}),3);
     unsigned vram=parseUInt(row[1]);need(vram>=15000&&vram<=17000,"GPU VRAM outside contract");
     std::vector<Json> samples;std::vector<unsigned> utilization;
     for(unsigned i=0;i<7;++i){
         if(i)std::this_thread::sleep_for(std::chrono::seconds(5));
-        auto r=gpuRow(execute(p.nvidia,p.repo,session/(L"gpu_idle_"+std::to_wstring(i)),
-            {L"--query-gpu=name,utilization.gpu,memory.used,temperature.gpu",L"--format=csv,noheader,nounits"},30000),4);
+        auto r=gpuRow(queryNvidia(p.nvidia,p.repo,session/(L"gpu_idle_"+std::to_wstring(i)),
+            {L"--query-gpu=name,utilization.gpu,memory.used,temperature.gpu",L"--format=csv,noheader,nounits"}),4);
         unsigned u=parseUInt(r[1]),m=parseUInt(r[2]),t=parseUInt(r[3]);need(u<=100&&m<=vram&&t<=150,"Invalid GPU sample");
         utilization.push_back(u);
         samples.push_back(Json::record({{"atUtc",Json::string(utcNow())},{"gpuUtilizationPercent",Json::number(u)},{"memoryUsedMiB",Json::number(m)},{"temperatureC",Json::number(t)}}));
@@ -337,7 +345,7 @@ Json nativeFormalHostSnapshot(const fs::path& repo,const fs::path& nvidia,const 
     DWORD bytes=0;GetLogicalProcessorInformationEx(RelationProcessorCore,nullptr,&bytes);need(bytes>0,"CPU topology unavailable");
     std::vector<unsigned char> buffer(bytes);need(GetLogicalProcessorInformationEx(RelationProcessorCore,reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data()),&bytes)!=FALSE,"CPU query failed");
     unsigned cores=0;for(DWORD off=0;off<bytes;){auto* info=reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data()+off);need(info->Size>0&&info->Size<=bytes-off,"Invalid CPU topology");++cores;off+=info->Size;}
-    auto row=gpuRow(execute(nvidia,repo,evidence/L"gpu",{L"--query-gpu=name,memory.total,driver_version,temperature.gpu,uuid",L"--format=csv,noheader,nounits"},30000),5);
+    auto row=gpuRow(queryNvidia(nvidia,repo,evidence/L"gpu",{L"--query-gpu=name,memory.total,driver_version,temperature.gpu,uuid",L"--format=csv,noheader,nounits"}),5);
     auto vram=parseUInt(row[1]),temperature=parseUInt(row[3]);
     need(temperature<=150&&vram>=15000&&vram<=17000&&cores>=6&&powerOk&&ac&&display&&capture&&!trim(row[2]).empty()&&!trim(row[4]).empty(),"Formal host contract mismatch");
     auto j=Json::record({{"schema",Json::string("hairsystem-native-host-snapshot-v1")},{"gpu",Json::string(trim(row[0]))},{"gpuDriver",Json::string(trim(row[2]))},{"gpuUuid",Json::string(trim(row[4]))},{"gpuVramMiB",Json::number(vram)},{"temperatureC",Json::number(temperature)},{"physicalCpuCores",Json::number(cores)},{"acPower",Json::boolean(ac)},{"highPerformancePowerPlan",Json::boolean(powerOk)},{"backgroundCaptureDisabled",Json::boolean(capture)},{"display1920x1080",Json::boolean(display)},{"capturedAtUtc",Json::string(utcNow())}});

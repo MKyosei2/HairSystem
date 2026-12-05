@@ -54,7 +54,7 @@ Json audit(const std::vector<Json>& rows,const Json& cfg){
     double denominator=static_cast<double>(std::max<std::size_t>(1,rows.size()));
     auto coverage=priv.size()/denominator,gpuCoverage=local.size()/denominator;
     auto peakPrivate=maximum(priv),peakLocal=maximum(local);
-    bool sufficient=!rows.empty()&&coverage>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&gpuCoverage>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&peakPrivate&&peakLocal&&temp&&range&&drop&&loaded.size()>=3;
+    bool sufficient=!rows.empty()&&coverage>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&gpuCoverage>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&health.size()/denominator>=setting(cfg,"minimum_process_memory_sample_coverage",0.95)&&peakPrivate&&peakLocal&&temp&&range&&drop&&loaded.size()>=3;
     bool memoryWithin=sufficient&&*peakPrivate<=setting(cfg,"maximum_process_private_memory_mib",32768)&&*peakLocal<=setting(cfg,"maximum_dxgi_local_usage_mib",16384);
     bool stable=sufficient&&*temp<=setting(cfg,"maximum_gpu_temperature_c",88)&&*range<=setting(cfg,"maximum_gpu_temperature_spread_c",12)&&*drop<=setting(cfg,"maximum_gpu_clock_drop_ratio",0.15);
     return Json::record({{"schema",Json::string("hairsystem-cpp-development-hardware-audit-v1")},{"formalEvidence",Json::boolean(false)},
@@ -62,7 +62,7 @@ Json audit(const std::vector<Json>& rows,const Json& cfg){
         {"sampleCount",Json::number(rows.size())},{"sampleCoverage",real(coverage)},{"gpuSampleCoverage",real(gpuCoverage)},
         {"peakProcessPrivateMiB",real(peakPrivate)},{"peakDxgiLocalUsageMiB",real(peakLocal)},{"peakDxgiNonLocalUsageMiB",real(maximum(values(rows,"sharedGpuBytes",mib)))},
         {"gpuTemperatureMaxC",real(temp)},{"gpuTemperatureSpreadC",real(range)},{"gpuClockDropRatio",real(drop)},
-        {"gpuHealthSampleCount",Json::number(loaded.size())},{"gpuHealthMeasurementSampleCount",Json::number(measuredHealth.size())},{"gpuHealthActivityFilterApplied",Json::boolean(activity)},
+        {"gpuHealthSampleCoverage",real(health.size()/denominator)},{"gpuHealthSampleCount",Json::number(loaded.size())},{"gpuHealthMeasurementSampleCount",Json::number(measuredHealth.size())},{"gpuHealthActivityFilterApplied",Json::boolean(activity)},
         {"gpuHealthWindowPolicy",Json::string("actual-probe-sequence-warmup-fraction-loaded-v2")},{"gpuClockMetric",Json::string("max-directional-drawdown-loaded-measurement-window-v2")},
         {"processPrivateSlopeMiBPerMin",real(slope(measured,"privateBytes",mib))},{"dxgiLocalUsageSlopeMiBPerMin",real(slope(measured,"dedicatedGpuBytes",mib))},
         {"peakHandleCount",real(maximum(values(rows,"handleCount")))},{"handleCountSlopePerMin",real(slope(measured,"handleCount",1))},

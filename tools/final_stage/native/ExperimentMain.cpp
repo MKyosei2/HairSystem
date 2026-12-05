@@ -379,6 +379,9 @@ int wmain(int argc,wchar_t** argv) {
             runDevelopmentCase(argv[2],argv[3],argv[4],mode==L"qualification",static_cast<unsigned>(cycle[0]-L'0'),utf8(argv[7]));
             std::cout<<"DEVELOPMENT_CASE_CAPTURED (not formal evidence)\n";return 0;
         }
+        if(argc==5&&std::wstring_view(argv[1])==L"--verify-native-qualification"){
+            std::cout<<dumpJson(verifyNativeQualification(argv[2],argv[3],argv[4]))<<"\n";return 0;
+        }
         if(argc==12&&std::wstring_view(argv[1])==L"--native-formal-matrix"){
             return runNativeFormalMatrix(argv[2],argv[3],argv[4],argv[5],argv[6],utf8(argv[7]),utf8(argv[8]),utf8(argv[9]),static_cast<unsigned>(std::stoul(argv[10])),utf8(argv[11]));
         }

@@ -1,4 +1,5 @@
 #include "Foundation.h"
+#include <iostream>
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -49,6 +50,7 @@ void captureDevelopmentQualification(const fs::path& repoInput,const fs::path& s
             const auto stage=str(run,"stage"),id=str(run,"caseId"),key=str(run,"runKey");
             bool isThermal=stage.rfind("thermal_cycle_",0)==0;
             if(isThermal&&stable)continue;
+            std::cout<<"QUALIFICATION "<<captures.size()+1<<" / up to 36 : "<<key<<std::endl;
             runDevelopmentCase(repo,session,git,true,3,key);
             auto base=session/L"development_runs"/L"qualification"/wide(stage)/wide(id);
             auto result=parseJson(readFile(base/L"run_result.json"));

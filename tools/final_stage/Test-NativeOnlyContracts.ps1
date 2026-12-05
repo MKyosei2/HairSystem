@@ -23,7 +23,7 @@ if($LASTEXITCODE -ne 0){throw 'Formal plan regression failed.'}
 $scenario=(1..18|ForEach-Object {'S{0:D2}' -f $_}) -join ','
 foreach($rev in @('70.30','70.31','70.32')){
     $total=0;$methods=@{B0=0;P=0}
-    foreach($p in @(@('pilot','S01,S07,S13,S16,S17',1,10),@('formal',$scenario,1,36),@('performance',$scenario,1,36),@('determinism','S01',2,4),@('soak','S01,S13',1,4))){
+    foreach($p in @(@('pilot','S01,S07,S13,S16,S17',1,10),@('formal','all',1,36),@('performance','all',1,36),@('determinism','S01',2,4),@('soak','S01,S13',1,4))){
         $json=& $exe --native-formal-plan $Repo $p[0] $p[1] '1' $p[2] $rev
         if($LASTEXITCODE -ne 0){throw "Native plan failed: $rev $($p[0])"}
         $plan=$json|Out-String|ConvertFrom-Json

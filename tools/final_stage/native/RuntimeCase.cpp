@@ -10,8 +10,8 @@
 #include <iostream>
 namespace experiment {
 namespace {
-void need(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
-const Json& field(const Json& j,const std::string& k){need(j.kind==Json::Kind::Object&&j.object.count(k)==1,"Missing runtime field");return j.object.at(k);}
+void need(bool ok,const std::string& why){if(!ok)throw std::runtime_error(why);}
+const Json& field(const Json& j,const std::string& k){need(j.kind==Json::Kind::Object&&j.object.count(k)==1,"Missing runtime field: "+k);return j.object.at(k);}
 std::string scalar(const Json& j){need(j.kind==Json::Kind::String||j.kind==Json::Kind::Number||j.kind==Json::Kind::Bool,"Invalid runtime scalar");return j.scalar;}
 std::string envValue(const Json& j){return j.kind==Json::Kind::Bool?(j.scalar=="true"?"1":"0"):scalar(j);}
 void eq(const Json& j,const char* k,const Json& v){if(dumpJson(field(j,k))!=dumpJson(v))throw std::runtime_error(std::string("Runtime mismatch: ")+k);}
@@ -130,7 +130,7 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         c["minimum_visual_non_background_ratio"]=parseJson("0.001");c["minimum_visual_bounding_box_ratio"]=parseJson("0.001");c["minimum_visual_luminance_stddev"]=parseJson("0.0");
         c["visual_validation_policy"]=Json::string("foreground-occupancy-bounds-v3-100k-framing");
         c["hardware_profile_strict"]=Json::boolean(profile!="pilot"&&profile!="smoke");
-        if(profile!="pilot"&&profile!="smoke"){
+        if(formal||(profile!="pilot"&&profile!="smoke")){
             c["hardware_profile"]=Json::string("measurement_rtx4070ti_super");
             c["hardware_profile_contract"]=field(field(load(hardwarePath),"profiles"),"measurement_rtx4070ti_super");
             auto limits=field(c["hardware_profile_contract"],"executionContract");
@@ -185,8 +185,9 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         std::map<std::string,Json> actual;for(const auto& kv:spec.environment)actual[utf8(kv.first)]=Json::string(utf8(kv.second));writeNewJson(base/L"runtime_environment.json",Json::record(std::move(actual)));
         Json hostBefore,hostAfter;
         if(formal)hostBefore=nativeFormalHostSnapshot(repo,nvidia,base/L"host_pre");
+        std::cout<<"CASE_START "<<id<<" frames="<<scalar(c["measurement_frames"])<<" timeoutSeconds="<<scalar(c["timeout_seconds"])<<std::endl;
         auto r=runProcess(spec);result.object["nativeExitCode"]=Json::number(r.nativeExitCode);result.object["effectiveExitCode"]=Json::number(r.exitCode);
-        need(!r.timedOut&&r.exitCode==0&&r.guardPassed,"Viewer or window guard failed");
+        need(!r.timedOut&&r.exitCode==0&&r.guardPassed,"Viewer or window guard failed: "+id+" native="+std::to_string(r.nativeExitCode)+" effective="+std::to_string(r.exitCode)+" evidence="+pathText(base/L"process"));
         verify();need(sha256File(timelinePath)==scalar(c["scenario_input_sha256"]),"Timeline changed");
         auto after=base/L"git_after";fs::create_directory(after);verifyGit(repo,after,git,sha,branch);
         if(formal){
@@ -255,8 +256,8 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
             result.object["formalEvidence"]=Json::boolean(counted);
             result.object["artifactIndex"]=evidenceIndex(base);
         }
-    }catch(...){result.object["status"]=Json::string("FAIL");result.object["formalEvidence"]=Json::boolean(false);try{writeNewJson(base/L"run_result.json",result);}catch(...){}throw;}
-    writeNewJson(base/L"run_result.json",result);return result;
+    }catch(const std::exception& ex){result.object["status"]=Json::string("FAIL");result.object["formalEvidence"]=Json::boolean(false);result.object["failureReason"]=Json::string(ex.what());try{writeNewJson(base/L"run_result.json",result);}catch(...){}throw;}
+    writeNewJson(base/L"run_result.json",result);std::cout<<"CASE_COMPLETE "<<id<<std::endl;return result;
 }
 std::vector<std::string> splitList(const std::string& raw){
     std::vector<std::string> out;std::set<std::string> seen;std::istringstream stream(raw);std::string part;
@@ -281,7 +282,12 @@ Json nativeFormalMatrixPlan(const fs::path& repo,const std::string& profile,cons
     need(revision=="70.29"||revision=="70.30"||revision=="70.31"||revision=="70.32","Invalid revision");
     auto contract=load(repo/L"docs/experiments"/wide(revision=="70.29"?"NOVELTY01_FORMAL_CONTRACT.json":"NOVELTY01_FORMAL_CONTRACT_"+revision.substr(0,2)+revision.substr(3)+".json"));
     auto pr=profiles.at(profile);std::vector<Json> ss,sd;
-    for(auto sc:splitList(scenarios)){need(sc.size()==3&&field(contract,"scenarios").object.count(sc)==1,"Unknown scenario");ss.push_back(Json::string(sc));}
+    if(scenarios=="all"){
+        for(unsigned i=1;i<=18;++i){
+            auto sc="S"+std::string(i<10?"0":"")+std::to_string(i);
+            need(field(contract,"scenarios").object.count(sc)==1,"Missing scenario in contract");ss.push_back(Json::string(sc));
+        }
+    }else for(auto sc:splitList(scenarios)){need(sc.size()==3&&field(contract,"scenarios").object.count(sc)==1,"Unknown scenario");ss.push_back(Json::string(sc));}
     for(auto raw:splitList(seeds)){unsigned seed=0;auto n=std::from_chars(raw.data(),raw.data()+raw.size(),seed);need(n.ec==std::errc{}&&n.ptr==raw.data()+raw.size()&&seed>0,"Invalid seed");sd.push_back(Json::number(seed));}
     for(auto m:{"B0","P"})eq(field(field(contract,"baselines"),m),"method",Json::string(m));
     auto order=legacyMatrixOrder(Json::record({{"variants",Json::list({Json::string("B0"),Json::string("P")})},{"scenarios",Json::list(ss)},{"seeds",Json::list(sd)},{"repetitions",Json::number(repetitions)},{"schedule",Json::string("counterbalanced")}}));
@@ -303,7 +309,8 @@ int runNativeFormalMatrix(const fs::path& repoInput,const fs::path& sessionInput
     if(counted&&revision!="70.29"){
         std::string all;for(unsigned i=1;i<=18;++i){if(i>1)all+=",";all+="S"+std::string(i<10?"0":"")+std::to_string(i);}
         const std::map<std::string,std::pair<std::string,unsigned>> exact={{"pilot",{"S01,S07,S13,S16,S17",1}},{"formal",{all,1}},{"performance",{all,1}},{"determinism",{"S01",2}},{"soak",{"S01,S13",1}}};
-        need(exact.count(profile)==1&&exact.at(profile).first==scenarios&&exact.at(profile).second==repetitions&&seeds=="1","Counted matrix differs from the paired 90-run contract");
+        const auto expanded=scenarios=="all"?all:scenarios;
+        need(exact.count(profile)==1&&exact.at(profile).first==expanded&&exact.at(profile).second==repetitions&&seeds=="1","Counted matrix differs from the paired 90-run contract");
     }
     writeNewJson(out/L"native_matrix_plan.json",plan);
     auto preflight=nativePreflight(repo,true,true);writeNewJson(out/L"novelty01_preflight.json",preflight);eq(preflight,"passed",Json::boolean(true));
@@ -337,9 +344,9 @@ int runNativeFormalMatrix(const fs::path& repoInput,const fs::path& sessionInput
     auto summary=Json::record({{"schema",Json::string("novelty01-matrix-native-v1")},{"measurementEngine",Json::string("native-cpp")},{"formalRevision",Json::string(revision)},{"profile",Json::string(profile)},{"variants",Json::list({Json::string("B0"),Json::string("P")})},{"scenarios",field(plan,"scenarios")},{"seeds",field(plan,"seeds")},{"repetitions",field(plan,"repetitions")},{"schedule",field(plan,"schedule")},{"runCount",Json::number(results.size())},{"passed",Json::boolean(passed)},{"aborted",Json::boolean(aborted)},{"abortReason",Json::string(reason)},{"dryRun",Json::boolean(false)},{"scenarioInputParityIssues",Json::list(parity)},{"seedVariationIssues",Json::list(variation)},{"determinismIssues",Json::list(revision=="70.29"?determinism:std::vector<Json>{})},{"determinismOutcomeIssues",Json::list(revision=="70.29"?std::vector<Json>{}:determinism)},{"results",Json::list(results)}});
     writeNewJson(out/L"novelty01_matrix_summary.json",summary);std::cout<<dumpJson(summary)<<"\n";return passed?0:2;
 }
-void verifyNativeFormalCase(const fs::path& directory,const Json& row,const Json& session){
+void verifyNativeFormalCase(const fs::path& directory,const Json& row,const Json& session,bool counted){
     auto p=directory/L"run_result.json";eq(row,"nativeCaseResultSha256",Json::string(sha256File(p)));auto result=load(p);
-    eq(result,"status",Json::string("NATIVE_FORMAL_CASE_VALID"));eq(result,"formalEvidence",Json::boolean(true));
+    eq(result,"status",Json::string("NATIVE_FORMAL_CASE_VALID"));eq(result,"formalEvidence",Json::boolean(counted));
     eq(result,"scenarioInputSha256",field(row,"scenarioInputSha256"));eq(result,"physicalScenarioInputSha256",field(row,"physicalScenarioInputSha256"));
     verifyEvidenceIndex(directory,field(result,"artifactIndex"));eq(field(result,"validation"),"valid",Json::boolean(true));eq(result,"validation",field(row,"result"));
     auto id=scalar(field(row,"caseId"));auto caseJson=load(directory/(wide(id)+L"_case.json"));
@@ -347,12 +354,55 @@ void verifyNativeFormalCase(const fs::path& directory,const Json& row,const Json
     eq(caseJson,"repetition_index",field(row,"repetition"));
     auto timeline=directory/L"seeded_timeline.json";eq(caseJson,"scenario_input_sha256",Json::string(sha256File(timeline)));eq(caseJson,"scenario_input_sha256",field(row,"scenarioInputSha256"));
     auto observed=load(directory/(wide(id)+L"_summary.json"));
+    eq(caseJson,"novelty01_design_scenario",field(row,"scenario"));
+    auto physical=sha256Bytes(dumpJson(field(load(timeline),"events"))+"\n");
+    eq(caseJson,"physical_scenario_input_sha256",Json::string(physical));
+    eq(caseJson,"physical_scenario_input_sha256",field(row,"physicalScenarioInputSha256"));
+    auto revision=session.object.count("formalRevision")?scalar(field(session,"formalRevision")):"70.29";
+    auto guard=load(revision=="70.32"?directory/L"formal_window_guard_7032.json":revision=="70.31"?directory/L"formal_window_guard_7031.json":directory/L"process/development_window_guard.json");
+    eq(guard,"status",Json::string("PASS"));eq(guard,"nativeExitCode",Json::number(0));eq(guard,"effectiveExitCode",Json::number(0));eq(guard,"violations",Json::list({}));
     if(scalar(field(row,"variant"))=="B0")validateBaselineEvidence(directory,load(directory/(wide(id)+L"_settings.json")),observed);
     else (void)validateProposalTelemetry(directory/(wide(id)+L"_novelty01.csv"));
     auto audited=auditDevelopmentTelemetry(directory/(wide(id)+L"_frames.csv"),directory/(wide(id)+L"_telemetry.jsonl"),caseJson);eq(audited,"integrityPassed",Json::boolean(true));
     auto settings=load(directory/(wide(id)+L"_settings.json"));eq(settings,"commitSha",field(session,"formalCommit"));eq(settings,"executableSha256",field(session,"viewerSha256"));eq(settings,"assetManifestSha256",field(session,"assetManifestSha256"));
 }
+Json verifyNativeQualification(const fs::path& repo,const fs::path& session,const fs::path& root){
+    auto identity=load(session/L"formal_session.json");
+    eq(identity,"measurementEngine",Json::string("native-cpp"));eq(identity,"formalRevision",Json::string("70.32"));
+    auto q=load(root/L"qualification_result.json");eq(q,"status",Json::string("PASS"));eq(q,"formalEvidence",Json::boolean(false));eq(q,"formalCommit",field(identity,"formalCommit"));eq(q,"sessionId",field(identity,"sessionId"));
+    struct Expected{std::string dir,profile,scenarios;unsigned reps;};
+    std::vector<Expected> expected={{"performance_s01_repeat3","performance","S01",3},{"performance_representative","performance","S01,S07,S13,S16,S17,S18",1},{"determinism_s01_repeat3","determinism","S01",3},{"ground_truth_repair_stress","formal","S13",1},{"soak_full_prequalification","soak","S01,S13",1}};
+    auto thermal=load(root/L"thermal_conditioning/thermal_conditioning.json");
+    eq(thermal,"formalEvidence",Json::boolean(false));
+    auto cycles=field(thermal,"states").array.size();need(cycles>=1&&cycles<=3,"Invalid conditioning cycle count");
+    for(unsigned i=1;i<=cycles;++i)expected.push_back({"thermal_conditioning/cycle_0"+std::to_string(i),"pilot","S13",1});
+    std::set<fs::path> summaries;std::size_t total=0;
+    for(auto& x:expected){
+        auto dir=root/wide(x.dir),file=dir/L"novelty01_matrix_summary.json";
+        auto summary=load(file);summaries.insert(fs::canonical(file));
+        eq(summary,"passed",Json::boolean(true));eq(summary,"measurementEngine",Json::string("native-cpp"));eq(summary,"formalRevision",Json::string("70.32"));
+        auto plan=nativeFormalMatrixPlan(repo,x.profile,x.scenarios,"1",x.reps,"70.32");
+        const auto& planned=field(plan,"runs").array;const auto& observed=field(summary,"results").array;
+        eq(summary,"profile",field(plan,"profile"));eq(summary,"scenarios",field(plan,"scenarios"));eq(summary,"seeds",field(plan,"seeds"));eq(summary,"repetitions",field(plan,"repetitions"));eq(summary,"runCount",Json::number(planned.size()));
+        need(observed.size()==planned.size(),"Qualification matrix count mismatch");
+        for(std::size_t i=0;i<planned.size();++i){
+            const auto& row=observed[i];eq(row,"ok",Json::boolean(true));
+            for(auto k:{"caseId","variant","scenario","seed","repetition","runOrder"})eq(row,k,field(planned[i],k));
+            verifyNativeFormalCase(dir/wide(scalar(field(row,"caseId"))),row,identity,false);
+            ++total;
+        }
+        for(auto k:{"scenarioInputParityIssues","seedVariationIssues","determinismIssues"})eq(summary,k,Json::list({}));
+    }
+    for(const auto& e:fs::recursive_directory_iterator(root))if(e.is_regular_file()&&e.path().filename()==L"novelty01_matrix_summary.json")need(summaries.count(fs::canonical(e.path()))==1,"Unexpected qualification matrix");
+    need(total==30+2*cycles,"Qualification total mismatch");
+    return Json::record({{"status",Json::string("PASS")},{"formalEvidence",Json::boolean(false)},{"runCount",Json::number(total)},{"thermalCycles",Json::number(cycles)}});
+}
 void nativeFormalMatrixSelfTest(const fs::path& repo){
+    for(const auto& profile:{"formal","performance"}){
+        auto all=nativeFormalMatrixPlan(repo,profile,"all","1",1,"70.32");
+        need(field(all,"runs").array.size()==36&&field(all,"scenarios").array.size()==18,"All scenario expansion failed");
+        bool rejected=false;try{(void)nativeFormalMatrixPlan(repo,profile,"all,S01","1",1,"70.32");}catch(...){rejected=true;}need(rejected,"Mixed all scenario argument accepted");
+    }
     auto p=nativeFormalMatrixPlan(repo,"determinism","S01,S13","1,2",2,"70.32");
     auto rows=field(p,"runs").array;need(rows.size()==16&&scalar(field(rows[0],"variant"))=="B0"&&scalar(field(rows[2],"variant"))=="P"&&scalar(field(rows[8],"variant"))=="P","Native formal ordering mismatch");
     need(scalar(field(rows[0],"measurementFrames"))=="6000"&&scalar(field(rows[0],"caseId"))=="N01_determinism_B0_S01_seed001_r01","Native formal case contract mismatch");

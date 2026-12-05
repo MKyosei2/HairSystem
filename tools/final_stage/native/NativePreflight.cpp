@@ -145,7 +145,23 @@ Json nativePreflight(const fs::path& input,bool requireFxc,bool requireClean,con
         }
         for(auto re:{R"(\bTODO\b)",R"(\bFIXME\b)",R"(not\s+implemented)",R"re(throw\s+std::logic_error\s*\(\s*".*not)re"})f.check(!std::regex_search(text,std::regex(re,std::regex::icase)),"E_PLACEHOLDER","Placeholder matched",p);
     }
-    layout(repo,f);for(auto& kv:checklist)f.markers(all,kv.second,"E_CHECKLIST_"+upper(kv.first));
+    layout(repo,f);
+    for(auto& kv:checklist){
+        if(kv.first=="formal_asset_binding"){
+            f.markers(read(repo/L"tools/final_stage/native/AssetBinding.cpp"),kv.second,"E_CHECKLIST_FORMAL_ASSET_BINDING","tools/final_stage/native/AssetBinding.cpp");
+        }else if(kv.first=="gtx1660"){
+            try{
+                auto profiles=parseJson(readFile(repo/L"benchmarks/novelty01/hardware_profiles.json"));
+                const auto& low=profiles.object.at("profiles").object.at("low_gtx1660_reference");
+                const auto& actual=profiles.object.at("profiles").object.at("measurement_rtx4070ti_super");
+                f.check(low.object.at("role").scalar=="theoretical_low_end_target_until_measured"&&
+                    low.object.at("target").object.at("gpuNameRegex").scalar.find("GTX 1660")!=std::string::npos&&
+                    low.object.at("executionContract").object.at("maximumDxgiLocalUsageMiB").scalar=="6144"&&
+                    actual.object.at("role").scalar=="actual_measurement_source",
+                    "E_CHECKLIST_GTX1660","Low-end theoretical target must remain separate from measured RTX evidence","benchmarks/novelty01/hardware_profiles.json");
+            }catch(const std::exception& ex){f.add("E_CHECKLIST_GTX1660",ex.what(),"benchmarks/novelty01/hardware_profiles.json");}
+        }else f.markers(all,kv.second,"E_CHECKLIST_"+upper(kv.first));
+    }
     f.markers(read(repo/L"apps/dx11_viewer/src/GpuHairViewer.cpp"),{"ExecuteExperimentSimulationTickLegacy","ExecuteNovelty01ExperimentTick","16_segment_group_adaptive_payload_complete.inl","17_novelty01_formal_evidence.inl","18_novelty01_render_dirty_range_consumer.inl","02a_required_runtime_foundation.inl"},"E_VIEWER_ROUTE");
     shaderContract(repo,f);
     auto runner=read(repo/L"tools/final_stage/native/RuntimeCase.cpp"),binding=read(repo/L"tools/final_stage/native/AssetBinding.cpp");

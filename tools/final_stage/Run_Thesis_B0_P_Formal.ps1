@@ -663,6 +663,7 @@ function Assert-CompletedStages {
 
 function Invoke-StaticContractChecks {
     & (Join-Path $Repo 'tools\final_stage\Test-NativePreparationContracts.ps1') -Repo $Repo
+    & (Join-Path $Repo 'tools\final_stage\Test-NativeOnlyContracts.ps1') -Repo $Repo
     # The native regression suite runs before preparation.
     Invoke-NativeChecked `
         -FilePath "git.exe" `

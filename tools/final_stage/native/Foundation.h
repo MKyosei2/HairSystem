@@ -140,7 +140,8 @@ int runNativeFormalMatrix(const fs::path& repo,const fs::path& session,const fs:
 Json nativeFormalHostSnapshot(const fs::path& repo,const fs::path& nvidia,const fs::path& evidence);
 Json nativeFormalMatrixPlan(const fs::path& repo,const std::string& profile,const std::string& scenarios,const std::string& seeds,unsigned repetitions,const std::string& revision);
 void nativeFormalMatrixSelfTest(const fs::path& repo);
-void verifyNativeFormalCase(const fs::path& directory,const Json& row,const Json& session);
+void verifyNativeFormalCase(const fs::path& directory,const Json& row,const Json& session,bool counted=true);
+Json verifyNativeQualification(const fs::path& repo,const fs::path& session,const fs::path& root);
 Json analyzeVisualBmp(const fs::path& path,unsigned maximumAxisSamples=256);
 Json auditVisualBmp(const fs::path& path,const Json& config);
 void visualSelfTest();

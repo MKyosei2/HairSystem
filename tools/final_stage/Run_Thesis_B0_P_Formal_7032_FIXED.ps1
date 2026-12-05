@@ -535,6 +535,9 @@ function Assert-PreparedReadiness {
     $guardCount = @(Get-ChildItem -LiteralPath $qualificationRoot -Recurse -File -Filter $GuardEvidenceName).Count
     if ($guardCount -notin @(32,34,36)) { throw "Qualification guard count mismatch: $guardCount" }
     Assert-WindowGuardCount -ExpectedCount $guardCount -Root $qualificationRoot
+    $native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+    & $native --verify-native-qualification $Repo $SessionDirectory $qualificationRoot
+    if ($LASTEXITCODE -ne 0) { throw "Native qualification evidence verification failed." }
     $viewer = Join-Path $Repo "bin\Release\HairSystem\HairSystem.exe"
     $manifest = Join-Path $SessionDirectory "asset\frozen_asset_manifest.json"
     $profile = Join-Path $SessionDirectory "environment\hardware_profile.json"
