@@ -1,0 +1,55 @@
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace experiment {
+namespace fs = std::filesystem;
+struct Json {
+    enum class Kind { Null, Bool, Number, String, Array, Object };
+    Kind kind = Kind::Null;
+    std::string scalar;
+    std::vector<Json> array;
+    std::map<std::string, Json> object;
+    static Json boolean(bool v);
+    static Json number(std::uint64_t v);
+    static Json string(std::string v);
+    static Json list(std::vector<Json> v);
+    static Json record(std::map<std::string, Json> v);
+};
+Json parseJson(std::string_view s);
+std::string dumpJson(const Json& v);
+std::vector<Json> parseJsonLines(std::string_view s);
+std::vector<std::vector<std::string>> parseCsv(std::string_view s);
+std::string dumpCsv(const std::vector<std::vector<std::string>>& rows);
+struct Statistics {
+    std::size_t count = 0;
+    double mean = 0, median = 0, p95 = 0, p99 = 0, minimum = 0, maximum = 0, overBudgetRate = 0;
+};
+Statistics summarize(std::vector<double> values, double budget);
+std::string readFile(const fs::path& path);
+void writeNewFile(const fs::path& path, std::string_view bytes);
+void writeNewJson(const fs::path& path, const Json& value);
+std::string sha256File(const fs::path& path);
+std::string sha256Bytes(std::string_view bytes);
+std::string utf8(std::wstring_view s);
+std::wstring wide(std::string_view s);
+std::string utcNow();
+std::wstring quoteWindowsArgument(std::wstring_view value);
+struct ProcessSpec {
+    fs::path executable, workingDirectory, evidenceDirectory;
+    std::vector<std::wstring> arguments;
+    std::uint32_t timeoutMs = 0;
+};
+struct ProcessResult {
+    std::uint32_t exitCode = 0;
+    bool timedOut = false;
+};
+ProcessResult runProcess(const ProcessSpec& spec);
+void createDevelopmentSession(const fs::path& outputRoot, const std::wstring& id,
+                              const fs::path& repo, const fs::path& git, const std::string& expectedCommit);
+void selfTest(const fs::path& ownExe);
+}

@@ -1,0 +1,90 @@
+#include "Foundation.h"
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+namespace experiment {
+namespace {
+void check(bool b,const char* message){if(!b)throw std::runtime_error(message);}
+template<class F>void rejects(F f,const char* message){bool rejected=false;try{f();}catch(const std::exception&){rejected=true;}check(rejected,message);}
+struct TempDir {
+    fs::path p;
+    TempDir(){
+        auto base=fs::temp_directory_path();
+        for(unsigned i=0;i<100;++i){
+            p=base/(L"HairSystemExperiment_"+std::to_wstring(GetCurrentProcessId())+L"_"+std::to_wstring(GetTickCount64())+L"_"+std::to_wstring(i));
+            if(fs::create_directory(p))return;
+        }throw std::runtime_error("Could not create self-test temporary directory");
+    }
+    ~TempDir(){std::error_code ec;fs::remove_all(p,ec);}
+};
+}
+void selfTest(const fs::path& ownExe) {
+    check(sha256Bytes("")=="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","SHA256 empty");
+    check(sha256Bytes("abc")=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","SHA256 abc");
+    auto j=parseJson("{\"z\":1.25e-3,\"a\":[true,null,\"\\uD83D\\uDE00\",\"\\n\"]}");
+    check(dumpJson(parseJson(dumpJson(j)))==dumpJson(j),"JSON round trip");
+    check(j.object.at("a").array.at(2).scalar=="\xf0\x9f\x98\x80","Unicode surrogate");
+    rejects([]{parseJson("{\"x\":1,\"x\":2}");},"Duplicate JSON keys");
+    rejects([]{parseJson("[01]");},"Leading zero");
+    rejects([]{parseJson("\"\\uD800\"");},"Unpaired surrogate");
+    rejects([]{parseJson("\"\\x\"");},"Invalid escape");
+    rejects([]{parseJson("\""+std::string("\xff")+"\"");},"Invalid UTF8");
+    check(parseJsonLines("\xef\xbb\xbf{}\r\n\n[]\n").size()==2,"JSONL BOM and blank lines");
+    std::vector<std::vector<std::string>> csv={{"a","b"},{"quoted, field","a\"b"},{"line\r\nnext",""},{""}};
+    check(parseCsv(dumpCsv(csv))==csv,"CSV round trip");
+    check(parseCsv("a,b,\n").at(0).size()==3,"CSV trailing empty field");
+    rejects([]{parseCsv("\"a\"x");},"Invalid CSV quote");
+    auto stats=summarize({8,9,10,11,12,13,14,15,17,20,std::numeric_limits<double>::quiet_NaN()},16.6667);
+    check(stats.count==10&&std::abs(stats.p95-18.65)<1e-10&&std::abs(stats.overBudgetRate-0.2)<1e-10,"Statistics contract");
+    check(summarize({},16.6667).count==0,"Empty statistics");
+    TempDir tmp;
+    writeNewFile(tmp.p/L"hash.txt","abc");check(sha256File(tmp.p/L"hash.txt")==sha256Bytes("abc"),"File hash");
+    rejects([&]{writeNewFile(tmp.p/L"hash.txt","changed");},"Evidence overwrite prevention");
+    check(readFile(tmp.p/L"hash.txt")=="abc","Original evidence retained");
+    const std::vector<std::wstring> argv={L"",L"a b",L"a\"b",L"C:\\path with spaces\\",L"\u65e5\u672c\u8a9e"};
+    std::vector<std::wstring> args={L"--test-child-echo"};args.insert(args.end(),argv.begin(),argv.end());
+    auto good=runProcess({ownExe,tmp.p,tmp.p/L"echo",args,10000});
+    check(good.exitCode==0&&!good.timedOut,"Child echo exit");
+    auto echoed=parseJson(readFile(tmp.p/L"echo"/L"stdout.log"));
+    check(echoed.kind==Json::Kind::Array&&echoed.array.size()==argv.size(),"Argument count");
+    for(std::size_t i=0;i<argv.size();++i)check(echoed.array[i].scalar==utf8(argv[i]),"Argument round trip");
+    check(readFile(tmp.p/L"echo"/L"stderr.log")=="child-stderr\n"||readFile(tmp.p/L"echo"/L"stderr.log")=="child-stderr\r\n","Separate stderr");
+    auto bad=runProcess({ownExe,tmp.p,tmp.p/L"failure",{L"--test-child-fail"},10000});
+    check(bad.exitCode==92&&!bad.timedOut,"Native exit 92 preserved");
+    auto slow=runProcess({ownExe,tmp.p,tmp.p/L"timeout",{L"--test-child-sleep"},200});
+    check(slow.timedOut&&slow.exitCode==124,"Timeout termination");
+    check(parseJson(readFile(tmp.p/L"timeout"/L"process.json")).object.at("status").scalar=="TIMEOUT","Timeout evidence");
+    std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
+}
+}
+int wmain(int argc,wchar_t** argv) {
+    using namespace experiment;
+    try {
+        if(argc==2&&std::wstring_view(argv[1])==L"--self-test"){
+            std::wstring exe(32768,L'\0');DWORD n=GetModuleFileNameW(nullptr,exe.data(),static_cast<DWORD>(exe.size()));
+            if(!n||n>=exe.size())throw std::runtime_error("Cannot locate current executable");exe.resize(n);selfTest(exe);return 0;
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--test-child-echo"){
+            std::vector<Json> args;for(int i=2;i<argc;++i)args.push_back(Json::string(utf8(argv[i])));
+            std::cout<<dumpJson(Json::list(std::move(args)))<<"\n";std::cerr<<"child-stderr\n";return 0;
+        }
+        if(argc==2&&std::wstring_view(argv[1])==L"--test-child-fail")return 92;
+        if(argc==2&&std::wstring_view(argv[1])==L"--test-child-sleep"){Sleep(10000);return 0;}
+        if(argc==3&&std::wstring_view(argv[1])==L"--sha256"){std::cout<<sha256File(argv[2])<<"\n";return 0;}
+        if(argc==3&&std::wstring_view(argv[1])==L"--validate-json"){(void)parseJson(readFile(argv[2]));std::cout<<"JSON_VALID\n";return 0;}
+        if(argc==7&&std::wstring_view(argv[1])==L"--new-development-session"){
+            createDevelopmentSession(argv[2],argv[3],argv[4],argv[5],utf8(argv[6]));
+            std::cout<<"DEVELOPMENT_SESSION_CREATED (formalEvidence=false)\n";return 0;
+        }
+        std::cerr<<"HairSystemExperiment foundation (development only)\n"
+                 <<"  --self-test\n  --sha256 FILE\n  --validate-json FILE\n"
+                 <<"  --new-development-session OUTPUT ID REPO GIT_EXE EXPECTED_COMMIT\n"
+                 <<"Formal Prepare/Qualification/measurement are NOT implemented yet.\n";
+        return argc==1?0:64;
+    }catch(const std::exception& e){std::cerr<<"FOUNDATION_ERROR: "<<e.what()<<"\n";return 1;}
+}

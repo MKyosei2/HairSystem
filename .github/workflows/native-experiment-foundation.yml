@@ -1,0 +1,43 @@
+name: Native experiment foundation
+on:
+  push:
+    branches: [cpp-experiment-migration]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-foundation:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build native foundation
+        shell: powershell
+        run: |
+          & msbuild.exe HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { throw "Native build failed: $LASTEXITCODE" }
+      - name: Run self-tests with system-only PATH
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Foundation self-test failed: $LASTEXITCODE" }
+      - name: Verify nonformal session creation and overwrite refusal
+        if: github.ref == 'refs/heads/cpp-experiment-migration'
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $git = (Get-Command git.exe -CommandType Application -ErrorAction Stop).Source
+          $out = Join-Path $env:RUNNER_TEMP ("cpp_session_" + [guid]::NewGuid().ToString("N"))
+          $sha = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw "Git HEAD unavailable" }
+          & $exe --new-development-session $out ci_check "$PWD" $git $sha
+          if ($LASTEXITCODE -ne 0) { throw "Development session failed" }
+          $manifest = Get-Content -LiteralPath (Join-Path $out "ci_check\session.json") -Raw | ConvertFrom-Json
+          if ($manifest.formalEvidence -ne $false -or $manifest.commit -ne $sha -or $manifest.status -ne "DEVELOPMENT_SESSION_CREATED") { throw "Invalid session evidence" }
+          $ErrorActionPreference = 'Continue'
+          & $exe --new-development-session $out ci_check "$PWD" $git $sha
+          $code = $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          if ($code -eq 0) { throw "Duplicate session was not rejected" }
