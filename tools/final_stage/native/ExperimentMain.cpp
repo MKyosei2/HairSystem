@@ -91,6 +91,7 @@ void selfTest(const fs::path& ownExe) {
     exploratorySelfTest();
     bundleLockSelfTest();
     preparationSelfTest();
+    formalAssetSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
 }
@@ -195,6 +196,16 @@ int wmain(int argc,wchar_t** argv) {
             if(argc!=8)throw std::runtime_error("startup-test expects VIEWER REPORT REPETITIONS STARTUP_MS RUN_MS SHUTDOWN_MS");
             auto n=[](const wchar_t* p){std::wstring s(p);if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid startup test number");auto v=std::stoull(s);if(v==0||v>3600000)throw std::runtime_error("Startup test number out of range");return static_cast<unsigned>(v);};
             return startupTest(argv[2],argv[3],n(argv[4]),n(argv[5]),n(argv[6]),n(argv[7]));
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--verify-formal-asset"){
+            if(argc!=3&&argc!=4)throw std::runtime_error("verify-formal-asset expects BUNDLE [VIEWER]");
+            verifyFormalAsset(argv[2],argc==4?fs::path(argv[3]):fs::path{});std::cout<<"FROZEN_BUNDLE_VERIFIED\n";return 0;
+        }
+        if(argc>=2&&std::wstring_view(argv[1])==L"--freeze-formal-asset"){
+            if(argc!=9&&argc!=12)throw std::runtime_error("freeze-formal-asset expects TEMPLATE BUNDLE VIEWER REPO GIT OPERATOR create|refreeze [ASSET TOPOLOGY SETTINGS]");
+            std::wstring_view mode=argv[8];if(mode!=L"create"&&mode!=L"refreeze")throw std::runtime_error("Invalid freeze mode");
+            std::vector<fs::path> manual;if(argc==12)for(int i=9;i<12;++i)manual.emplace_back(argv[i]);
+            freezeFormalAsset(argv[2],argv[3],argv[4],argv[5],argv[6],utf8(argv[7]),mode==L"refreeze",manual);std::cout<<"FROZEN_BUNDLE_VERIFIED\n";return 0;
         }
         if(argc==4&&(std::wstring_view(argv[1])==L"--formal-report"||std::wstring_view(argv[1])==L"--formal-final-gate")){
             auto revision=utf8(argv[3]);

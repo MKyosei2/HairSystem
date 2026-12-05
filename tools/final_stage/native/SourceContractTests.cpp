@@ -109,7 +109,7 @@ void sourceContractTests(const fs::path& repo){
     has(load(repo/L"tools/final_stage/hairgpu_novelty01_matrix.py"),"baseline_contract.get(\"method\", \"P\")");
     auto contract=parseJson(load(repo/L"docs/experiments/NOVELTY01_FORMAL_CONTRACT.json"));for(auto m:{"B1","B8"})same(contract.object.at("baselines").object.at(m),"method",m);
     has(load(repo/L"tools/final_stage/hairgpu_novelty01_readiness_smoke.py"),"{\"Novelty01\", \"main\"}");
-    auto freeze=load(repo/L"tools/final_stage/freeze_novelty01_asset.py");has(freeze,"FORMAL_BRANCH = \"main\"");lacks(freeze,"branch != \"Novelty01\"");
+    auto freeze=load(repo/L"tools/final_stage/native/Preparation.cpp");has(freeze,"formalBranch=\"main\"");has(freeze,"Formal freeze requires main");
     auto manifest=parseJson(load(repo/L"docs/sample_assets/novelty01_100k_asset_manifest.json"));same(manifest,"manifestVersion","novelty01-100k-v1.6");same(manifest,"sourceBranch","main");same(manifest.object.at("generation"),"groupsPerBlock","32");
     std::cout<<"novelty01_package_completion: PASS\n";
 }

@@ -675,7 +675,6 @@ function Assert-CompletedStages {
 function Invoke-StaticContractChecks {
     $python = Get-PythonCommand
     $compileTargets = @(
-        "tools/final_stage/freeze_novelty01_asset.py",
         "tools/final_stage/hairgpu_novelty01_matrix.py",
         "tests/final_stage/test_thesis_formal_experiment_contract.py"
     )
@@ -1256,16 +1255,10 @@ function Assert-FrozenInputs {
         throw "Canonical scenario tree changed after Asset freeze."
     }
 
-    $python = Get-PythonCommand
-    $freeze = Join-Path $Repo "tools\final_stage\freeze_novelty01_asset.py"
+    $native = Assert-NativeFormalTool -Session $Session
     Invoke-NativeChecked `
-        -FilePath $python.FilePath `
-        -Arguments (@($python.Prefix) + @(
-            $freeze,
-            "--bundle-dir", (Join-Path $Session.Directory "asset"),
-            "--viewer-exe", $viewer,
-            "--verify-only"
-        )) `
+        -FilePath $native `
+        -Arguments @("--verify-formal-asset", (Join-Path $Session.Directory "asset"), $viewer) `
         -Label "Verify frozen asset bytes and manifest"
 }
 
@@ -1970,7 +1963,8 @@ switch ($Stage) {
         $python = Get-PythonCommand
         $viewer = Join-Path $Repo "bin\Release\HairSystem\HairSystem.exe"
         $preflight = Join-Path $Repo "tools\final_stage\hairgpu_novelty01_preflight.py"
-        $freeze = Join-Path $Repo "tools\final_stage\freeze_novelty01_asset.py"
+        $native = Assert-NativeFormalTool -Session $session
+        $gitExe = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
         $template = Join-Path $Repo "docs\sample_assets\novelty01_100k_asset_manifest.json"
         $bundle = Join-Path $session.Directory "asset"
 
@@ -1987,27 +1981,13 @@ switch ($Stage) {
             -Label "Novelty01 source preflight"
 
         Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $freeze,
-                "--template-manifest", $template,
-                "--bundle-dir", $bundle,
-                "--viewer-exe", $viewer,
-                "--generate-source",
-                "--operator", $Operator,
-                "--repo-root", $Repo,
-                "--required-branch", "main"
-            )) `
+            -FilePath $native `
+            -Arguments @("--freeze-formal-asset", $template, $bundle, $viewer, $Repo, $gitExe, $Operator, "create") `
             -Label "Generate and freeze canonical 100k asset"
 
         Invoke-NativeChecked `
-            -FilePath $python.FilePath `
-            -Arguments (@($python.Prefix) + @(
-                $freeze,
-                "--bundle-dir", $bundle,
-                "--viewer-exe", $viewer,
-                "--verify-only"
-            )) `
+            -FilePath $native `
+            -Arguments @("--verify-formal-asset", $bundle, $viewer) `
             -Label "Verify canonical 100k asset"
 
         $frozen = Read-JsonFile -Path $assetManifest

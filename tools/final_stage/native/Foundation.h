@@ -66,6 +66,9 @@ struct PrepareSpec {
 void prepareDevelopment(const PrepareSpec& spec);
 Json qualificationPlan();
 void preparationSelfTest();
+void freezeFormalAsset(const fs::path& model,const fs::path& destination,const fs::path& viewer,const fs::path& repo,const fs::path& git,const std::string& operatorName,bool refreeze,const std::vector<fs::path>& manual);
+void verifyFormalAsset(const fs::path& bundle,const fs::path& viewer={});
+void formalAssetSelfTest();
 Json experimentRunPlan(const fs::path& repo, bool qualification, unsigned thermalCycles = 3);
 void matrixSelfTest();
 Json seededTimeline(const fs::path& repo,const std::string& scenario,unsigned seed,unsigned warmup,unsigned measurement);

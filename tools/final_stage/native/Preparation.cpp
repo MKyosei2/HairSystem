@@ -8,6 +8,7 @@
 #include <chrono>
 #include <stdexcept>
 #include <thread>
+#include <set>
 
 namespace experiment {
 namespace {
@@ -209,6 +210,120 @@ Json qualificationPlan(){
                 {"stableLoadedCycles",Json::number(2)},{"maximumLoadedSpreadC",Json::number(3)},{"rejectP8",Json::boolean(true)}}),
             phase("soak_full_prequalification","soak",{"S01","S13"},1)
         })}});
+}
+namespace {
+constexpr const char* formalBranch="main";
+constexpr const char* formalManifestVersion="novelty01-100k-v1.6";
+const std::vector<std::pair<std::string,std::string>> formalMembers={{"sourceAsset","asset/novelty01_100k.hairbin"},{"generatorSettings","settings/generator_settings.json"},{"generatedTopology","topology/novelty01_100k_topology.bin"}};
+void noReparse(const fs::path& p){
+    auto a=GetFileAttributesW(p.c_str());need(a!=INVALID_FILE_ATTRIBUTES&&!(a&FILE_ATTRIBUTE_REPARSE_POINT),"Missing or reparse asset path: "+utf8(p.wstring()));
+}
+std::string lowercase(std::string s){for(auto& c:s)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');return s;}
+bool digest(const std::string& s,unsigned size){return s.size()==size&&s.find_first_not_of("0123456789abcdefABCDEF")==std::string::npos;}
+fs::path scratch(const wchar_t* prefix){
+    auto p=fs::temp_directory_path()/(std::wstring(prefix)+std::to_wstring(GetCurrentProcessId())+L"_"+std::to_wstring(GetTickCount64()));
+    need(fs::create_directory(p),"Native freeze scratch already exists");return p;
+}
+Json formalManifestBytes(const fs::path& root){
+    noReparse(root);for(auto folder:{L"asset",L"settings",L"topology"})noReparse(root/folder);
+    for(auto& kv:formalMembers)noReparse(root/wide(kv.second));
+    noReparse(root/L"frozen_asset_manifest.json");
+    auto manifest=load(root/L"frozen_asset_manifest.json");
+    equal(manifest,"manifestVersion",Json::string(formalManifestVersion));equal(manifest,"freezeStatus",Json::string("FROZEN"));equal(manifest,"sourceBranch",Json::string(formalBranch));
+    auto commit=field(manifest,"sourceCommitSha").scalar;need(digest(commit,40),"Invalid frozen commit");
+    validateGeneration(field(manifest,"generation"));validateGenerator(load(root/L"settings/generator_settings.json"));
+    auto actual=entries(root),declared=field(manifest,"bundleFiles");need(declared.kind==Json::Kind::Array&&declared.array.size()==3,"Expected three canonical bundle members");
+    std::map<std::string,Json> byPath;
+    for(auto e:declared.array){auto key=field(e,"path").scalar;need(byPath.emplace(key,e).second,"Duplicate frozen member");}
+    for(const auto& e:actual.array){auto key=field(e,"path").scalar;need(byPath.count(key)==1,"Unexpected/missing frozen member");auto& d=byPath.at(key);equal(d,"sizeBytes",field(e,"sizeBytes"));need(lowercase(field(d,"sha256").scalar)==field(e,"sha256").scalar,"Frozen member hash mismatch");}
+    need(lowercase(field(manifest,"bundleSha256").scalar)==sha256Bytes(dumpJson(actual)),"Frozen bundle hash mismatch");
+    for(const auto& kv:formalMembers){equal(manifest,(kv.first+"Path").c_str(),Json::string(kv.second));need(lowercase(field(manifest,(kv.first+"Sha256").c_str()).scalar)==sha256File(root/wide(kv.second)),"Frozen member identity mismatch");}
+    if(manifest.object.count("sourceAssetSizeBytes"))equal(manifest,"sourceAssetSizeBytes",field(actual.array[0],"sizeBytes"));
+    return manifest;
+}
+void verifyWithViewer(const fs::path& bundle,const fs::path& viewer,const fs::path& logs){
+    auto v=fs::canonical(viewer);auto hash=sha256File(v);auto manifest=sha256File(bundle/L"frozen_asset_manifest.json");
+    execute(v,v.parent_path(),logs,{L"--validate-frozen-source",bundle.wstring()},600000);
+    need(sha256File(v)==hash&&sha256File(bundle/L"frozen_asset_manifest.json")==manifest,"Frozen validation mutated input");
+    (void)formalManifestBytes(bundle);
+}
+Json buildFormalManifest(Json model,const fs::path& root,const std::string& commit,const std::string& op,bool manual){
+    if(!model.object.count("generation")){
+        auto& d=field(model,"run_defaults");auto defaults=[&](const char* k,unsigned n){auto i=d.object.find(k);return i==d.object.end()?Json::number(n):i->second;};
+        Json groups=Json::number(32);if(model.object.count("frozen_asset_contract")){auto& c=model.object.at("frozen_asset_contract");auto i=c.object.find("required_groups_per_block");if(i!=c.object.end())groups=i->second;}
+        model=Json::record({{"assetName",Json::string("Novelty01 canonical 100k frozen asset")},{"generation",Json::record({{"displayStrandCount",defaults("display_strand_count",100000)},{"primaryGuideStrandCount",defaults("guide_strand_count",4000)},{"followersPerGuide",defaults("followers_per_guide",24)},{"particlesPerGuide",defaults("particles_per_guide",128)},{"solverIterations",defaults("solver_iterations",6)},{"groupsPerBlock",groups}})}});
+    }
+    validateGeneration(field(model,"generation"));auto a=entries(root);auto& m=model.object;
+    const std::map<std::string,std::string> strings={{"manifestVersion",formalManifestVersion},{"freezeStatus","FROZEN"},{"generationMode",manual?"manual-canonical-input":"viewer-canonical-export"},{"generatorSettingsSchemaVersion","novelty01-generator-settings-v1"},{"frozenAtUtc",utcNow()},{"frozenBy",op},{"assetSourceCommitSha",commit},{"sourceCommitSha",commit},{"sourceBranch",formalBranch},{"sourceRefType","branch"},{"sourceCommitPolicy","exact-runtime-head-recorded"},{"assetInternalValidation","PASS"},{"topologyInternalValidation","PASS"},{"roundTripValidation","PASS"},{"freezeTool","HairSystemExperiment.exe"},{"freezeToolVersion","5.0-native-main-formal-100k"}};
+    for(auto& kv:strings)m[kv.first]=Json::string(kv.second);
+    m["assetFormatVersion"]=Json::number(1);m["topologyFormatVersion"]=Json::number(1);m["minimumCompatibleRuntimeVersion"]=Json::number(5);m["bundleFiles"]=a;m["bundleSha256"]=Json::string(sha256Bytes(dumpJson(a)));
+    for(auto& kv:formalMembers){m[kv.first+"Path"]=Json::string(kv.second);m[kv.first+"Sha256"]=Json::string(sha256File(root/wide(kv.second)));}
+    m["sourceAssetSizeBytes"]=field(a.array[0],"sizeBytes");
+    auto& gate=m["evidenceGate"];if(gate.kind!=Json::Kind::Object)gate=Json::record({});
+    gate.object["rejectWhenFreezeStatusIsNot"]=Json::string("FROZEN");
+    for(auto k:{"rejectPlaceholderHashes","requireExactSha256Format","requireSameAssetHashAcrossAllMethodsAndSeeds","recordRuntimeCommitSeparately","requireCleanGitWorktreeAtFreeze","requireLocalFileHashVerification","requireViewerObservedAssetPathMatch","requirePreAndPostRunAssetHashMatch","rejectAbsoluteBundlePaths","rejectBundlePathTraversal","requireRoundTripValidation","requireMainBranchAtFreeze"})gate.object[k]=Json::boolean(true);
+    gate.object["requireSourceCommitMatch"]=Json::boolean(false);return model;
+}
+}
+void verifyFormalAsset(const fs::path& bundleInput,const fs::path& viewer){
+    auto bundle=fs::absolute(bundleInput);(void)formalManifestBytes(bundle);if(viewer.empty())return;
+    auto logs=scratch(L"HairFormalAssetVerify_");verifyWithViewer(bundle,viewer,logs/L"viewer");fs::remove_all(logs);
+}
+void freezeFormalAsset(const fs::path& model,const fs::path& destination,const fs::path& viewerInput,const fs::path& repoInput,const fs::path& gitInput,const std::string& operatorName,bool refreeze,const std::vector<fs::path>& manual){
+    need(!trim(operatorName).empty()&&(manual.empty()||manual.size()==3),"Invalid frozen source inputs");
+    auto repo=fs::canonical(repoInput),gitExe=fs::canonical(gitInput),viewer=fs::canonical(viewerInput),bundle=fs::weakly_canonical(fs::absolute(destination));
+    need(bundle.has_filename()&&!bundle.parent_path().empty()&&bundle!=repo,"Invalid destination");
+    auto logs=scratch(L"HairFormalAssetFreeze_");auto invokeGit=[&](const wchar_t* label,std::vector<std::wstring> a){return trim(execute(gitExe,repo,logs/label,std::move(a),30000));};
+    need(invokeGit(L"branch",{L"branch",L"--show-current"})==formalBranch,"Formal freeze requires main");
+    auto commit=lowercase(invokeGit(L"head",{L"rev-parse",L"HEAD"}));need(digest(commit,40),"Invalid Git HEAD");
+    need(invokeGit(L"status",{L"status",L"--porcelain",L"--untracked-files=normal"}).empty(),"Formal freeze requires clean Git");
+    auto templateBytes=load(model);auto hash=sha256File(viewer);
+    fs::create_directories(bundle.parent_path());auto stage=bundle;stage+=L".tmp."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64());
+    auto backup=bundle;backup+=L".previous";
+    need(!fs::exists(backup)&&(!fs::exists(bundle)||refreeze),"Frozen bundle already exists; explicit refreeze required");
+    if(fs::exists(bundle)){noReparse(bundle);need(fs::is_directory(bundle),"Bundle is not a directory");}
+    need(fs::create_directory(stage),"Frozen staging directory exists");
+    auto source=logs/L"source";
+    if(manual.empty()){
+        fs::create_directory(source);
+        execute(viewer,viewer.parent_path(),logs/L"export",{L"--export-frozen-source",source.wstring()},600000);
+        validateGenerator(load(source/L"generator_settings.json"));
+        execute(viewer,viewer.parent_path(),logs/L"validate_source",{L"--validate-frozen-source",source.wstring()},600000);
+    }
+    auto copy=[&](std::size_t i,const wchar_t* sourceName,const wchar_t* target){auto p=manual.empty()?source/sourceName:manual.at(i);noReparse(p);copyMember(p,stage/target);};
+    copy(0,L"novelty01_100k.hairbin",L"asset/novelty01_100k.hairbin");copy(1,L"novelty01_100k_topology.bin",L"topology/novelty01_100k_topology.bin");copy(2,L"generator_settings.json",L"settings/generator_settings.json");
+    validateGenerator(load(stage/L"settings/generator_settings.json"));
+    auto initialEntries=entries(stage);
+    execute(viewer,viewer.parent_path(),logs/L"validate_staged",{L"--validate-frozen-source",stage.wstring()},600000);
+    need(dumpJson(entries(stage))==dumpJson(initialEntries)&&sha256File(viewer)==hash,"Frozen source changed during validation");
+    writeNewJson(stage/L"frozen_asset_manifest.json",buildFormalManifest(templateBytes,stage,commit,operatorName,!manual.empty()));
+    (void)formalManifestBytes(stage);
+    need(invokeGit(L"branch_after",{L"branch",L"--show-current"})==formalBranch&&lowercase(invokeGit(L"head_after",{L"rev-parse",L"HEAD"}))==commit&&invokeGit(L"status_after",{L"status",L"--porcelain",L"--untracked-files=normal"}).empty(),"Source changed during freeze");
+    bool moved=false;
+    if(fs::exists(bundle)){need(MoveFileExW(bundle.c_str(),backup.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE,"Could not preserve old frozen bundle");moved=true;}
+    try{
+        need(MoveFileExW(stage.c_str(),bundle.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE,"Could not publish frozen bundle");
+        verifyWithViewer(bundle,viewer,logs/L"verify_published");need(sha256File(viewer)==hash,"Viewer changed during freeze");
+    }catch(...){
+        // Keep failed bytes for investigation, restore prior bundle if it exists.
+        if(fs::exists(bundle)&&!fs::exists(stage))MoveFileExW(bundle.c_str(),stage.c_str(),MOVEFILE_WRITE_THROUGH);
+        if(moved&&!fs::exists(bundle))MoveFileExW(backup.c_str(),bundle.c_str(),MOVEFILE_WRITE_THROUGH);
+        throw;
+    }
+    if(moved)fs::remove_all(backup);fs::remove_all(logs);
+}
+void formalAssetSelfTest(){
+    auto root=scratch(L"HairFormalAssetFixture_");
+    try{
+        for(auto folder:{L"asset",L"settings",L"topology"})fs::create_directory(root/folder);
+        writeNewFile(root/L"asset/novelty01_100k.hairbin","asset");writeNewFile(root/L"topology/novelty01_100k_topology.bin","topology");
+        writeNewFile(root/L"settings/generator_settings.json",R"({"schemaVersion":"novelty01-generator-settings-v1","guideStrandCount":4000,"followersPerGuide":24,"displayStrandCount":100000,"particlesPerStrand":128,"solverIterations":6,"groupsPerBlock":32,"maskSourceMode":"Procedural","editStackApplied":false})");
+        auto model=parseJson(R"({"run_defaults":{}})");
+        auto manifest=buildFormalManifest(model,root,std::string(40,'a'),"fixture",false);
+        writeNewJson(root/L"frozen_asset_manifest.json",manifest);(void)formalManifestBytes(root);
+        fs::remove(root/L"asset/novelty01_100k.hairbin");writeNewFile(root/L"asset/novelty01_100k.hairbin","changed");
+        bool rejected=false;try{(void)formalManifestBytes(root);}catch(...){rejected=true;}need(rejected,"Formal asset corruption accepted");
+    }catch(...){std::error_code ec;fs::remove_all(root,ec);throw;}fs::remove_all(root);
 }
 void prepareDevelopment(const PrepareSpec& raw){
     auto p=raw;p.repo=fs::canonical(p.repo);p.outputRoot=fs::absolute(p.outputRoot);

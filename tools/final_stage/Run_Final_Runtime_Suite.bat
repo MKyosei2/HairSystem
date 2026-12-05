@@ -220,7 +220,7 @@ echo [3/8] Running HLSL load/compile self-test...
 if errorlevel 1 exit /b %errorlevel%
 
 echo [4/8] Checking Python syntax...
-python -m py_compile "%~dp0freeze_novelty01_asset.py" "%~dp0hairgpu_final_run.py" "%~dp0hairgpu_runtime_suite.py" "%~dp0hairgpu_final_db.py" "%~dp0hairgpu_final_excel.py" "%~dp0hairgpu_prenovelty_complete.py" "%~dp0hairgpu_prenovelty_complete_v2.py"
+python -m py_compile "%~dp0hairgpu_final_run.py" "%~dp0hairgpu_runtime_suite.py" "%~dp0hairgpu_final_db.py" "%~dp0hairgpu_final_excel.py" "%~dp0hairgpu_prenovelty_complete.py" "%~dp0hairgpu_prenovelty_complete_v2.py"
 if errorlevel 1 exit /b %errorlevel%
 
 echo [5/8] Running lock, telemetry-contract, suite-selection, and aggregate self-tests...
@@ -240,7 +240,11 @@ python -m unittest discover -s "%ROOT%\tests\final_stage" -p "test_*.py"
 if errorlevel 1 exit /b %errorlevel%
 
 if /I "%MODE%"=="prepare-asset" goto :prepare_asset
+for /f "delims=" %%G in ('where git.exe') do if not defined NATIVE_GIT set "NATIVE_GIT=%%G"
+if not defined NATIVE_GIT exit /b 10
 if /I "%MODE%"=="refreeze-asset" goto :refreeze_asset
+for /f "delims=" %%G in ('where git.exe') do if not defined NATIVE_GIT set "NATIVE_GIT=%%G"
+if not defined NATIVE_GIT exit /b 10
 
 echo [6/8] Confirming active power scheme...
 powercfg /GETACTIVESCHEME
@@ -262,13 +266,12 @@ echo [6/8] Ensuring one immutable canonical 100k Frozen Asset bundle...
 if not exist "%FROZEN_BUNDLE%\frozen_asset_manifest.json" (
   if exist "%FROZEN_BUNDLE%\frozen_bundle_lock.json" exit /b 10
   if not defined HAIRGPU_FREEZE_OPERATOR exit /b 10
-  python "%~dp0freeze_novelty01_asset.py" --template-manifest "%CONFIG%" --bundle-dir "%FROZEN_BUNDLE%" --viewer-exe "%VIEWER%" --generate-source --operator "%HAIRGPU_FREEZE_OPERATOR%" --repo-root "%ROOT%" --force
+  "%NATIVE%" --freeze-formal-asset "%CONFIG%" "%FROZEN_BUNDLE%" "%VIEWER%" "%ROOT%" "%NATIVE_GIT%" "%HAIRGPU_FREEZE_OPERATOR%" create
   if errorlevel 1 exit /b !errorlevel!
 )
-python "%~dp0freeze_novelty01_asset.py" --bundle-dir "%FROZEN_BUNDLE%" --viewer-exe "%VIEWER%" --verify-only
+"%NATIVE%" --verify-formal-asset "%FROZEN_BUNDLE%" "%VIEWER%"
 if errorlevel 1 exit /b %errorlevel%
-for /f "delims=" %%G in ('where git.exe') do if not defined NATIVE_GIT set "NATIVE_GIT=%%G"
-if not defined NATIVE_GIT exit /b 10
+
 "%NATIVE%" --bundle-lock "%FROZEN_BUNDLE%" "%CONFIG%" "%ROOT%" "%NATIVE_GIT%" ensure
 if errorlevel 1 exit /b %errorlevel%
 echo [8/8] Frozen Asset bundle verified without implicit regeneration.
@@ -282,12 +285,11 @@ if not defined HAIRGPU_FREEZE_OPERATOR (
   exit /b 10
 )
 echo [6/8] Explicitly regenerating and re-locking the canonical 100k bundle...
-python "%~dp0freeze_novelty01_asset.py" --template-manifest "%CONFIG%" --bundle-dir "%FROZEN_BUNDLE%" --viewer-exe "%VIEWER%" --generate-source --operator "%HAIRGPU_FREEZE_OPERATOR%" --repo-root "%ROOT%" --force
+"%NATIVE%" --freeze-formal-asset "%CONFIG%" "%FROZEN_BUNDLE%" "%VIEWER%" "%ROOT%" "%NATIVE_GIT%" "%HAIRGPU_FREEZE_OPERATOR%" refreeze
 if errorlevel 1 exit /b %errorlevel%
-python "%~dp0freeze_novelty01_asset.py" --bundle-dir "%FROZEN_BUNDLE%" --viewer-exe "%VIEWER%" --verify-only
+"%NATIVE%" --verify-formal-asset "%FROZEN_BUNDLE%" "%VIEWER%"
 if errorlevel 1 exit /b %errorlevel%
-for /f "delims=" %%G in ('where git.exe') do if not defined NATIVE_GIT set "NATIVE_GIT=%%G"
-if not defined NATIVE_GIT exit /b 10
+
 "%NATIVE%" --bundle-lock "%FROZEN_BUNDLE%" "%CONFIG%" "%ROOT%" "%NATIVE_GIT%" refreeze
 exit /b %errorlevel%
 

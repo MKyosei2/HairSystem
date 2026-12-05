@@ -44,8 +44,8 @@ class PrenoveltyCompleteV2ContractTests(unittest.TestCase):
     def test_frozen_asset_generation_is_explicit(self) -> None:
         batch = (TOOLS / "Run_Final_Runtime_Suite.bat").read_text(encoding="utf-8")
         self.assertIn("--bundle-lock", batch)
-        self.assertIn("--ensure", batch)
-        self.assertIn("--refreeze", batch)
+        self.assertIn(" ensure", batch)
+        self.assertIn(" refreeze", batch)
         complete_block = batch.split('if /I "%MODE%"=="prenovelty-complete"', 1)[1].split(
             'if /I "%MODE%"=="phase13-full"', 1
         )[0]
