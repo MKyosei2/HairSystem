@@ -23,6 +23,7 @@ function New-VerifiedFormalArchive {
     param([Parameter(Mandatory=$true)][string]$SessionDirectory,[Parameter(Mandatory=$true)][string]$Destination)
     $session=(Resolve-Path -LiteralPath $SessionDirectory).ProviderPath
     $Destination=[IO.Path]::GetFullPath($Destination)
+    if($Destination.StartsWith($session.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Archive must be outside source tree'}
     if((Test-Path -LiteralPath $Destination) -or (Test-Path -LiteralPath "$Destination.sha256")){throw 'Archive output exists'}
     $parent=Split-Path -Parent $Destination
     [IO.Directory]::CreateDirectory($parent)|Out-Null

@@ -574,6 +574,12 @@ function Assert-PreparedReadiness {
     foreach ($key in @("viewerSha256","assetManifestSha256","hardwareProfileSha256")) {
         if ([string]$identity[$key] -ne [string]$session.$key) { throw "Prepared input hash mismatch: $key" }
     }
+    . (Join-Path $Repo 'tools\final_stage\FormalStorage.ps1')
+    if (-not $ResumeInterruptedStage -and -not $ResumePostprocessing) {
+        $estimate=Assert-FormalStorageCapacity -OutputRoot $OutputRoot -QualificationRoot $qualificationRoot
+        $storagePath=Join-Path $qualificationRoot 'storage_estimate.json'
+        if(-not (Test-Path -LiteralPath $storagePath)){Write-JsonUtf8NoBom -Value $estimate -Path $storagePath}
+    }
     $readyPath = Join-Path $qualificationRoot "preparation_ready.json"
     if ($ResumePrepared -or $ResumeInterruptedStage -or $ResumePostprocessing) {
         $ready = Read-JsonFile -Path $readyPath
@@ -585,12 +591,6 @@ function Assert-PreparedReadiness {
     else {
         if (Test-Path -LiteralPath $readyPath) { throw "Preparation readiness record already exists." }
         Write-JsonUtf8NoBom -Value $identity -Path $readyPath
-    }
-    . (Join-Path $Repo 'tools\final_stage\FormalStorage.ps1')
-    if (-not $ResumeInterruptedStage -and -not $ResumePostprocessing) {
-        $estimate=Assert-FormalStorageCapacity -OutputRoot $OutputRoot -QualificationRoot $qualificationRoot
-        $storagePath=Join-Path $qualificationRoot 'storage_estimate.json'
-        if(-not (Test-Path -LiteralPath $storagePath)){Write-JsonUtf8NoBom -Value $estimate -Path $storagePath}
     }
     Write-Host "READY_FOR_FORMAL: $readyPath" -ForegroundColor Green
 }
@@ -675,6 +675,16 @@ if ($RetryQualification) {
     Assert-WindowGuardCount -ExpectedCount 0
     $qualificationRoot = Join-Path (Join-Path $OutputRoot 'qualification') $SessionId
     if (Test-Path -LiteralPath (Join-Path $qualificationRoot 'preparation_ready.json')) { throw 'Readiness already recorded; use ResumePrepared.' }
+    $priorResult=Join-Path $qualificationRoot 'qualification_result.json'
+    if (Test-Path -LiteralPath $priorResult) {
+        $prior=Read-JsonFile -Path $priorResult
+        if ($prior.status -eq 'PASS') {
+            # A previous storage or final readiness check can fail after every
+            # qualification run has passed. Revalidate, do not repeat captures.
+            Assert-PreparedReadiness
+            return
+        }
+    }
     $retryRoot = Join-Path (Join-Path $OutputRoot 'qualification_attempts') $SessionId
     New-Item -ItemType Directory -Path $retryRoot -Force | Out-Null
     if (Test-Path -LiteralPath $qualificationRoot) {

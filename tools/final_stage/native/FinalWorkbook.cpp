@@ -53,13 +53,13 @@ void finalWorkbookExport(const fs::path& dbPath,const fs::path& output,std::size
             if(total<=framePartRows)sheets.push_back({"RawFrames",db.streamRows(select,{},static_cast<std::size_t>(total))});
             else{
                 auto parts=fs::absolute(output);parts+=L".frames";need(fs::create_directory(parts),"Raw-frame part directory already exists");
-                SqlRows index;index.columns={"part","first_row","last_row","row_count","sha256"};std::vector<Json> manifest;std::uint64_t exported=0;
+                SqlRows index;index.columns={"part","relative_path","first_row","last_row","row_count","sha256"};std::vector<Json> manifest;std::uint64_t exported=0;
                 while(exported<total){
                     auto count=static_cast<std::size_t>(std::min<std::uint64_t>(framePartRows,total-exported));
                     auto name="frames_"+std::to_string(index.rows.size()+1)+".xlsx";auto target=parts/wide(name);
                     auto page=db.streamRows(select+" LIMIT ? OFFSET ?",{Json::number(count),Json::number(exported)},count);
                     writeNativeWorkbook(target,{{"RawFrames",std::move(page)}});
-                    auto row=Json::record({{"part",Json::string(name)},{"first_row",Json::number(exported+1)},{"last_row",Json::number(exported+count)},{"row_count",Json::number(count)},{"sha256",Json::string(sha256File(target))}});
+                    auto row=Json::record({{"part",Json::string(name)},{"relative_path",Json::string(utf8(parts.filename().wstring())+"/"+name)},{"first_row",Json::number(exported+1)},{"last_row",Json::number(exported+count)},{"row_count",Json::number(count)},{"sha256",Json::string(sha256File(target))}});
                     index.rows.push_back(row);manifest.push_back(row);exported+=count;
                 }
                 need(exported==total,"Raw-frame export count mismatch");

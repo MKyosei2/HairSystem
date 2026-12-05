@@ -56,7 +56,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $head -cne $ExpectedCommit) { throw 'HEAD differs from ExpectedCommit.' }
     $dirty = @(& $git status --porcelain=v1 --untracked-files=all)
     if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) { throw 'Dirty worktree.' }
-    if ($Stage -in @('Prepare','Qualification','RetryQualification','Matrix') -and (Get-Process -Name HairSystem,HairSystemExperiment -ErrorAction SilentlyContinue)) { throw 'Close other HairSystem instances before capture.' }
+    if ($Stage -in @('Validate','Prepare','Qualification','RetryQualification','Matrix') -and (Get-Process -Name HairSystem,HairSystemExperiment -ErrorAction SilentlyContinue)) { throw 'Close other HairSystem instances before capture.' }
     if (-not $MSBuildExe -and $Stage -in @('Validate','Prepare')) {
         $cmd = Get-Command msbuild.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($cmd) { $MSBuildExe = $cmd.Source }
