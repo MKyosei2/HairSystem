@@ -53,8 +53,8 @@ void sourceContractTests(const fs::path& repo){
     auto startup=load(parts/L"01_window_device_and_ui_setup.inl"),render=load(parts/L"05_active_set_scoring_and_runtime_update.inl"),runtime=load(parts/L"16_segment_group_adaptive_payload_complete.inl");
     // test_repository_dedup_contract.py
     for(auto p:{L"payload",L"Apply-ThesisPracticalEvaluation.ps1",L"scripts/apply_thesis_practical_evaluation.py",L"scripts/apply_novelty_61_37_final_fix.py",L"scripts/apply_novelty_61_39_final_fix.py",L"scripts/apply_novelty_metrics_fix.py"})need(!fs::exists(repo/p),"obsolete payload or patcher");
-    auto practical=load(repo/L"tools/final_stage/hairgpu_thesis_practical_matrix.py");
-    has(practical,"glob(\"T*.json\")");lacks(practical,"\"T01\": {");lacks(practical,"\"T07\": {");
+    auto practical=load(repo/L"tools/final_stage/native/LegacyMatrixOrchestrator.cpp");
+    has(practical,"directory_iterator");lacks(practical,"\"T01\": {");lacks(practical,"\"T07\": {");
     std::cout<<"repository_dedup: PASS\n";
     // test_viewer_foundation_single_owner.py
     const auto recovery=parts/L"02a_required_runtime_foundation.inl";auto owner=load(recovery);
@@ -103,7 +103,7 @@ void sourceContractTests(const fs::path& repo){
     std::cout<<"visual_evidence: PASS\n";
     // test_novelty01_package_completion_contract.py
     for(auto p:{L"files",L"overlay",L"replacement",L"tools/repair_novelty01_premerge.py",L"tools/verify_novelty01_sgapt.py",L"tools/apply_novelty01_69_3_complete.py",L"tools/apply_novelty01_69_4_complete.py",L"tools/apply_novelty01_complete.py",L"tools/apply_novelty01_sgapt.py",L"tools/final_stage/apply_formal_asset_binding_patch.py",L"patches/hairgpu_final_run_formal_asset_binding.patch"})need(!fs::exists(repo/p),"obsolete distribution");
-    for(auto p:{L".github/workflows/novelty01-formal-gate.yml",L"docs/experiments/NOVELTY01_FORMAL_CONTRACT.json",L"docs/experiments/NOVELTY01_IMPLEMENTATION_TRACEABILITY.json",L"docs/experiments/NOVELTY01_RESOURCE_BINDING_CONTRACT.md",L"docs/sample_assets/novelty01_frozen_parameters.json",L"tools/final_stage/Run_Novelty01_Complete_Verification.bat",L"tools/final_stage/Run_Novelty01_Formal_Matrix_And_Gate.bat",L"tools/final_stage/hairgpu_novelty01_formal_suite.py",L"tools/final_stage/native/LegacyNoveltyReport.cpp",L"tools/final_stage/native/EngineeringAudits.cpp",L"設計書/01A_SGAPT_Implementation_Contract_and_Evidence.md"})need(fs::is_regular_file(repo/p),"required package member: "+utf8(p));
+    for(auto p:{L".github/workflows/novelty01-formal-gate.yml",L"docs/experiments/NOVELTY01_FORMAL_CONTRACT.json",L"docs/experiments/NOVELTY01_IMPLEMENTATION_TRACEABILITY.json",L"docs/experiments/NOVELTY01_RESOURCE_BINDING_CONTRACT.md",L"docs/sample_assets/novelty01_frozen_parameters.json",L"tools/final_stage/Run_Novelty01_Complete_Verification.bat",L"tools/final_stage/Run_Novelty01_Formal_Matrix_And_Gate.bat",L"tools/final_stage/native/LegacyMatrixOrchestrator.cpp",L"tools/final_stage/native/LegacyNoveltyReport.cpp",L"tools/final_stage/native/EngineeringAudits.cpp",L"設計書/01A_SGAPT_Implementation_Contract_and_Evidence.md"})need(fs::is_regular_file(repo/p),"required package member: "+utf8(p));
     for(unsigned i=1;i<=18;++i)need(fs::is_regular_file(repo/L"benchmarks/novelty01/sgapt_scenarios"/(std::wstring(L"S")+(i<10?L"0":L"")+std::to_wstring(i)+L".json")),"missing scenario");
     lacks(cpp,"#define private");has(header,"struct Novelty01RuntimeState;");has(runtime,"ExperimentMethodId::P_IntegratedSegmentGroup");has(runtime,"ExecuteExperimentSimulationTickLegacy(dt);");
     has(load(repo/L"tools/final_stage/hairgpu_novelty01_matrix.py"),"baseline_contract.get(\"method\", \"P\")");

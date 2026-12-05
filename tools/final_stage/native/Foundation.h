@@ -78,6 +78,8 @@ void practicalReportSelfTest();
 int legacyNoveltyReport(const Json& config);
 int legacyNoveltyGate(const fs::path& evidence,const fs::path& output,bool allowMissingGtx);
 void legacyNoveltySelfTest();
+int legacyMatrixOrchestrator(const Json& config,bool practical);
+void legacyOrchestratorSelfTest();
 Json materializeBranchContext(const fs::path& repo,const fs::path& git,const fs::path& config,const fs::path& output,const fs::path& envFile,bool allowDetached);
 void branchContextSelfTest(const fs::path& git);
 Json experimentRunPlan(const fs::path& repo, bool qualification, unsigned thermalCycles = 3);

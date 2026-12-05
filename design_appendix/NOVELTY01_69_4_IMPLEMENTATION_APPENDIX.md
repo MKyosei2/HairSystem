@@ -169,7 +169,7 @@ native_self_test.log
 
 ## 61.10 Final Merge Gate
 
-`hairgpu_novelty01_gate.py`は以下をFail Closedで判定する。
+`LegacyNoveltyReport.cpp`は以下をFail Closedで判定する。
 
 * 必須Artifactがすべて存在する
 * Source Preflightが合格している
@@ -262,7 +262,7 @@ Formal ReportはFalse Static等を`formal`から取得し、Frame Time比較を`
 
 ## 61.15 Formal Suite Orchestrator
 
-`hairgpu_novelty01_formal_suite.py`および`Run_Novelty01_Formal_Matrix_And_Gate.bat`は、Source／Build／FXC検査後に全Profileを直列実行する。生成する必須Summaryは次のとおりである。
+`LegacyMatrixOrchestrator.cpp`および`Run_Novelty01_Formal_Matrix_And_Gate.bat`は、Source／Build／FXC検査後に全Profileを直列実行する。生成する必須Summaryは次のとおりである。
 
 ```text
 novelty01_matrix_summary.json

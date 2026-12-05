@@ -272,3 +272,7 @@ Remaining legacy Python callers now resolve and probe the actual interpreter exe
 ## Native preflight
 
 The preflight source checks, all 47 checklist entries, 52 main compute entry points, 3 render-cache entry points, register and constant layout validation, Git identity and optional CSV schema validation are now implemented in NativePreflight.cpp. The header is compiled into the executable. FXC is invoked explicitly for each entry point and its exit code/output is recorded. Formal Asset now runs strict preflight after building and signing the native tool; Prepare retains its legacy matrix checks. The remaining Python matrix calls the native executable as a bridge. Migration-branch preflight is source evidence only.
+
+## Native legacy analyses and orchestration
+
+Preflight, branch-context, H1-H5 conditional research gates, practical edit reports, legacy B8 reports and legacy merge gates are native implementations. The two legacy matrix orchestration wrappers are replaced by LegacyMatrixOrchestrator.cpp. Both intentionally still invoke the remaining Python matrix with a verified interpreter: these are not Python-free end-to-end experiments. The legacy report now pairs by seed as well as scenario/repetition and rejects duplicates, requires explicit payload-zero evidence, and retains full textual state hashes in edit reports. Branch-context overrides that mix evidence are no longer supported. No historical or development evidence is promoted to formal main evidence.

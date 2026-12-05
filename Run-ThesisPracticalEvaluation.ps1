@@ -34,20 +34,17 @@ if ([string]::IsNullOrWhiteSpace($Output)) {
     $Output = Join-Path $RepoRoot "thesis_practical_results\$stamp"
 }
 
-$script = Join-Path $RepoRoot "tools\final_stage\hairgpu_thesis_practical_matrix.py"
-if (-not (Test-Path $script)) { throw "Missing: $script" }
+$native = Join-Path $RepoRoot "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+if (-not (Test-Path -LiteralPath $native -PathType Leaf)) { throw "Build HairSystemExperiment.vcxproj Release x64 first." }
 if (-not (Test-Path $Template)) { throw "Missing: $Template" }
-
+. (Join-Path $RepoRoot "tools\final_stage\Resolve-LegacyPython.ps1")
+$interpreter = Resolve-HairSystemLegacyPython
 New-Item -ItemType Directory -Force -Path $Output | Out-Null
-
-python $script `
-    --repo $RepoRoot `
-    --viewer $ViewerExe `
-    --template $Template `
-    --output $Output `
-    --profile $Profile `
-    --cases $Cases `
-    --seeds $Seeds
+$configPath = Join-Path $Output "native_practical_config.json"
+if (Test-Path -LiteralPath $configPath) { throw "Configuration already exists." }
+$config = @{repo=$RepoRoot; viewer=$ViewerExe; template=(Resolve-Path $Template).Path; output=[IO.Path]::GetFullPath($Output); legacy_interpreter=$interpreter.FilePath; profile=$Profile; cases=$Cases; seeds=$Seeds}
+[IO.File]::WriteAllText($configPath,($config | ConvertTo-Json -Depth 4),(New-Object Text.UTF8Encoding($false)))
+& $native --legacy-practical-matrix $configPath
 
 if ($LASTEXITCODE -ne 0) {
     throw "Thesis practical matrix failed. ExitCode=$LASTEXITCODE"
