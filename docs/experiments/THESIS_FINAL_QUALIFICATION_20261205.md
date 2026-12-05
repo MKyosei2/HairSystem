@@ -248,3 +248,16 @@ The block-total scan now uses 256 lanes with contiguous tiles and an integer
 prefix over tile totals; output ranks remain stable. The preflight map is
 updated for both the preceding guide reduction and the new root-frame pass.
 These are source changes, not measured speedup or bitwise GPU parity proof.
+
+Optional-payload owner publication now uses the compacted dynamic list and
+its indirect arguments, retaining full-slot publication for nonoptional
+arms. Old-generation retirement and payload data copies remain necessary
+for the present ownership contract; no unsafe in-place aliasing is used.
+Fixed-index runs no longer allocate B4 migration buffers. Quality-only
+metric storage is allocated only for reference modes; the invariant shader
+binds no unused metric UAV. Root-frame storage is included in buffer audits.
+The root angular displacement uses the half-angle identity instead of two
+transcendentals; floating-point rounding may differ near a threshold, so
+rerun classification/trajectory quality validation. The full classifier,
+watchdog, cache check, shared-point passes and safety invariants still run;
+their elimination would need independent correctness evidence.

@@ -57,6 +57,15 @@ class SSCorrectness(unittest.TestCase):
         self.assertIn("gPassKind == 1u",reduction)
         self.assertIn("strand.pointCount == particlesPerStrand",HOST)
 
+    def test_payload_owner_publication_and_arm_allocations(self):
+        owner = section("N01WritePayloadOwnersCS","N01RetirePayloadOwnersCS")
+        self.assertIn("N01LifecycleDynamicList[rank]",owner)
+        self.assertIn("min(N01LifecycleCounters[N01_COUNTER_DYNAMIC], gGroupCount)",owner)
+        self.assertIn("runtime->formalGroundTruthEnabled || runtime->sameFollowerReference",HOST)
+        self.assertIn("writeBuffer(\"guideRootFrames\"",HOST)
+        body = section("N01DescribeClassifyCS","N01FinalizeBlocksCS")
+        self.assertIn("sqrt(max((1.0f - directionCosine) * 0.5f, 0.0f))",body)
+
     def test_root_frames_and_stable_parallel_scan(self):
         root = SHADER.split("void N01BuildRootFramesCS(",1)[1]
         self.assertIn("N01BuildFrame(a, b, c",root)

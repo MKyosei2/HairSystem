@@ -1045,11 +1045,12 @@ void N01DescribeClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         N01SafeNormalize(segment, core.restDirection);
     const float3 previousDirection =
         N01SafeNormalize(previousEnd - previousStart, core.restDirection);
-    const float rootRotationRadians = acos(clamp(
-        dot(currentDirection, previousDirection), -1.0f, 1.0f));
+    // sin(acos(d)/2) = sqrt((1-d)/2). Preserve the displacement
+    // model while avoiding inverse-trig and trig per classified group.
+    const float directionCosine = clamp(dot(currentDirection, previousDirection), -1.0f, 1.0f);
     const float rootRotationDisplacementMm =
         2.0f * max(core.restLength, 0.0f) *
-        sin(rootRotationRadians * 0.5f) * 1000.0f;
+        sqrt(max((1.0f - directionCosine) * 0.5f, 0.0f)) * 1000.0f;
     const float forceDisplacementMm =
         0.5f * abs(gWindStrength) * gDeltaTime * gDeltaTime * 1000.0f;
 
@@ -4327,9 +4328,15 @@ void N01ValidatePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 [numthreads(64, 1, 1)]
 void N01WritePayloadOwnersCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    const uint groupIndex = dispatchThreadId.x;
+    const uint rank = dispatchThreadId.x;
+    const bool optionalPayload = N01FeatureEnabled(N01_FEATURE_OPTIONAL_PAYLOAD);
+    const uint count = optionalPayload
+        ? min(N01LifecycleCounters[N01_COUNTER_DYNAMIC], gGroupCount) : gGroupCount;
+    if (rank >= count) return;
+    const uint groupIndex = optionalPayload ? N01LifecycleDynamicList[rank] : rank;
     if (groupIndex >= gGroupCount)
     {
+        N01LifecycleCounter(N01_COUNTER_DISPATCH_MISMATCH, 1u);
         return;
     }
 

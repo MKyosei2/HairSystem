@@ -72,14 +72,14 @@
         ID3D11Buffer* cb = runtime.constantBuffer.Get();
         m_context->CSSetConstantBuffers(0u, 1u, &cb);
 
-        const auto bindLifecycle = [&]()
+        const auto bindLifecycle = [&](bool publish)
         {
             ID3D11ShaderResourceView* srvs[5] =
             {
                 nullptr,
                 nullptr,
                 runtime.payloadOwners[oldGeneration].srv.Get(),
-                nullptr,
+                publish ? runtime.dynamicList.srv.Get() : nullptr,
                 nullptr
             };
             ID3D11UnorderedAccessView* uavs[4] =
@@ -93,7 +93,7 @@
             m_context->CSSetUnorderedAccessViews(0u, 4u, uavs, nullptr);
         };
 
-        bindLifecycle();
+        bindLifecycle(false);
         m_context->CSSetShader(
             runtime.retirePayloadOwnersCS.Get(), nullptr, 0u);
         m_context->Dispatch(
@@ -102,11 +102,15 @@
 
         ID3D11Buffer* cb2 = runtime.constantBuffer.Get();
         m_context->CSSetConstantBuffers(0u, 1u, &cb2);
-        bindLifecycle();
+        bindLifecycle(true);
         m_context->CSSetShader(
             runtime.writePayloadOwnersCS.Get(), nullptr, 0u);
-        m_context->Dispatch(
-            N01DispatchGroups(runtime.groupCount, 64u), 1u, 1u);
+        if (runtime.indirectDispatchReady &&
+            (runtime.featureMask & hairgpu::novelty01::Feature_OptionalPayload) != 0u &&
+            (runtime.featureMask & hairgpu::novelty01::Feature_IndirectDispatch) != 0u)
+            m_context->DispatchIndirect(runtime.indirectArguments.Get(), 0u);
+        else
+            m_context->Dispatch(N01DispatchGroups(runtime.groupCount, 64u), 1u, 1u);
         N01UnbindCompute(m_context.Get());
     }
 
@@ -470,7 +474,7 @@
         };
         ID3D11UnorderedAccessView* uavs[3] =
         {
-            runtime.groundTruthMetrics.uav.Get(),
+            nullptr, // invariant kernel does not use the reference metric UAV
             runtime.cores.uav.Get(),
             runtime.counters.uav.Get()
         };

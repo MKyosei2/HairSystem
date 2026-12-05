@@ -864,6 +864,7 @@
                         buffer->GetDesc(&desc);
                         allocations << name << ',' << desc.ByteWidth << ',' << static_cast<unsigned>(desc.Usage) << ',' << desc.BindFlags << '\n';
                     };
+                    writeBuffer("guideRootFrames", guideRootFrames.buffer.Get());
                     writeBuffer("cores", cores.buffer.Get());
                     writeBuffer("extensions", extensions.buffer.Get());
                     writeBuffer("caches", caches.buffer.Get());
@@ -1446,9 +1447,8 @@
             runtime->zeroRenderDirtyRanges[followerIndex].pointBegin =
                 invalidIndex;
         }
-        runtime->zeroGroundTruthMetrics.assign(
-            runtime->groupCount,
-            N01GroundTruthMetric{});
+        if (runtime->formalGroundTruthEnabled || runtime->sameFollowerReference)
+            runtime->zeroGroundTruthMetrics.assign(runtime->groupCount, N01GroundTruthMetric{});
         std::vector<uint32_t> zeroCounters(
             hairgpu::novelty01::kCounterCount,
             0u);
@@ -1577,21 +1577,19 @@
             static_cast<UINT>(runtime->zeroRenderDirtyRanges.size()),
             runtime->zeroRenderDirtyRanges.data(),
             true);
-        runtime->migratingDynamicCores = CreateStructuredBuffer(
-            sizeof(N01Core),
-            runtime->groupCount,
-            runtime->cpuCores.data(),
-            true);
-        runtime->migratingStaticCores = CreateStructuredBuffer(
-            sizeof(N01Core),
-            runtime->groupCount,
-            runtime->cpuCores.data(),
-            true);
-        runtime->groundTruthMetrics = CreateStructuredBuffer(
-            sizeof(N01GroundTruthMetric),
-            runtime->groupCount,
-            runtime->zeroGroundTruthMetrics.data(),
-            true);
+        // These buffers are specific to a comparison arm or quality run.
+        // Do not reserve their full capacity in the integrated fixed-index arm.
+        if ((runtime->featureMask & hairgpu::novelty01::Feature_FixedGroupIndex) == 0u)
+        {
+            runtime->migratingDynamicCores = CreateStructuredBuffer(
+                sizeof(N01Core), runtime->groupCount, runtime->cpuCores.data(), true);
+            runtime->migratingStaticCores = CreateStructuredBuffer(
+                sizeof(N01Core), runtime->groupCount, runtime->cpuCores.data(), true);
+        }
+        if (runtime->formalGroundTruthEnabled || runtime->sameFollowerReference)
+            runtime->groundTruthMetrics = CreateStructuredBuffer(
+                sizeof(N01GroundTruthMetric), runtime->groupCount,
+                runtime->zeroGroundTruthMetrics.data(), true);
         runtime->guideRootFrames = CreateStructuredBuffer(sizeof(GpuParticle),
             std::max<uint32_t>(guideCount * 8u, 8u), nullptr, true);
         runtime->previousScalp = CreateStructuredBuffer(
@@ -1716,9 +1714,10 @@
             runtime->guideDirtyRanges.buffer &&
             runtime->followerDirtyRanges.buffer &&
             runtime->renderDirtyRanges.buffer &&
-            runtime->migratingDynamicCores.buffer &&
-            runtime->migratingStaticCores.buffer &&
-            runtime->groundTruthMetrics.buffer &&
+            (((runtime->featureMask & hairgpu::novelty01::Feature_FixedGroupIndex) != 0u) ||
+             (runtime->migratingDynamicCores.buffer && runtime->migratingStaticCores.buffer)) &&
+            ((!runtime->formalGroundTruthEnabled && !runtime->sameFollowerReference) ||
+             runtime->groundTruthMetrics.buffer) &&
             runtime->previousScalp.buffer && runtime->guideRootFrames.buffer &&
             runtime->indirectArguments &&
             runtime->indirectArgumentsUav &&
