@@ -141,8 +141,7 @@ class FinalEvidenceTests(unittest.TestCase):
         self.assertEqual(evidence.separate_mixed_identity_pairs([a,b]), ([a,b], []))
 
     def test_inventory_and_zero_evidence(self):
-        gate = module("hairgpu_hypothesis_gate")
-        self.assertTrue(all(gate.evaluate([], [])[h]["status"] == "INCONCLUSIVE"
+        self.assertTrue(all(evidence.evaluate_hypotheses([], [])[h]["status"] == "INCONCLUSIVE"
                             for h in ("H1", "H2", "H3", "H4", "H5")))
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "buffers.csv"

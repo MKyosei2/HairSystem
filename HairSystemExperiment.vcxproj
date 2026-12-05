@@ -62,6 +62,7 @@
     <ClCompile Include="tools\final_stage\native\FormalFinalGate.cpp" />
     <ClCompile Include="tools\final_stage\native\NativePreflight.cpp" />
     <ClCompile Include="tools\final_stage\native\BranchContext.cpp" />
+    <ClCompile Include="tools\final_stage\native\HypothesisGate.cpp" />
     <ClCompile Include="tools\final_stage\native\ShaderSafetyContracts.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

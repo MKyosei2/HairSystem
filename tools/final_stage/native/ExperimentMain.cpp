@@ -93,6 +93,7 @@ void selfTest(const fs::path& ownExe) {
     preparationSelfTest();
     formalAssetSelfTest();
     preflightSelfTest();
+    hypothesisSelfTest();
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
 }
@@ -198,6 +199,7 @@ int wmain(int argc,wchar_t** argv) {
             auto n=[](const wchar_t* p){std::wstring s(p);if(s.empty()||s.find_first_not_of(L"0123456789")!=std::wstring::npos)throw std::runtime_error("Invalid startup test number");auto v=std::stoull(s);if(v==0||v>3600000)throw std::runtime_error("Startup test number out of range");return static_cast<unsigned>(v);};
             return startupTest(argv[2],argv[3],n(argv[4]),n(argv[5]),n(argv[6]),n(argv[7]));
         }
+        if(argc==3&&std::wstring_view(argv[1])==L"--hypothesis-gate"){std::cout<<dumpJson(hypothesisGate(parseJson(readFile(argv[2]))))<<"\n";return 0;}
         if(argc==3&&std::wstring_view(argv[1])==L"--branch-context-self-test"){branchContextSelfTest(argv[2]);std::cout<<"BRANCH_CONTEXT_PASS\n";return 0;}
         if(argc>=2&&std::wstring_view(argv[1])==L"--branch-context"){
             if(argc!=8)throw std::runtime_error("branch-context expects REPO GIT CONFIG OUTPUT|- ENV_FILE named|diagnostic");

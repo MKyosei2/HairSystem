@@ -72,6 +72,17 @@ def soak_qualification(record, process, minimum_frames=108000):
     return _native_json("--extended-analysis", "soak", dict(record=record,process=process,minimum_frames=minimum_frames))
 
 
+def evaluate_hypotheses(rows, pairs):
+    exe = Path(__file__).resolve().parents[2] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / "hypothesis.json"
+        path.write_text(json.dumps({"rows": rows, "pairs": pairs}, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        cp = subprocess.run([str(exe), "--hypothesis-gate", str(path)], capture_output=True, text=True, encoding="utf-8", timeout=3600)
+        if cp.returncode:
+            raise ValueError(cp.stderr.strip() or "Native hypothesis gate failed")
+        return json.loads(cp.stdout)
+
+
 def _native_trajectory(*args):
     exe = Path(__file__).resolve().parents[2] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
     if not exe.is_file():
@@ -605,13 +616,12 @@ def analyze(root):
         groups.setdefault(key, []).append(pair)
     statistics_rows = [{"arm": k[0], "profile": k[1], "scenario": k[2], "control": k[3],
                         **seed_pair_stats(v)} for k, v in sorted(groups.items())]
-    from hairgpu_hypothesis_gate import evaluate
     return {"schema": "sgapt-final-evidence-v2", "runs": rows, "paired_runs": pairs,
             "paired_p95_statistics": statistics_rows, "errors": errors,
             "guide_trajectory_comparisons": trajectories,
             "measured_crossover_brackets": crossover(rows,pairs),
             "diagnostic_arm_comparisons":diagnostic_arm_comparisons(pairs),
-            "hypotheses": evaluate(rows, pairs),
+            "hypotheses": evaluate_hypotheses(rows, pairs),
             "note": "Raw observations do not automatically prove a hypothesis."}
 
 

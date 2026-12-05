@@ -63,7 +63,7 @@ than treating expected failure as a successful benchmark.
 - Buffer inventory records D3D11 descriptor ByteWidth of SG-APT resources at shutdown, not VRAM residency. External performance staging, legacy renderer and allocator overhead are not included. Compare process private memory and DXGI measurements separately.
 - Fault tests submit invalid payload index or inconsistent version/ownership once on a real partial frame; detector evidence must come from the matching GPU source frame. Submission alone is not detection or recovery.
 - Applied input audit covers selected CPU-side solver-entry inputs, not every GPU input. No audit is performed in timed Performance runs.
-- Hypothesis verdicts are conditional to measured conditions and require actual path coverage and matched comparisons. Provisional thresholds in hairgpu_hypothesis_gate.py are not replacements for formal execution contract. An unused path or insufficient samples is INCONCLUSIVE.
+- Hypothesis verdicts are conditional to measured conditions and require actual path coverage and matched comparisons. Provisional thresholds in native/HypothesisGate.cpp are not replacements for formal execution contract. An unused path or insufficient samples is INCONCLUSIVE.
 - The strict 100k asset contract deliberately remains intact. Cross-size asset
   scaling and an independent full Guide same-equation trajectory reference
   require a separate verified workload contract. They are not established by
