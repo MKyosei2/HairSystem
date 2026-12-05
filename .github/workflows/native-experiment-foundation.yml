@@ -178,22 +178,39 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP ("formal_db_" + [guid]::NewGuid().ToString("N"))
           & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --final-database-self-test "$PWD\tools\final_stage\schema.sql" $out
           if ($LASTEXITCODE -ne 0) { throw "Formal DB integrity fixture failed" }
-      - name: Streaming workbook synthetic 906000-row scale fixture
+      - name: Formal schema and split workbook synthetic 906000-row scale fixture
         if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.viewer_build.outcome == 'success' }}
+        timeout-minutes: 60
         shell: powershell
         run: |
-          $out = Join-Path $env:RUNNER_TEMP ("workbook_scale_" + [guid]::NewGuid().ToString("N"))
-          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --workbook-scale-self-test $out
-          if ($LASTEXITCODE -ne 0) { throw "Workbook scale fixture failed" }
+          $out = Join-Path $env:RUNNER_TEMP ("formal_scale_" + [guid]::NewGuid().ToString("N"))
+          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --final-database-scale-self-test "$PWD" $out
+          if ($LASTEXITCODE -ne 0) { throw "Formal schema scale fixture failed" }
+          $result = Get-Content -LiteralPath (Join-Path $out 'result.json') -Raw | ConvertFrom-Json
+          if ($result.status -ne 'PASS' -or $result.formalEvidence -ne $false -or $result.runCount -ne 90 -or $result.syntheticRowCount -ne 906000 -or $result.partCount -ne 37) { throw 'Synthetic result mismatch' }
+          $dir=Join-Path $out 'synthetic.xlsx.frames'
+          $index=Get-Content -LiteralPath (Join-Path $dir 'index.json') -Raw | ConvertFrom-Json
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $out 'synthetic_906000.xlsx'))
-          try {
-            $entry=$zip.GetEntry('xl/worksheets/sheet1.xml')
-            if($null -eq $entry){throw 'Worksheet missing'}
-            $reader=[Xml.XmlReader]::Create($entry.Open())
-            try{
-              $count=0
-              while($reader.Read()){if($reader.NodeType -eq [Xml.XmlNodeType]::Element -and $reader.LocalName -eq 'row'){$count++}}
-              if($count -ne 906001){throw "Expected 906000 synthetic data rows plus header, got $count"}
-            }finally{$reader.Dispose()}
-          }finally{$zip.Dispose()}
+          $total=0
+          foreach($part in $index.parts){
+            $path=Join-Path $dir $part.part
+            if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $part.sha256){throw "Part hash mismatch: $path"}
+            if($part.first_row -ne ($total+1) -or $part.last_row -ne ($total+$part.row_count)){throw "Part range mismatch: $path"}
+            $zip=[IO.Compression.ZipFile]::OpenRead($path)
+            try {
+              $entry=$zip.GetEntry('xl/worksheets/sheet1.xml')
+              if($null -eq $entry){throw 'RawFrames worksheet missing'}
+              $reader=[Xml.XmlReader]::Create($entry.Open())
+              try {
+                $count=0
+                while($reader.ReadToFollowing('row','http://schemas.openxmlformats.org/spreadsheetml/2006/main')){
+                  $count++
+                  if([int]$reader.GetAttribute('r') -ne $count){throw "Worksheet row index mismatch: $path"}
+                }
+                if($count -ne ($part.row_count+1)){throw "Worksheet row count mismatch: $path"}
+              } finally {$reader.Dispose()}
+            } finally {$zip.Dispose()}
+            $total += $part.row_count
+          }
+          if($total -ne 906000 -or $index.rowCount -ne $total -or @($index.parts).Count -ne 37){throw 'Formal split worksheet aggregate mismatch'}
+          Write-Host "SYNTHETIC_NOT_MEASURED: 90 runs, $total rows, 37 workbooks verified"

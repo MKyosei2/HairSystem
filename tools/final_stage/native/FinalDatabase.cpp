@@ -181,7 +181,14 @@ Json frame(const Json& j){
 }
 }
 void initializeFinalDatabase(NativeSqlite& db,const fs::path& schema){
+    // Migrate the profile-aware identity before executing the schema on older DBs.
+    if(table(db,"runtime_runs")){
+        ensure(db,"runtime_runs",{{"experiment_profile","TEXT NOT NULL DEFAULT ''"}});
+        db.script("DROP INDEX IF EXISTS ux_runtime_run_identity");
+    }
     db.script(readFile(schema));
+    ensure(db,"runtime_runs",{{"experiment_profile","TEXT NOT NULL DEFAULT ''"}});
+    db.script("DROP INDEX IF EXISTS ux_runtime_run_identity; CREATE UNIQUE INDEX ux_runtime_run_identity ON runtime_runs(experiment_id,method_code,scenario_code,COALESCE(asset_sha256,''),COALESCE(seed,-1),COALESCE(hardware_profile,''),COALESCE(repetition_index,-1),COALESCE(measurement_mode,''),experiment_profile);");
     ensure(db,"runtime_runs",{{"manifest_json_path","TEXT"},{"observed_shader_bytecode_sha256","TEXT"},{"result_manifest_sha256","TEXT"},{"summary_sha256","TEXT"},{"frame_csv_sha256","TEXT"},{"frame_jsonl_sha256","TEXT"},{"settings_json_sha256","TEXT"},{"environment_json_sha256","TEXT"},{"validation_json_sha256","TEXT"},{"state_sequence_sha256","TEXT"},{"compaction_sequence_sha256","TEXT"},{"final_position_sha256","TEXT"},{"thermal_valid","INTEGER"},{"environment_valid","INTEGER"},{"required_metric_coverage_valid","INTEGER"},{"evidence_integrity_passed","INTEGER"},{"quality_gate_passed","INTEGER"},{"requested_guide_count","INTEGER"},{"actual_guide_count","INTEGER"},{"requested_particles_per_guide","INTEGER"},{"actual_particles_per_guide","INTEGER"},{"requested_solver_iterations","INTEGER"},{"actual_solver_iterations","INTEGER"},{"p50_frame_ms","REAL"},{"p99_frame_ms","REAL"},{"avg_hair_gpu_ms","REAL"},{"p95_hair_gpu_ms","REAL"},{"p99_hair_gpu_ms","REAL"},{"false_static_rate","REAL"},{"predictive_wake_precision","REAL"},{"predictive_wake_recall","REAL"},{"repair_execution_success_rate","REAL"},{"repair_verified_success_rate","REAL"},{"repair_recurrence_rate","REAL"},{"collision_miss_rate","REAL"},{"state_oscillation_rate","REAL"},{"max_boundary_error_mm","REAL"},{"thermal_evidence_available","INTEGER"},{"ground_truth_valid","INTEGER"},{"determinism_valid","INTEGER"},{"long_run_valid","INTEGER"},{"peak_vram_mb","REAL"},{"vram_slope_mb_per_min","REAL"},{"ram_slope_mb_per_min","REAL"},{"p99_degradation_ratio","REAL"},{"query_unresolved_slope","REAL"},{"formal_asset_path","TEXT"},{"formal_asset_sha256","TEXT"},{"formal_topology_sha256","TEXT"},{"generator_settings_sha256","TEXT"}});
     ensure(db,"runtime_frame_metrics",{{"availability_mask","INTEGER"},{"total_segment_group_count","INTEGER"},{"static_cached_group_count","INTEGER"},{"static_transformed_group_count","INTEGER"},{"dynamic_group_count","INTEGER"},{"deferred_group_count","INTEGER"},{"repair_group_count","INTEGER"},{"fallback_group_count","INTEGER"},{"predictive_wake_precision","REAL"},{"predictive_wake_recall","REAL"},{"repair_execution_success_count","INTEGER"},{"repair_verified_count","INTEGER"},{"repair_unverified_count","INTEGER"},{"repair_execution_success_rate","REAL"},{"repair_verified_success_rate","REAL"},{"repair_recurrence_rate","REAL"},{"state_oscillation_rate","REAL"},{"shared_point_conflict_count","INTEGER"},{"cache_hit_count","INTEGER"},{"cache_miss_count","INTEGER"},{"cache_invalidation_count","INTEGER"},{"dynamic_compaction_input_count","INTEGER"},{"dynamic_compaction_output_count","INTEGER"},{"repair_compaction_output_count","INTEGER"},{"wake_propagation_gpu_ms","REAL"},{"total_hair_gpu_ms","REAL"},{"penetration_event_count","INTEGER"},{"mean_penetration_mm","REAL"},{"max_penetration_mm","REAL"},{"determinism_mismatch_count","INTEGER"},{"state_sequence_hash","TEXT"},{"compaction_sequence_hash","TEXT"},{"final_position_hash","TEXT"}});
 }
@@ -201,6 +208,7 @@ std::uint64_t importFinalRun(NativeSqlite& db,const Json& meta,const fs::path& d
     need(!count(get(summary,"fatalRuntimeFailureCount"))&&!count(get(summary,"syntheticMetricCount")),"Fatal/synthetic run evidence");
     auto envStart=get(environment,"start"),envEnd=get(environment,"end"),gpu=get(envStart,"gpu"),adapter=get(environment,"viewerAdapter"),power=get(envStart,"power");if(gpu.object.empty())gpu=get(envEnd,"gpu");
     std::map<std::string,Json> r;for(auto k:{"run_name","method_code","scenario_code","asset_name"}){need(!str(meta,k).empty(),"Missing run metadata");r[k]=get(meta,k);}
+    r["experiment_profile"]=Json::string(str(meta,"experiment_profile"));
     r["runtime_source"]=first({get(meta,"runtime_source"),Json::string("dx11_viewer")});r["validation_status"]=Json::string(status);r["invalid_reason_json"]=Json::string("[]");
     for(auto k:{"is_valid","real_measurement","evidence_integrity_passed"})r[k]=Json::number(1);r["quality_gate_passed"]=flag(truth(first({get(validation,"qualityGatePassed"),Json::boolean(status=="complete_valid")})));
     for(auto k:{"requested_method_code","applied_method_code","observed_method_code"})r[k]=Json::string(method);
@@ -243,6 +251,8 @@ std::uint64_t importFinalRun(NativeSqlite& db,const Json& meta,const fs::path& d
     r["fatal_runtime_failure_count"]=Json::number(0);r["synthetic_metric_count"]=Json::number(0);r["created_at"]=Json::string(utcNow());
     auto csv=parseCsv(readFile(files.at("frame_csv")));need(csv.size()>1&&!csv.front().empty(),"Missing frame rows");std::set<std::string> headers(csv.front().begin(),csv.front().end());need(headers.size()==csv.front().size(),"Duplicate frame headers");
     if(r["sample_count"].kind!=Json::Kind::Null)need(count(r["sample_count"])==csv.size()-1,"Summary/frame count mismatch");
+    if(get(meta,"expected_frame_count").kind!=Json::Kind::Null)need(count(get(meta,"expected_frame_count"))==csv.size()-1,"Planned/frame count mismatch");
+    r["sample_count"]=Json::number(csv.size()-1);
     // The caller validates suite completeness before import. Import itself never
     // overwrites an existing run and must not be used as a fresh formal gate.
     db.script("BEGIN IMMEDIATE");
@@ -272,11 +282,12 @@ void exportNativeFormalDatabase(const fs::path& sessionInput,const fs::path& sch
     need(fs::create_directories(output),"Fresh database export directory required");
     auto started=Json::record({{"status",Json::string("RUNNING")},{"sessionId",get(m,"sessionId")},{"formalCommit",get(m,"formalCommit")},{"finalGateSha256",Json::string(sha256File(session/L"integrity/final_gate.json"))}});
     writeNewJson(output/L"started.json",started);
-    std::uint64_t runs=0,b0=0,p=0;
+    std::uint64_t runs=0,b0=0,p=0,frameCount=0;
     try{
         {
             NativeSqlite db(output/L"formal.sqlite");initializeFinalDatabase(db,schema);
             std::map<std::string,unsigned> expected={{"pilot",10},{"formal",36},{"performance",36},{"determinism",4},{"soak",4}};
+            const std::map<std::string,unsigned> expectedFrames={{"pilot",1800},{"formal",6000},{"performance",6000},{"determinism",6000},{"soak",108000}};
             std::set<std::string> profiles;
             for(const auto& e:fs::recursive_directory_iterator(session))if(e.is_regular_file()&&e.path().filename()==L"novelty01_matrix_summary.json"){
                 auto matrix=read(e.path());auto profile=str(matrix,"profile");
@@ -286,16 +297,20 @@ void exportNativeFormalDatabase(const fs::path& sessionInput,const fs::path& sch
                     auto dir=e.path().parent_path()/wide(name);verifyNativeFormalCase(dir,row,m);
                     auto cfg=read(dir/(wide(name)+L"_case.json"));
                     auto meta=Json::record({{"experiment_name",get(m,"sessionId")},{"run_name",Json::string(name)},{"method_code",Json::string(method)},{"scenario_code",get(cfg,"scenario")},{"asset_name",Json::string("Novelty01 canonical 100k frozen asset")},{"operator_name",get(m,"operator")},{"measurement_mode",get(cfg,"measurement_mode")},{"hardware_profile",get(cfg,"hardware_profile")}});
-                    importFinalRun(db,meta,dir,name);++runs;if(method=="B0")++b0;else if(method=="P")++p;
+                    meta.object["experiment_profile"]=Json::string(profile);
+                    meta.object["expected_frame_count"]=Json::number(expectedFrames.at(profile));
+                    importFinalRun(db,meta,dir,name);++runs;frameCount+=expectedFrames.at(profile);if(method=="B0")++b0;else if(method=="P")++p;
                 }
             }
             need(profiles.size()==5&&runs==90&&b0==45&&p==45,"DB export formal count mismatch");
             need(count(get(db.query("SELECT COUNT(*) AS n FROM runtime_runs").rows.at(0),"n"))==90,"DB row count mismatch");
+            need(frameCount==906000&&count(get(db.query("SELECT COUNT(*) AS n FROM runtime_frame_metrics").rows.at(0),"n"))==frameCount,"DB frame count mismatch");
+            need(db.query("SELECT r.run_id FROM runtime_runs r LEFT JOIN runtime_frame_metrics f ON r.run_id=f.run_id GROUP BY r.run_id HAVING r.sample_count IS NULL OR COUNT(f.frame_metric_id)<>r.sample_count").rows.empty(),"DB per-run frame count mismatch");
             auto integrity=db.query("PRAGMA integrity_check").rows;need(integrity.size()==1&&integrity[0].object.begin()->second.scalar=="ok","Exported database failed integrity_check");
             need(db.query("PRAGMA foreign_key_check").rows.empty(),"Exported database foreign key integrity failed");
         }
         finalWorkbookExport(output/L"formal.sqlite",output/L"formal.xlsx");
-        started.object["status"]=Json::string("PASS");started.object["runCount"]=Json::number(runs);
+        started.object["status"]=Json::string("PASS");started.object["runCount"]=Json::number(runs);started.object["frameCount"]=Json::number(frameCount);
         started.object["databaseSha256"]=Json::string(sha256File(output/L"formal.sqlite"));started.object["workbookSha256"]=Json::string(sha256File(output/L"formal.xlsx"));
         auto frameIndex=output/L"formal.xlsx.frames/index.json";if(fs::is_regular_file(frameIndex))started.object["rawFrameIndexSha256"]=Json::string(sha256File(frameIndex));
         writeNewJson(output/L"result.json",started);
@@ -308,6 +323,63 @@ void workbookScaleSelfTest(const fs::path& output){
     auto rows=db.streamRows("WITH RECURSIVE series(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM series WHERE n<906000) SELECT n AS synthetic_index, n*0.125 AS synthetic_value FROM series",{},count);
     writeNativeWorkbook(output/L"synthetic_906000.xlsx",{{"SYNTHETIC_NOT_MEASURED",std::move(rows)}});
     writeNewJson(output/L"result.json",Json::record({{"status",Json::string("PASS")},{"formalEvidence",Json::boolean(false)},{"syntheticRowCount",Json::number(count)},{"workbookSha256",Json::string(sha256File(output/L"synthetic_906000.xlsx"))}}));
+}
+void finalDatabaseScaleSelfTest(const fs::path& repo,const fs::path& output){
+    need(fs::create_directories(output),"Formal scale fixture directory already exists");
+    const auto dbPath=output/L"synthetic.sqlite", workbook=output/L"synthetic.xlsx";
+    const auto plan=experimentRunPlan(repo,false);
+    const auto& runs=get(plan,"runs").array;
+    need(runs.size()==90,"Synthetic formal plan count mismatch");
+    std::uint64_t total=0,b0=0,p=0;
+    {
+        NativeSqlite db(dbPath);initializeFinalDatabase(db,repo/L"tools/final_stage/schema.sql");
+        auto exp=db.insert("experiments",Json::record({{"experiment_name",Json::string("SYNTHETIC_NOT_MEASURED")},{"created_at",Json::string(utcNow())}}));
+        db.script("BEGIN IMMEDIATE");
+        try{
+            for(const auto& run:runs){
+                const auto n=count(get(run,"measurementFrames"));
+                auto method=str(run,"variant");need(n>0&&(method=="B0"||method=="P"),"Synthetic plan identity mismatch");
+                if(method=="B0")++b0;else ++p;
+                const auto profile=str(run,"profile");
+                const auto name=str(run,"caseId");
+                auto id=db.insert("runtime_runs",Json::record({
+                    {"experiment_id",Json::number(exp)},{"run_name",Json::string(name)},{"method_code",Json::string(method)},
+                    {"scenario_code",get(run,"scenario")},{"experiment_profile",Json::string(profile)},
+                    {"measurement_mode",get(run,"measurementMode")},{"seed",get(run,"seed")},{"repetition_index",get(run,"repetition")},
+                    {"summary_json_path",Json::string("SYNTHETIC_NOT_MEASURED")},{"frame_csv_path",Json::string("SYNTHETIC_NOT_MEASURED")},
+                    {"requested_method_code",Json::string(method)},{"applied_method_code",Json::string(method)},{"observed_method_code",Json::string(method)},
+                    {"validation_status",Json::string("synthetic")},{"real_measurement",Json::number(0)},{"is_valid",Json::number(0)},
+                    {"sample_count",Json::number(n)},{"created_at",Json::string(utcNow())}}));
+                // Use the actual runtime schema and the exact per-run frame budget.
+                // All values are synthetic; unavailable metrics remain SQL NULL.
+                db.script("WITH RECURSIVE series(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM series WHERE n+1<"+std::to_string(n)+") "
+                          "INSERT INTO runtime_frame_metrics(run_id,sample_index,source_frame_index,frame_ms,total_segment_group_count,synthetic_metric_count,final_position_hash) "
+                          "SELECT "+std::to_string(id)+",n,n,12.5,508000,1,'18446744073709551614' FROM series;");
+                total+=n;
+            }
+            need(total==906000&&b0==45&&p==45,"Synthetic formal frame budget mismatch");
+            need(count(get(db.query("SELECT COUNT(*) AS n FROM runtime_frame_metrics").rows.at(0),"n"))==total,"Synthetic SQLite row count mismatch");
+            need(db.query("SELECT r.run_id FROM runtime_runs r LEFT JOIN runtime_frame_metrics f ON r.run_id=f.run_id GROUP BY r.run_id HAVING COUNT(f.frame_metric_id)<>r.sample_count").rows.empty(),"Synthetic SQLite per-run frame count mismatch");
+            need(db.query("PRAGMA foreign_key_check").rows.empty(),"Synthetic foreign key check failed");
+            db.script("COMMIT");
+        }catch(...){db.script("ROLLBACK");throw;}
+        auto integrity=db.query("PRAGMA integrity_check").rows;
+        need(integrity.size()==1&&integrity[0].object.begin()->second.scalar=="ok","Synthetic SQLite integrity check failed");
+    }
+    finalWorkbookExport(dbPath,workbook);
+    const auto partDir=output/L"synthetic.xlsx.frames";
+    auto index=read(partDir/L"index.json");
+    const auto& parts=get(index,"parts").array;
+    need(count(get(index,"rowCount"))==total&&parts.size()==37,"Synthetic workbook part count mismatch");
+    std::uint64_t exported=0;
+    for(const auto& part:parts){
+        auto n=count(get(part,"row_count"));
+        need(n>0&&n<=25000&&count(get(part,"first_row"))==exported+1&&count(get(part,"last_row"))==exported+n,"Synthetic workbook range mismatch");
+        auto file=partDir/wide(str(part,"part"));need(sha256File(file)==str(part,"sha256"),"Synthetic workbook hash mismatch");
+        exported+=n;
+    }
+    need(exported==total,"Synthetic workbook frame total mismatch");
+    writeNewJson(output/L"result.json",Json::record({{"status",Json::string("PASS")},{"formalEvidence",Json::boolean(false)},{"syntheticRowCount",Json::number(total)},{"runCount",Json::number(runs.size())},{"partCount",Json::number(parts.size())},{"workbookSha256",Json::string(sha256File(workbook))},{"indexSha256",Json::string(sha256File(partDir/L"index.json"))}}));
 }
 void finalDatabaseSelfTest(const fs::path& schema,const fs::path& output){
     need(fs::create_directories(output),"Final DB fixture already exists");auto dir=output/L"case";fs::create_directory(dir);

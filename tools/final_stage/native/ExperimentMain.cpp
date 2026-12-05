@@ -245,6 +245,7 @@ int wmain(int argc,wchar_t** argv) {
         if(argc==5&&std::wstring_view(argv[1])==L"--completion-gate")return completionGate(argv[2],argv[3],utf8(argv[4]));
         if(argc==5&&std::wstring_view(argv[1])==L"--export-native-formal-database"){exportNativeFormalDatabase(argv[2],argv[3],argv[4]);return 0;}
         if(argc==3&&std::wstring_view(argv[1])==L"--workbook-scale-self-test"){workbookScaleSelfTest(argv[2]);return 0;}
+        if(argc==4&&std::wstring_view(argv[1])==L"--final-database-scale-self-test"){finalDatabaseScaleSelfTest(argv[2],argv[3]);return 0;}
         if(argc==4&&std::wstring_view(argv[1])==L"--final-database-self-test"){finalDatabaseSelfTest(argv[2],argv[3]);return 0;}
         if(argc==4&&std::wstring_view(argv[1])==L"--final-workbook"){finalWorkbookExport(argv[2],argv[3]);return 0;}
         if(argc==4&&std::wstring_view(argv[1])==L"--formal-outcome-policy"){std::cout<<dumpJson(formalOutcomePolicy(parseJson(readFile(argv[2])),utf8(argv[3])))<<"\n";return 0;}
