@@ -46,7 +46,7 @@ void immutable(const fs::path& p,const Json& j){
     fs::create_directories(p.parent_path());writeNewJson(p,j);
 }
 Json materialize(const fs::path& configInput,const fs::path& overrideOutput,const fs::path& envInput,const Json& context){
-    auto config=fs::canonical(configInput),base=config.parent_path();auto hash=sha256File(config),resolved=read(config);
+    auto config=fs::canonical(configInput),base=config.parent_path();auto hash=sha256File(config);auto resolved=read(config);
     auto output=overrideOutput.empty()?resolve(base,get(resolved,"outputs_dir")):fs::weakly_canonical(fs::absolute(overrideOutput));
     auto branch=str(context,"branch"),commit=str(context,"commitSha");need(!branch.empty()&&commit.size()==40,"Invalid branch context");
     auto contextFile=output/L"suite_branch_context.json";
