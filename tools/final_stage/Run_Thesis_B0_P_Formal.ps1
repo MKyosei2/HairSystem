@@ -194,7 +194,7 @@ function Assert-FormalDisplayResolution {
 function Invoke-NativeChecked {
     param(
         [Parameter(Mandatory = $true)][string]$FilePath,
-        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Arguments,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments,
         [Parameter(Mandatory = $true)][string]$Label,
         [string]$WorkingDirectory = "",
         [int]$TimeoutSeconds = 0

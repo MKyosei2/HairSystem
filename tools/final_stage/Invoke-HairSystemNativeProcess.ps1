@@ -12,7 +12,7 @@ function ConvertTo-HairSystemNativeArgument {
 function Invoke-HairSystemNativeProcess {
     param(
         [Parameter(Mandatory=$true)][string]$FilePath,
-        [Parameter(Mandatory=$true)][AllowEmptyCollection()][string[]]$Arguments,
+        [Parameter(Mandatory=$true)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments,
         [Parameter(Mandatory=$true)][string]$Label,
         [Parameter(Mandatory=$true)][string]$EvidenceRoot,
         [string]$WorkingDirectory = "",

@@ -117,7 +117,7 @@ function Assert-ScriptParses {
 function Invoke-NativeChecked {
     param(
         [Parameter(Mandatory = $true)][string]$FilePath,
-        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Arguments,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments,
         [Parameter(Mandatory = $true)][string]$Label
     )
     [void](Invoke-HairSystemNativeProcess -FilePath $FilePath -Arguments $Arguments `
