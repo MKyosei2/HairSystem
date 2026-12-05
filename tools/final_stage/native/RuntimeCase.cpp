@@ -250,7 +250,9 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
             result.object["validation"]=validation;
             result.object["scenarioInputSha256"]=c["scenario_input_sha256"];
             result.object["physicalScenarioInputSha256"]=c["physical_scenario_input_sha256"];
-            result.object["formalEvidence"]=Json::boolean(true);
+            auto rel=fs::absolute(base).lexically_normal().lexically_relative(fs::absolute(session).lexically_normal());
+            const bool counted=!rel.empty()&&!rel.is_absolute()&&*rel.begin()!=L"..";
+            result.object["formalEvidence"]=Json::boolean(counted);
             result.object["artifactIndex"]=evidenceIndex(base);
         }
     }catch(...){result.object["status"]=Json::string("FAIL");result.object["formalEvidence"]=Json::boolean(false);try{writeNewJson(base/L"run_result.json",result);}catch(...){}throw;}
@@ -331,7 +333,7 @@ void verifyNativeFormalCase(const fs::path& directory,const Json& row,const Json
     auto p=directory/L"run_result.json";eq(row,"nativeCaseResultSha256",Json::string(sha256File(p)));auto result=load(p);
     eq(result,"status",Json::string("NATIVE_FORMAL_CASE_VALID"));eq(result,"formalEvidence",Json::boolean(true));
     eq(result,"scenarioInputSha256",field(row,"scenarioInputSha256"));eq(result,"physicalScenarioInputSha256",field(row,"physicalScenarioInputSha256"));
-    verifyEvidenceIndex(directory,field(result,"artifactIndex"));eq(field(result,"validation"),"valid",Json::boolean(true));
+    verifyEvidenceIndex(directory,field(result,"artifactIndex"));eq(field(result,"validation"),"valid",Json::boolean(true));eq(result,"validation",field(row,"result"));
     auto id=scalar(field(row,"caseId"));auto caseJson=load(directory/(wide(id)+L"_case.json"));
     eq(caseJson,"case_id",field(row,"caseId"));eq(caseJson,"method",field(row,"variant"));eq(caseJson,"seed",field(row,"seed"));
     eq(caseJson,"repetition_index",field(row,"repetition"));

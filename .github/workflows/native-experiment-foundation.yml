@@ -37,6 +37,11 @@ jobs:
             [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD ('tools\final_stage\'+$script)),[ref]$tokens,[ref]$errors)
             if(@($errors).Count){throw "PowerShell parser failure: $script"}
           }
+      - name: Native-only regression and dependency audit
+        shell: powershell
+        run: |
+          & .\tools\final_stage\Test-NativeOnlyContracts.ps1 -Repo $PWD.Path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify 70.32 orchestrator and native process helper
         shell: powershell
         run: |
@@ -96,96 +101,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Materialization failed" }
           $result = Get-Content -LiteralPath (Join-Path $out 'input_result.json') -Raw | ConvertFrom-Json
           if ($result.formalEvidence -ne $false -or $result.runCount -ne 90 -or $result.status -ne 'MATERIALIZED_NOT_EXECUTED') { throw "Input result mismatch" }
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Compare C++ inputs byte for byte with legacy Python oracle
-        shell: python
-        run: |
-          import ast, json, hashlib, pathlib, subprocess, sys, tempfile
-          repo = pathlib.Path.cwd()
-          sys.path.insert(0, str(repo / "tools/final_stage"))
-          import hairgpu_novelty01_matrix as legacy
-          exe = repo / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
-          # The removed algorithm is loaded only from the pinned pre-migration commit.
-          source = subprocess.check_output(["git", "show", "961e8fa47d28d3de74df51085646df5ad66ec296:tools/final_stage/hairgpu_novelty01_matrix.py"], encoding="utf-8")
-          names = {"_seed_unit", "_seed_signed", "_event", "build_seeded_events", "materialize_seeded_timeline"}
-          nodes = [n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name in names]
-          assert {n.name for n in nodes} == names
-          oracle = dict(vars(legacy))
-          exec(compile(ast.Module(body=nodes, type_ignores=[]), "historical-seed-oracle", "exec"), oracle)
-          timeline_root = repo / "benchmarks/novelty01/sgapt_scenarios"
-          count = 0
-          with tempfile.TemporaryDirectory() as td:
-              base = pathlib.Path(td)
-              for n in range(1, 19):
-                  scenario = f"S{n:02d}"
-                  for seed in (1, 2, 5):
-                      for warmup, measurement in ((300, 1800), (600, 6000), (600, 108000)):
-                          folder = base / f"{scenario}_{seed}_{measurement}"
-                          folder.mkdir()
-                          case = {"warmup_frames": warmup, "measurement_frames": measurement, "assertions": {}}
-                          oracle["materialize_seeded_timeline"](case, timeline_root, scenario, seed, folder)
-                          expected = pathlib.Path(case["scenario_timeline"]).read_bytes()
-                          actual = folder / "native.json"
-                          subprocess.run([str(exe), "--seeded-timeline", str(repo), scenario, str(seed), str(warmup), str(measurement), str(actual)], check=True)
-                          observed = actual.read_bytes()
-                          if observed != expected:
-                              raise AssertionError(f"{scenario} seed={seed} frames={measurement}: expected {hashlib.sha256(expected).hexdigest()} actual {hashlib.sha256(observed).hexdigest()}\nExpected {expected!r}\nActual {observed!r}")
-                          count += 1
-          assert count == 162
-          print(f"SEED_INPUT_BYTE_PARITY: {count}/162 PASS")
-      - name: Compare native method flags and shader identity with Python reference
-        shell: python
-        run: |
-          import json, pathlib, subprocess, sys
-          repo = pathlib.Path.cwd()
-          sys.path.insert(0, str(repo / "tools/final_stage"))
-          import hairgpu_final_run as legacy
-          exe = repo / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
-          for method in ("B0", "P"):
-              actual = json.loads(subprocess.check_output([str(exe), "--method-settings", method]))
-              assert actual == legacy.normalize_case({"method": method})["method_settings"], method
-          actual = subprocess.check_output([str(exe), "--shader-tree-sha256", str(repo)], text=True).strip()
-          assert actual == legacy.sha256_tree([repo / "apps/dx11_viewer/shaders"], base_path=repo)
-          print("METHOD_AND_SHADER_PARITY: PASS")
-      - name: Compare native BMP metrics with Python reference
-        shell: python
-        run: |
-          import ast, pathlib, tempfile, struct, subprocess, json, sys, math
-          repo = pathlib.Path.cwd()
-          sys.path.insert(0, str(repo / "tools/final_stage"))
-          import hairgpu_final_run as legacy
-          exe = repo / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
-          source = subprocess.check_output(["git", "show", "961e8fa47d28d3de74df51085646df5ad66ec296:tools/final_stage/hairgpu_final_run.py"], encoding="utf-8")
-          nodes = [n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == "analyze_visual_bmp"]
-          assert len(nodes) == 1
-          oracle = dict(vars(legacy))
-          exec(compile(ast.Module(body=nodes, type_ignores=[]), "historical-bmp-oracle", "exec"), oracle)
-          with tempfile.TemporaryDirectory() as td:
-              for width, height, bits in ((31, 25, 24), (64, -48, 32), (513, 387, 24)):
-                  stride = ((width * bits + 31) // 32) * 4
-                  pixels = bytearray(stride * abs(height))
-                  for y in range(abs(height)):
-                      for x in range(width):
-                          p = y * stride + x * (bits // 8)
-                          pixels[p:p+3] = bytes((40, 120, 210)) if width//4 <= x < width*3//4 and abs(height)//4 <= y < abs(height)*3//4 else bytes((12, 16, 20))
-                          if bits == 32: pixels[p+3] = 255
-                  path = pathlib.Path(td) / f"{width}.bmp"
-                  path.write_bytes(struct.pack("<2sIHHI", b"BM", 54+len(pixels), 0, 0, 54) + struct.pack("<IiiHHIIiiII", 40,width,height,1,bits,0,len(pixels),0,0,0,0) + pixels)
-                  expected = oracle["analyze_visual_bmp"](path)
-                  actual = json.loads(subprocess.check_output([str(exe), "--visual-metrics", str(path)]))
-                  for k,v in expected.items():
-                      if isinstance(v,float): assert math.isclose(actual[k],v,rel_tol=1e-10,abs_tol=1e-10), (k,actual[k],v)
-                      else: assert actual[k] == v, (k,actual[k],v)
-          print("VISUAL_METRICS_PARITY: 3/3 PASS")
-      - name: Check retired Python decision audit is absent
-        shell: powershell
-        run: |
-          if (Test-Path 'tools/final_stage/hairgpu_decision_audit.py') { throw "Retired implementation exists" }
-          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
-          & $exe --self-test
-          if ($LASTEXITCODE -ne 0) { throw "Native replacement regressions failed" }
       - name: Parse native migration launcher
         shell: powershell
         run: |
@@ -206,80 +121,6 @@ jobs:
           $j = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
           if ($j.counts.groups -ne 508000 -or $j.counts.blocks -ne 15875 -or $j.counts.totalPoints -ne 12800000) { throw "Resource geometry mismatch" }
           if ($j.totals.qualityRunPeakEstimateBytes -ne ($j.totals.proposalSteadyBytes + $j.totals.commonViewerBytes + $j.totals.groundTruthAdditionalBytes)) { throw "Resource total mismatch" }
-      - name: Verify migrated extended and exploratory analyses and legacy bridge
-        shell: python
-        run: |
-          import sys, pathlib
-          sys.path.insert(0,str(pathlib.Path("tools/final_stage").resolve()))
-          import subprocess, json
-          import hairgpu_runtime_suite as r
-          exe = pathlib.Path("bin/Release/HairSystemExperiment/HairSystemExperiment.exe").resolve()
-          for phase,count in (("scale",5),("shape",6),("multi-scalp",3),("fiber-patch",2)):
-              plan = json.loads(subprocess.check_output([str(exe),"--exploratory-plan",phase]))
-              assert len(plan)==count
-              assert all(g["displayStrandCount"]==g["primaryGuideStrandCount"]*(g["followersPerGuide"]+1) for name,g in plan)
-          assert callable(r.main)
-      - name: Verify native legacy matrix generators
-        shell: python
-        run: |
-          import tempfile, pathlib, json, subprocess, hashlib
-          exe = pathlib.Path("bin/Release/HairSystemExperiment/HairSystemExperiment.exe").resolve()
-          with tempfile.TemporaryDirectory() as td:
-              d = pathlib.Path(td)
-              for mode, expected in (("650-config", 650), ("final5", 20)):
-                  cfg = {"out_jsonl":str(d / (mode+".jsonl")), "out_suite":str(d / (mode+".json"))}
-                  inp = d / "options.json"
-                  inp.write_text(json.dumps(cfg), encoding="utf-8")
-                  subprocess.run([str(exe), "--generate-"+mode, str(inp)], check=True)
-                  suite = json.loads(pathlib.Path(cfg["out_suite"]).read_text(encoding="utf-8"))
-                  rows = [json.loads(line) for line in pathlib.Path(cfg["out_jsonl"]).read_text(encoding="utf-8").splitlines()]
-                  assert len(rows)==expected and rows==suite["runs"]
-                  for row in rows:
-                      if mode=="650-config":
-                          keys=("method","variant","scenario","seed","warmup_frames","measurement_frames","enableNoNoveltyBaseline","enableMicrotype","enableCBMA","enablePhysicsIslands","enableRodRepair","enableGpuResident")
-                          stable={k:row[k] for k in keys}
-                          length=64
-                      else:
-                          stable={k:v for k,v in row.items() if k!="settings_hash"}
-                          length=16
-                      assert row["settings_hash"]==hashlib.sha256(json.dumps(stable,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()[:length]
-      - name: Compare native suite and paired planning against previous implementation
-        shell: python
-        run: |
-          import ast, json, pathlib, subprocess, sys
-          repo=pathlib.Path.cwd()
-          sys.path.insert(0,str(repo/"tools/final_stage"))
-          import hairgpu_runtime_suite as suite
-          import hairgpu_novelty01_matrix as matrix
-          for module, names in [(suite,["_expand_formal_run_matrix_core","expand_determinism_runs","expand_long_runs"]), (matrix,["ordered_variants","iter_run_plan"])]:
-              rel="tools/final_stage/"+pathlib.Path(module.__file__).name
-              source=subprocess.check_output(["git","show","683f2c2a2de9f7cd3de7bb5870631a4092308f46:"+rel],encoding="utf-8")
-              parsed=ast.parse(source)
-              oracle=dict(vars(module))
-              exec(compile(ast.Module(body=[x for x in parsed.body if isinstance(x,ast.FunctionDef) and x.name in names],type_ignores=[]),rel,"exec"),oracle)
-              if module is suite:
-                  config=repo/"docs/sample_assets/prenovelty_runtime_suite.json"
-                  cfg, _, _=suite.load_config(config)
-                  actual=suite._expand_formal_run_matrix_core(cfg,config.parent,repo)
-                  expected=oracle["_expand_formal_run_matrix_core"](cfg,config.parent,repo)
-                  assert actual==expected, "Formal plan mismatch"
-                  assert suite.expand_determinism_runs(cfg,actual)==oracle["expand_determinism_runs"](cfg,expected)
-                  assert suite.expand_long_runs(cfg,actual)==oracle["expand_long_runs"](cfg,expected)
-              else:
-                  args=dict(variants=["B0","B6","P"],scenarios=["S01","S07","S13"],seeds=[1,2,3],repetitions=3,schedule="counterbalanced")
-                  assert list(matrix.iter_run_plan(**args))==list(oracle["iter_run_plan"](**args))
-      - name: Validate remaining legacy source bindings
-        shell: powershell
-        run: |
-          . .\tools\final_stage\Resolve-LegacyPython.ps1
-          $resolved = Resolve-HairSystemLegacyPython
-          if (@($resolved.Prefix).Count -ne 0) { throw "Interpreter retained launcher-only arguments" }
-          foreach ($name in @('test_thesis_formal_experiment_contract.py','test_thesis_formal_revision_contract.py')) {
-            & $resolved.FilePath -m unittest discover -s tests/final_stage -p $name -v
-            if ($LASTEXITCODE -ne 0) { throw "Legacy source binding regression failed: $name" }
-          }
-          & .\tools\final_stage\Run_Thesis_B0_P_Formal_7032.ps1 -Stage Asset -Repo "$PWD" -OutputRoot (Join-Path $env:RUNNER_TEMP 'NativeFormalTransform') -ValidateTransformOnly
-          if ($LASTEXITCODE -ne 0) { throw "70.32 transformation regression" }
       - name: Native strict source and all 55 shader compiler checks
         shell: powershell
         run: |
@@ -296,39 +137,6 @@ jobs:
           $git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
           & $exe --branch-context-self-test $git
           if ($LASTEXITCODE -ne 0) { throw "Native branch context regression failed" }
-      - name: Verify migrated diagnostic and exploratory plans against historical oracle
-        shell: python
-        run: |
-          import json, pathlib, subprocess, sys, types
-          repo=pathlib.Path.cwd()
-          sys.path.insert(0,str(repo/"tools/final_stage"))
-          exe=repo/"bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
-          old="fe48c7171225f6bef5c5a1789e653e7c1338e429"
-          def load(name):
-              p="tools/final_stage/"+name+".py"
-              m=types.ModuleType(name); m.__file__=str(repo/p)
-              exec(compile(subprocess.check_output(["git","show",old+":"+p]),p,"exec"),m.__dict__)
-              return m
-          d=load("hairgpu_final_experiment")
-          for phase in ("qualification","dense-qualification","performance-causes","diagnostic","sensitivity","feedback","ratio","crossover","power","lod","reference","guide-reference","follower-trajectory","fault","memory","ablation","mechanisms","low-spec","confirmation"):
-              for arm in d.ARMS:
-                  actual=json.loads(subprocess.check_output([str(exe),"--diagnostic-plan",phase,arm]))
-                  expected=json.loads(json.dumps(d.plan(phase,arm)))
-                  assert actual==expected,(phase,arm)
-          s=load("hairgpu_exploratory_suite")
-          for phase in ("scale","shape","multi-scalp","fiber-patch"):
-              assert json.loads(subprocess.check_output([str(exe),"--exploratory-plan",phase]))==json.loads(json.dumps(s.plan(phase))),phase
-      - name: Historical direct-runner asset binding regression
-        shell: python
-        run: |
-          import pathlib, subprocess, types, unittest, sys
-          repo=pathlib.Path.cwd()
-          rel="tests/final_stage/test_novelty01_formal_asset_binding_contract.py"
-          m=types.ModuleType("historical_asset_binding")
-          m.__file__=str(repo/rel)
-          sys.modules[m.__name__]=m
-          exec(compile(subprocess.check_output(["git","show","fe48c7171225f6bef5c5a1789e653e7c1338e429:"+rel]),rel,"exec"),m.__dict__)
-          assert unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromModule(m)).wasSuccessful()
       - name: Verify Viewer and native reporter build integration
         shell: powershell
         run: |
@@ -346,54 +154,6 @@ jobs:
           & $exe --proxy-database-self-test "$PWD" $out
           if ($LASTEXITCODE -ne 0) { throw "Proxy database fixture failed" }
           "HAIR_NATIVE_PROXY_FIXTURE=$out" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Independently verify native SQLite and XLSX data
-        shell: python
-        run: |
-          import os, pathlib, sqlite3, zipfile, xml.etree.ElementTree as ET
-          root=pathlib.Path(os.environ["HAIR_NATIVE_PROXY_FIXTURE"])
-          with sqlite3.connect(root/"phase.sqlite") as db:
-              assert db.execute("pragma integrity_check").fetchone()[0]=="ok"
-              assert db.execute("select count(*) from runs").fetchone()[0]==2
-              assert db.execute("select count(*) from metrics_frame").fetchone()[0]==2
-          ns={"s":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-          with zipfile.ZipFile(root/"phase.xlsx") as z:
-              assert z.testzip() is None
-              for name in z.namelist():
-                  if name.endswith(".xml") or name.endswith(".rels"): ET.fromstring(z.read(name))
-              wb=ET.fromstring(z.read("xl/workbook.xml"))
-              assert len(wb.findall("s:sheets/s:sheet",ns))==14
-              ab=ET.fromstring(z.read("xl/worksheets/sheet14.xml"))
-              assert ab.find(".//s:c[@r='E2']/s:v",ns).text=="-8"
-      - name: Verify direct revision binding to native formal outcome policy
-        shell: python
-        run: |
-          import pathlib, sys, unittest
-          sys.path.insert(0,str(pathlib.Path.cwd()/"tests/final_stage"))
-          import test_thesis_formal_revision_contract as regression
-          assert unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromModule(regression)).wasSuccessful()
-      - name: Verify native final workbook layout and numeric comparison
-        shell: python
-        run: |
-          import pathlib, tempfile, sqlite3, subprocess, zipfile, xml.etree.ElementTree as ET
-          exe=pathlib.Path("bin/Release/HairSystemExperiment/HairSystemExperiment.exe").resolve()
-          with tempfile.TemporaryDirectory() as temp:
-              d=pathlib.Path(temp)
-              fields=["avg_frame_ms","p95_frame_ms","p99_frame_ms","worst_frame_ms","avg_hair_gpu_ms","avg_fps","sixty_fps_ratio","false_static_rate","predictive_wake_recall","repair_verified_success_rate","collision_miss_rate","state_oscillation_rate","max_boundary_error_mm","avg_edit_locality","avg_boundary_naturalness","avg_edit_to_run_latency_ms","avg_penetration_per_sec"]
-              with sqlite3.connect(d/"formal.sqlite") as db:
-                  db.execute("create table runtime_runs(run_id integer primary key, run_name text,method_code text, scenario_code text, requested_method_code text,applied_method_code text,observed_method_code text,validation_status text,is_valid integer,created_at text,"+",".join(f+" real" for f in fields)+")")
-                  db.execute("insert into runtime_runs(run_name,method_code,scenario_code,requested_method_code,applied_method_code,observed_method_code,validation_status,is_valid,p95_frame_ms) values('a','B0','S01','B0','B0','B0','complete_valid',1,20)")
-                  db.execute("insert into runtime_runs(run_name,method_code,scenario_code,requested_method_code,applied_method_code,observed_method_code,validation_status,is_valid,p95_frame_ms) values('p','P','S01','P','P','P','complete_valid',1,12)")
-              db.close()
-              subprocess.run([str(exe),"--final-workbook",str(d/"formal.sqlite"),str(d/"formal.xlsx")],check=True)
-              ns={"s":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-              with zipfile.ZipFile(d/"formal.xlsx") as z:
-                  assert z.testzip() is None
-                  for name in z.namelist():
-                      if name.endswith(".xml") or name.endswith(".rels"): ET.fromstring(z.read(name))
-                  wb=ET.fromstring(z.read("xl/workbook.xml"))
-                  assert len(wb.findall("s:sheets/s:sheet",ns))==26
-                  q=ET.fromstring(z.read("xl/worksheets/sheet6.xml"))
-                  assert q.find(".//s:c[@r='I2']/s:v",ns).text=="-8"
       - name: Native formal database import integrity fixture
         shell: powershell
         run: |

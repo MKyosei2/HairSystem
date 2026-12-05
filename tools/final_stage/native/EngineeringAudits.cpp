@@ -60,12 +60,12 @@ Json namingAudit(const fs::path& repoInput){
     for(const auto& e:fs::recursive_directory_iterator(repo/L"include"))if(e.is_regular_file()&&e.path().extension()==L".h"){
         auto rel=name(e.path().lexically_relative(repo/L"include"));headers[lower(rel)]=rel;
     }
-    const std::regex cpp(R"(^[A-Z][A-Za-z0-9]*\.(cpp|h)$)"),py(R"(^[a-z][a-z0-9_]*\.py$)"),inc(R"rx(#include\s+"([^"]+)")rx");
+    const std::regex cpp(R"(^[A-Z][A-Za-z0-9]*\.(cpp|h)$)"),inc(R"rx(#include\s+"([^"]+)")rx");
     std::vector<Json> issues;
     for(const auto& path:files){
         auto rel=path.lexically_relative(repo);auto top=name(*rel.begin()),ext=name(path.extension()),file=name(path.filename()),display=name(rel);
         if((top=="src"||top=="include"||top=="apps")&&(ext==".cpp"||ext==".h")&&!std::regex_match(file,cpp))issues.push_back(Json::string("C++ file name should be PascalCase: "+display));
-        if(top=="tools"&&ext==".py"&&!std::regex_match(file,py))issues.push_back(Json::string("Python file name should be snake_case: "+display));
+        if(ext==".py"||ext==".pyw"||ext==".pyc"||ext==".pyo")issues.push_back(Json::string("Interpreter source or bytecode is forbidden: "+display));
         if(ext!=".cpp"&&ext!=".h")continue;
         auto raw=readFile(path);std::string_view lines(raw);unsigned line=0;
         while(!lines.empty()){

@@ -32,9 +32,9 @@ $ErrorActionPreference = "Stop"
 # ----------------------------------------------------------------------
 # Formal child-process text encoding contract.
 #
-# Windows PowerShell 5.1, Python and localized Windows utilities such as
+# Windows PowerShell 5.1 and localized Windows utilities such as
 # powercfg.exe can otherwise disagree about the inherited console code page.
-# The thesis runner uses UTF-8 end-to-end so Python's text-mode subprocess
+# The thesis runner uses UTF-8 end-to-end so native subprocess
 # readers decode exactly the bytes emitted by native child processes.  This is
 # an execution-environment fix only: it does not change B0/P physics, workload,
 # thresholds, run counts, or evidence semantics.
@@ -42,8 +42,6 @@ $ErrorActionPreference = "Stop"
 $FormalUtf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = $FormalUtf8NoBom
 $OutputEncoding = $FormalUtf8NoBom
-$env:PYTHONUTF8 = "1"
-$env:PYTHONIOENCODING = "utf-8:replace"
 $env:HAIRGPU_FORMAL_TEXT_ENCODING = "utf-8"
 
 $ChcpPath = Join-Path $env:SystemRoot "System32\chcp.com"
@@ -133,7 +131,7 @@ function Enter-FormalHostGuard {
         throw "Could not activate the High Performance power scheme."
     }
 
-    # Validate by GUID, not by the localized display name.  The Python runtime
+    # Validate by GUID, not by the localized display name.  The native runtime
     # still records the localized name as evidence, but pass/fail of this host
     # guard is language-independent.
     $activeScheme = Assert-FormalHighPerformancePowerScheme
@@ -665,7 +663,7 @@ function Assert-CompletedStages {
 
 function Invoke-StaticContractChecks {
     & (Join-Path $Repo 'tools\final_stage\Test-NativePreparationContracts.ps1') -Repo $Repo
-    # The historical Python regression suite remains in CI, not in local preparation.
+    # The native regression suite runs before preparation.
     Invoke-NativeChecked `
         -FilePath "git.exe" `
         -Arguments @("-C", $Repo, "diff", "--check") `

@@ -37,7 +37,6 @@ jobs:
     timeout-minutes: 600
     env:
       PYTHONUTF8: "1"
-      PYTHONHASHSEED: "0"
       HAIRGPU_FREEZE_OPERATOR: GitHub_Actions_RTX4070TiSUPER
       HAIRGPU_ALLOW_REVIEW_BRANCH: "1"
       HAIRGPU_HARDWARE_PROFILE: measurement_rtx4070ti_super
@@ -56,11 +55,6 @@ jobs:
           git checkout -B "%GITHUB_REF_NAME%" "%GITHUB_SHA%"
           git branch --show-current
           git status --porcelain --untracked-files=normal
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
 
       - name: Run pre-novelty phase
         if: startsWith(inputs.mode, 'prenovelty-') || inputs.mode == 'startup20'

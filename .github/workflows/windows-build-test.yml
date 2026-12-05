@@ -28,7 +28,6 @@ jobs:
     timeout-minutes: 75
     env:
       PYTHONUTF8: "1"
-      PYTHONHASHSEED: "0"
       HAIRGPU_N01_FORMAL_TELEMETRY: "1"
 
     steps:
@@ -37,11 +36,6 @@ jobs:
         with:
           fetch-depth: 0
           clean: true
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
 
       - name: Add MSBuild
         uses: microsoft/setup-msbuild@v2
@@ -54,6 +48,11 @@ jobs:
           & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --source-contract-tests "$PWD"
           if ($LASTEXITCODE -ne 0) { throw "Native source contracts failed" }
 
+      - name: Native-only regression and dependency audit
+        shell: powershell
+        run: |
+          & .\tools\final_stage\Test-NativeOnlyContracts.ps1 -Repo $PWD.Path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Locate FXC
         shell: pwsh
         run: |
@@ -67,23 +66,6 @@ jobs:
           "FXC=$fxc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Split-Path $fxc | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           Write-Host "Using FXC: $fxc"
-
-      - name: Python syntax
-        shell: pwsh
-        run: |
-          $targets = @(
-            'tools/final_stage/hairgpu_novelty01_matrix.py',
-            'tools/final_stage/hairgpu_final_run.py',
-            'tests/final_stage/test_thesis_formal_revision_contract.py'
-          )
-          foreach ($target in $targets) {
-            python -m py_compile $target
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-
-      - name: Direct formal runner self-test
-        shell: pwsh
-        run: python tools/final_stage/hairgpu_final_run.py --self-test
 
       - name: 70.29 signing script parser check
         shell: pwsh
@@ -190,12 +172,6 @@ jobs:
             -ValidateTransformOnly
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: All final-stage regression tests
-        shell: pwsh
-        run: |
-          python -m unittest discover -s tests/final_stage -p "test_*.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Strict source and shader preflight
         shell: pwsh
         run: |
@@ -264,7 +240,6 @@ jobs:
     timeout-minutes: 120
     env:
       PYTHONUTF8: "1"
-      PYTHONHASHSEED: "0"
 
     steps:
       - name: Checkout

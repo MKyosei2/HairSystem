@@ -1,4 +1,4 @@
-# Local native admission checks. Historical Python regression remains in CI.
+# Local native admission checks and formal matrix regression.
 [CmdletBinding()]
 param([Parameter(Mandatory=$true)][string]$Repo,[switch]$NoBuild)
 Set-StrictMode -Version Latest
@@ -11,6 +11,8 @@ if(-not [IO.File]::Exists($exe)){throw 'Native experiment executable missing.'}
 if($LASTEXITCODE -ne 0){throw 'Native self-test failed.'}
 & $exe --source-contract-tests $Repo | Out-Host
 if($LASTEXITCODE -ne 0){throw 'Native source contract failed.'}
+& $exe --native-formal-plan-self-test $Repo | Out-Host
+if($LASTEXITCODE -ne 0){throw 'Native formal matrix plan failed.'}
 foreach($revision in @('7030','7031','7032')){
     $path=Join-Path $Repo ("docs\experiments\NOVELTY01_FORMAL_CONTRACT_{0}.json" -f $revision)
     $contract=Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json

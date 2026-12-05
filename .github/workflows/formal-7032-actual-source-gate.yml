@@ -20,7 +20,6 @@ jobs:
     timeout-minutes: 25
     env:
       PYTHONUTF8: "1"
-      PYTHONHASHSEED: "0"
 
     steps:
       - name: Checkout
@@ -28,11 +27,6 @@ jobs:
         with:
           fetch-depth: 0
           clean: true
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
 
       - uses: microsoft/setup-msbuild@v2
       - name: Build and test native window monitor
@@ -42,27 +36,11 @@ jobs:
           & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --self-test
           if ($LASTEXITCODE -ne 0) { throw 'Native regression failed' }
 
-      - name: Python syntax for remaining formal adapter
-        shell: pwsh
+      - name: Native-only regression and formal plan audit
+        shell: powershell
         run: |
-          $targets = @(
-            'tools/final_stage/hairgpu_novelty01_matrix.py',
-            'tests/final_stage/test_thesis_formal_revision_contract.py'
-          )
-          foreach ($target in $targets) {
-            python -m py_compile $target
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-
-      - name: 70.32 shutdown-race contract regression tests
-        shell: pwsh
-        run: |
-          python -m unittest discover `
-            -s tests/final_stage `
-            -p test_thesis_formal_revision_contract.py `
-            -v
+          & .\tools\final_stage\Test-NativeOnlyContracts.ps1 -Repo $PWD.Path
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Windows PowerShell 5.1 parser check
         shell: powershell
         run: |
