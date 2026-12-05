@@ -11,6 +11,7 @@ param(
     [switch]$PrepareOnly,
     [switch]$ResumePrepared,
     [switch]$RetryQualification,
+    [switch]$ResumeInterruptedStage,
     [switch]$SyncMain,
     [switch]$NativeDevelopment,
     [string]$SigningThumbprint
@@ -23,7 +24,7 @@ $ProgressPreference = "SilentlyContinue"
 # Explicitly select the native path before the historical main-only orchestrator
 # performs host setup or any Git checkout. Never silently certify development data.
 if ($NativeDevelopment) {
-    if ($RetryQualification -or $SyncMain) { throw 'Use the native migration launcher for development recovery; no main sync is performed.' }
+    if ($ResumeInterruptedStage -or $RetryQualification -or $SyncMain) { throw 'Use the native migration launcher for development recovery; no main sync is performed.' }
     $nativeStage = if($ValidateOnly){'Validate'}elseif($PrepareOnly){'PrepareOnly'}elseif($ResumePrepared){'Matrix'}else{'RunAll'}
     & (Join-Path $PSScriptRoot 'Invoke-NativeMigrationEntry.ps1') -Repo $Repo -OutputRoot $OutputRoot -ExpectedCommit $ExpectedCommit -SessionId $SessionId -SigningThumbprint $SigningThumbprint -Stage $nativeStage
     return
@@ -345,6 +346,17 @@ function Assert-IdleMeasurementHost {
 function Invoke-FormalStage {
     param([Parameter(Mandatory = $true)][string]$Stage)
 
+    if ($ResumeInterruptedStage) {
+        $existing = Read-JsonFile -Path (Join-Path $SessionDirectory 'formal_session.json')
+        if (@($existing.completedStages) -contains $Stage) {
+            $native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+            & $native --verify-completed-native-stage $Repo $SessionDirectory $Stage
+            if ($LASTEXITCODE -ne 0) { throw "Completed stage failed revalidation: $Stage" }
+            Write-Host "STAGE REVALIDATED: $Stage" -ForegroundColor Green
+            return
+        }
+    }
+
     Write-Section -Title "FORMAL 70.32 STAGE: $Stage"
     Invoke-NativeChecked -FilePath $PowerShellExe -Label ("Formal stage " + $Stage) -Arguments @(
         "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
@@ -522,10 +534,10 @@ function Assert-PreparedReadiness {
         [string]$session.formalRevision -ne $FormalRevision -or
         [string]$session.sessionId -ne $SessionId -or
         [string]$session.status -ne "ASSET_FROZEN" -or
-        (@($session.completedStages) -join ",") -ne "Prepare,Asset") {
+        (-not $ResumeInterruptedStage -and (@($session.completedStages) -join ",") -ne "Prepare,Asset")) {
         throw "Prepared session is not a fresh, matching Prepare/Asset session."
     }
-    Assert-WindowGuardCount -ExpectedCount 0
+    if (-not $ResumeInterruptedStage) { Assert-WindowGuardCount -ExpectedCount 0 }
     $qualificationRoot = Join-Path (Join-Path $OutputRoot "qualification") $SessionId
     $qualificationPath = Join-Path $qualificationRoot "qualification_result.json"
     $qualification = Read-JsonFile -Path $qualificationPath
@@ -539,6 +551,7 @@ function Assert-PreparedReadiness {
     if ($guardCount -notin @(32,34,36)) { throw "Qualification guard count mismatch: $guardCount" }
     Assert-WindowGuardCount -ExpectedCount $guardCount -Root $qualificationRoot
     $native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+    if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -ine [string]$session.nativeFormalToolSha256) { throw 'Pinned native executable changed.' }
     & $native --verify-native-qualification $Repo $SessionDirectory $qualificationRoot
     if ($LASTEXITCODE -ne 0) { throw "Native qualification evidence verification failed." }
     $viewer = Join-Path $Repo "bin\Release\HairSystem\HairSystem.exe"
@@ -561,9 +574,10 @@ function Assert-PreparedReadiness {
         if ([string]$identity[$key] -ne [string]$session.$key) { throw "Prepared input hash mismatch: $key" }
     }
     $readyPath = Join-Path $qualificationRoot "preparation_ready.json"
-    if ($ResumePrepared) {
+    if ($ResumePrepared -or $ResumeInterruptedStage) {
         $ready = Read-JsonFile -Path $readyPath
         foreach ($key in $identity.Keys) {
+            if ($ResumeInterruptedStage -and $key -eq 'sessionSha256') { continue }
             if ([string]$ready.$key -ne [string]$identity[$key]) { throw "Preparation identity changed: $key" }
         }
     }
@@ -578,6 +592,7 @@ Assert-PowerShell51
 if (($PrepareOnly -and $ResumePrepared) -or ($ValidateOnly -and ($PrepareOnly -or $ResumePrepared))) {
     throw "ValidateOnly, PrepareOnly and ResumePrepared are mutually exclusive."
 }
+if ($ResumeInterruptedStage -and ($PrepareOnly -or $ResumePrepared -or $RetryQualification -or $ValidateOnly -or $SyncMain -or [string]::IsNullOrWhiteSpace($SessionId))) { throw 'ResumeInterruptedStage requires the existing SessionId and exact commit; no other run mode.' }
 if ($RetryQualification -and (-not $PrepareOnly -or $ResumePrepared -or $ValidateOnly -or [string]::IsNullOrWhiteSpace($SessionId))) {
     throw "RetryQualification requires -PrepareOnly and the exact existing SessionId."
 }
@@ -657,6 +672,21 @@ if ($RetryQualification) {
     Assert-PreparedReadiness
     return
 }
+elseif ($ResumeInterruptedStage) {
+    Assert-PreparedReadiness
+    $native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+    . (Join-Path $Repo 'tools\final_stage\FormalRecovery.ps1')
+    $state = Read-JsonFile -Path (Join-Path $SessionDirectory 'formal_session.json')
+    $next = Get-InterruptedFormalStage -Completed @($state.completedStages)
+    # Verify each completed stage before touching partial evidence.
+    foreach ($stage in @($state.completedStages | Where-Object { $_ -in @('Pilot','Quality','Performance','Determinism','Soak') })) {
+        & $native --verify-completed-native-stage $Repo $SessionDirectory $stage
+        if ($LASTEXITCODE -ne 0) { throw "Prior stage invalid: $stage" }
+    }
+    $attempt = Move-InterruptedFormalStage -SessionDirectory $SessionDirectory -OutputRoot $OutputRoot -SessionId $SessionId -Stage $next
+    if ($attempt) { Write-Host "Interrupted stage preserved: $attempt" }
+    Write-Host "Resume at $next (entire interrupted stage, original pair order)."
+}
 elseif ($ResumePrepared) {
     Assert-PreparedReadiness
 }
@@ -693,19 +723,19 @@ if ($PrepareOnly) { return }
 
 Assert-IdleMeasurementHost -Label "formal"
 Invoke-FormalStage -Stage "Pilot"
-Assert-WindowGuardCount -ExpectedCount 10
+if (-not $ResumeInterruptedStage -or (Get-FormalCompletedRunCount -Completed @((Read-JsonFile -Path (Join-Path $SessionDirectory 'formal_session.json')).completedStages)) -eq 10) { Assert-WindowGuardCount -ExpectedCount 10 }
 
 Invoke-FormalStage -Stage "Quality"
-Assert-WindowGuardCount -ExpectedCount 46
+if (-not $ResumeInterruptedStage -or (Get-FormalCompletedRunCount -Completed @((Read-JsonFile -Path (Join-Path $SessionDirectory 'formal_session.json')).completedStages)) -eq 46) { Assert-WindowGuardCount -ExpectedCount 46 }
 
 Invoke-FormalStage -Stage "Performance"
-Assert-WindowGuardCount -ExpectedCount 82
+if (-not $ResumeInterruptedStage -or (Get-FormalCompletedRunCount -Completed @((Read-JsonFile -Path (Join-Path $SessionDirectory 'formal_session.json')).completedStages)) -eq 82) { Assert-WindowGuardCount -ExpectedCount 82 }
 
 Invoke-FormalStage -Stage "Determinism"
-Assert-WindowGuardCount -ExpectedCount 86
+if (-not $ResumeInterruptedStage -or (Get-FormalCompletedRunCount -Completed @((Read-JsonFile -Path (Join-Path $SessionDirectory 'formal_session.json')).completedStages)) -eq 86) { Assert-WindowGuardCount -ExpectedCount 86 }
 
 Invoke-FormalStage -Stage "Soak"
-Assert-WindowGuardCount -ExpectedCount 90
+if (-not $ResumeInterruptedStage -or (Get-FormalCompletedRunCount -Completed @((Read-JsonFile -Path (Join-Path $SessionDirectory 'formal_session.json')).completedStages)) -eq 90) { Assert-WindowGuardCount -ExpectedCount 90 }
 
 Invoke-FormalStage -Stage "Report"
 Invoke-FormalStage -Stage "VerifyBranches"

@@ -130,6 +130,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native preflight failed" }
           $j = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
           if (-not $j.passed -or $j.compiledShaderCount -ne 55 -or $j.checklistCount -ne 47) { throw "Native preflight coverage mismatch" }
+      - name: Formal interrupted stage recovery fixture
+        shell: powershell
+        run: |
+          & .\tests\final_stage\Test-FormalRecovery.ps1 -Repo "$PWD"
+          if ($LASTEXITCODE -ne 0) { throw "Recovery fixture failed" }
       - name: Native branch context integration test with temporary local Git
         shell: powershell
         run: |

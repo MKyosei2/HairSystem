@@ -380,6 +380,9 @@ int wmain(int argc,wchar_t** argv) {
             runDevelopmentCase(argv[2],argv[3],argv[4],mode==L"qualification",static_cast<unsigned>(cycle[0]-L'0'),utf8(argv[7]));
             std::cout<<"DEVELOPMENT_CASE_CAPTURED (not formal evidence)\n";return 0;
         }
+        if(argc==5&&std::wstring_view(argv[1])==L"--verify-completed-native-stage"){
+            std::cout<<dumpJson(verifyCompletedNativeStage(argv[2],argv[3],utf8(argv[4])))<<"\n";return 0;
+        }
         if(argc==5&&std::wstring_view(argv[1])==L"--verify-native-qualification"){
             std::cout<<dumpJson(verifyNativeQualification(argv[2],argv[3],argv[4]))<<"\n";return 0;
         }

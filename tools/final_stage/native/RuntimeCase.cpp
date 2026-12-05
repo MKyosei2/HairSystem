@@ -180,7 +180,9 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
             // The process runner deliberately strips inherited HAIRGPU_* keys.
             // Forward only the session identity and explicitly enabled diagnostic path.
             set("HAIRGPU_FORMAL_SESSION_ID",scalar(field(identity,"sessionId")));set("HAIRGPU_FORMAL_COMMIT",sha);
-            set("HAIRGPU_FORMAL_DIAGNOSTIC_CHECKPOINT_FILE",pathText(base/L"viewer_checkpoints.log"));
+            auto relative=base.lexically_normal().lexically_relative(session.lexically_normal());
+            bool counted=!relative.empty()&&!relative.is_absolute()&&*relative.begin()!=L"..";
+            if(!counted)set("HAIRGPU_FORMAL_DIAGNOSTIC_CHECKPOINT_FILE",pathText(base/L"viewer_checkpoints.log"));
         }
         set("HAIRGPU_EXECUTABLE_SHA256",scalar(field(preparation,"viewerSha256")));set("HAIRGPU_SCENARIO_TIMELINE_SHA256",scalar(c["scenario_input_sha256"]));
         set("HAIRGPU_ASSET_MANIFEST_SHA256",scalar(field(preparation,"assetManifestSha256")));set("HAIRGPU_SHADER_BUNDLE_SHA256",shaderHash);
@@ -313,10 +315,13 @@ Json nativeFormalMatrixPlan(const fs::path& repo,const std::string& profile,cons
     return Json::record({{"profile",Json::string(profile)},{"scenarios",Json::list(ss)},{"seeds",Json::list(sd)},{"repetitions",Json::number(repetitions)},{"schedule",Json::string("counterbalanced")},{"runs",Json::list(rows)},{"formalEvidence",Json::boolean(false)}});
 }
 int runNativeFormalMatrix(const fs::path& repoInput,const fs::path& sessionInput,const fs::path& git,const fs::path& nvidia,const fs::path& outInput,const std::string& profile,const std::string& scenarios,const std::string& seeds,unsigned repetitions,const std::string& revision){
-    auto repo=fs::canonical(repoInput),session=fs::canonical(sessionInput),out=fs::absolute(outInput);
+    auto repo=fs::canonical(repoInput),session=fs::canonical(sessionInput),out=fs::canonical(outInput);
     need(fs::is_directory(out)&&fs::is_empty(out),"Formal output must be a fresh empty directory");
     need(git.is_absolute()&&nvidia.is_absolute()&&fs::is_regular_file(git)&&fs::is_regular_file(nvidia),"Explicit tool paths required");
     auto manifest=load(session/L"formal_session.json");eq(manifest,"measurementEngine",Json::string("native-cpp"));eq(manifest,"branch",Json::string("main"));
+    if(revision!="70.29")eq(manifest,"formalRevision",Json::string(revision));
+    eq(manifest,"nativeFormalToolSha256",Json::string(sha256File(repo/L"bin/Release/HairSystemExperiment/HairSystemExperiment.exe")));
+    eq(manifest,"viewerSha256",Json::string(sha256File(repo/L"bin/Release/HairSystem/HairSystem.exe")));
     auto plan=nativeFormalMatrixPlan(repo,profile,scenarios,seeds,repetitions,revision);
     auto rel=out.lexically_normal().lexically_relative(session.lexically_normal());
     const bool counted=!rel.empty()&&!rel.is_absolute()&&*rel.begin()!=L"..";
@@ -387,6 +392,52 @@ void verifyNativeFormalCase(const fs::path& directory,const Json& row,const Json
     auto status=scalar(field(resources,"status"));need(status=="OBSERVED_WITHIN_LIMITS"||status=="THERMAL_OR_CLOCK_OUTCOME_MISSED","Hardware evidence failed on recheck");
     eq(field(result,"validation"),"aggregate",audited);
 }
+namespace {
+void verifyPlannedMatrix(const fs::path& repo,const fs::path& dir,const Json& identity,const Json& plan,bool counted){
+    auto summary=load(dir/L"novelty01_matrix_summary.json");
+    eq(summary,"passed",Json::boolean(true));eq(summary,"aborted",Json::boolean(false));eq(summary,"dryRun",Json::boolean(false));
+    eq(summary,"measurementEngine",Json::string("native-cpp"));eq(summary,"formalRevision",field(identity,"formalRevision"));
+    for(auto k:{"profile","scenarios","seeds","repetitions","schedule"})eq(summary,k,field(plan,k));
+    eq(load(dir/L"native_matrix_plan.json"),"runs",field(plan,"runs"));
+    const auto& planned=field(plan,"runs").array;const auto& observed=field(summary,"results").array;
+    eq(summary,"runCount",Json::number(planned.size()));need(observed.size()==planned.size(),"Matrix row count mismatch");
+    for(auto k:{"scenarioInputParityIssues","seedVariationIssues","determinismIssues"})eq(summary,k,Json::list({}));
+    std::set<fs::path> expectedCases;
+    std::map<std::tuple<std::string,std::string,std::string>,std::pair<std::string,std::string>> pairs;
+    for(std::size_t i=0;i<planned.size();++i){
+        auto& row=observed[i];auto& run=planned[i];eq(row,"ok",Json::boolean(true));
+        for(auto k:{"caseId","variant","scenario","seed","repetition","runOrder"})eq(row,k,field(run,k));
+        auto name=scalar(field(row,"caseId"));auto caseDir=dir/wide(name);
+        need(expectedCases.insert(fs::canonical(caseDir)).second,"Duplicate case path");
+        verifyNativeFormalCase(caseDir,row,identity,counted);
+        auto cfg=load(caseDir/(wide(name)+L"_case.json"));
+        for(auto kv:std::map<std::string,std::string>{{"warmup_frames","warmupFrames"},{"measurement_frames","measurementFrames"},{"measurement_mode","measurementMode"},{"scenario","runtimeScenario"}})eq(cfg,kv.first.c_str(),field(run,kv.second));
+        auto canonical=seededTimeline(repo,scalar(field(run,"scenario")),uintValue(field(run,"seed")),uintValue(field(run,"warmupFrames")),uintValue(field(run,"measurementFrames")));
+        eq(row,"scenarioInputSha256",Json::string(sha256Bytes(dumpJson(canonical)+"\n")));
+        eq(row,"physicalScenarioInputSha256",field(field(canonical,"seedInput"),"physicalInputSha256"));
+        auto key=std::make_tuple(scalar(field(row,"scenario")),scalar(field(row,"seed")),scalar(field(row,"repetition")));
+        auto hashes=std::make_pair(scalar(field(row,"scenarioInputSha256")),scalar(field(row,"physicalScenarioInputSha256")));
+        auto prior=pairs.emplace(key,hashes);need(prior.second||prior.first->second==hashes,"Paired input mismatch");
+    }
+    for(const auto& e:fs::recursive_directory_iterator(dir))if(e.is_regular_file()&&e.path().filename()==L"run_result.json")need(expectedCases.count(fs::canonical(e.path().parent_path()))==1,"Unexpected matrix case");
+}
+}
+Json verifyCompletedNativeStage(const fs::path& repoInput,const fs::path& sessionInput,const std::string& stage){
+    auto repo=fs::canonical(repoInput),session=fs::canonical(sessionInput);
+    auto m=load(session/L"formal_session.json");
+    eq(m,"measurementEngine",Json::string("native-cpp"));eq(m,"formalRevision",Json::string("70.32"));eq(m,"branch",Json::string("main"));
+    eq(m,"viewerSha256",Json::string(sha256File(repo/L"bin/Release/HairSystem/HairSystem.exe")));
+    eq(m,"nativeFormalToolSha256",Json::string(sha256File(repo/L"bin/Release/HairSystemExperiment/HairSystemExperiment.exe")));
+    eq(m,"assetManifestSha256",Json::string(sha256File(session/L"asset/frozen_asset_manifest.json")));
+    verifyFormalAsset(session/L"asset");
+    struct Expected{const char* folder;const char* profile;const char* scenarios;unsigned repetitions;};
+    const std::map<std::string,Expected> expected={{"Pilot",{"pilot","pilot","S01,S07,S13,S16,S17",1}},{"Quality",{"quality","formal","all",1}},{"Performance",{"performance","performance","all",1}},{"Determinism",{"determinism","determinism","S01",2}},{"Soak",{"soak","soak","S01,S13",1}}};
+    need(expected.count(stage)==1,"Unknown recoverable formal stage");
+    auto x=expected.at(stage);auto dir=session/wide(x.folder)/L"B0_vs_P";
+    auto plan=nativeFormalMatrixPlan(repo,x.profile,x.scenarios,"1",x.repetitions,"70.32");
+    verifyPlannedMatrix(repo,dir,m,plan,true);
+    return Json::record({{"status",Json::string("PASS")},{"stage",Json::string(stage)},{"runCount",Json::number(field(plan,"runs").array.size())},{"summarySha256",Json::string(sha256File(dir/L"novelty01_matrix_summary.json"))}});
+}
 Json verifyNativeQualification(const fs::path& repo,const fs::path& session,const fs::path& root){
     auto identity=load(session/L"formal_session.json");
     eq(identity,"measurementEngine",Json::string("native-cpp"));eq(identity,"formalRevision",Json::string("70.32"));
@@ -403,16 +454,7 @@ Json verifyNativeQualification(const fs::path& repo,const fs::path& session,cons
         auto summary=load(file);summaries.insert(fs::canonical(file));
         eq(summary,"passed",Json::boolean(true));eq(summary,"measurementEngine",Json::string("native-cpp"));eq(summary,"formalRevision",Json::string("70.32"));
         auto plan=nativeFormalMatrixPlan(repo,x.profile,x.scenarios,"1",x.reps,"70.32");
-        const auto& planned=field(plan,"runs").array;const auto& observed=field(summary,"results").array;
-        eq(summary,"profile",field(plan,"profile"));eq(summary,"scenarios",field(plan,"scenarios"));eq(summary,"seeds",field(plan,"seeds"));eq(summary,"repetitions",field(plan,"repetitions"));eq(summary,"runCount",Json::number(planned.size()));
-        need(observed.size()==planned.size(),"Qualification matrix count mismatch");
-        for(std::size_t i=0;i<planned.size();++i){
-            const auto& row=observed[i];eq(row,"ok",Json::boolean(true));
-            for(auto k:{"caseId","variant","scenario","seed","repetition","runOrder"})eq(row,k,field(planned[i],k));
-            verifyNativeFormalCase(dir/wide(scalar(field(row,"caseId"))),row,identity,false);
-            ++total;
-        }
-        for(auto k:{"scenarioInputParityIssues","seedVariationIssues","determinismIssues"})eq(summary,k,Json::list({}));
+        verifyPlannedMatrix(repo,dir,identity,plan,false);total+=field(plan,"runs").array.size();
     }
     for(const auto& e:fs::recursive_directory_iterator(root))if(e.is_regular_file()&&e.path().filename()==L"novelty01_matrix_summary.json")need(summaries.count(fs::canonical(e.path()))==1,"Unexpected qualification matrix");
     need(total==30+2*cycles,"Qualification total mismatch");

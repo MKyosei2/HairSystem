@@ -1,0 +1,22 @@
+param([Parameter(Mandatory=$true)][string]$Repo)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+. (Join-Path $Repo 'tools\final_stage\FormalRecovery.ps1')
+if((Get-InterruptedFormalStage -Completed @('Prepare','Asset','Pilot')) -ne 'Quality'){throw 'Incorrect stage resume'}
+if((Get-FormalCompletedRunCount -Completed @('Prepare','Asset','Pilot','Quality')) -ne 46){throw 'Incorrect counted prefix'}
+$rejected=$false;try{Get-InterruptedFormalStage -Completed @('Prepare','Asset','Performance')|Out-Null}catch{$rejected=$true}
+if(-not $rejected){throw 'Noncanonical stage prefix accepted'}
+$root=Join-Path ([IO.Path]::GetTempPath()) ('formal_recovery_'+[guid]::NewGuid().ToString('N'))
+$session=Join-Path $root 'sessions\fixture'
+$matrix=Join-Path $session 'quality\B0_vs_P'
+try{
+    New-Item -ItemType Directory -Path $matrix -Force|Out-Null
+    [IO.File]::WriteAllText((Join-Path $matrix 'partial.txt'),'interrupted fixture')
+    [IO.File]::WriteAllText((Join-Path $matrix 'run_result.json'),'{"status":"FAIL"}')
+    $rejected=$false;try{Move-InterruptedFormalStage -SessionDirectory $session -OutputRoot $root -SessionId fixture -Stage Quality|Out-Null}catch{$rejected=$true}
+    if(-not $rejected -or -not (Test-Path -LiteralPath $matrix)){throw 'Failed evidence was discarded'}
+    Remove-Item -LiteralPath (Join-Path $matrix 'run_result.json')
+    $archive=Move-InterruptedFormalStage -SessionDirectory $session -OutputRoot $root -SessionId fixture -Stage Quality
+    if((Test-Path -LiteralPath $matrix) -or -not (Test-Path -LiteralPath (Join-Path $archive 'matrix\partial.txt')) -or -not (Test-Path -LiteralPath (Join-Path $archive 'recovery.json'))){throw 'Interrupted evidence was not preserved'}
+    Write-Host 'FORMAL_RECOVERY_CONTRACTS_PASS'
+}finally{Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}

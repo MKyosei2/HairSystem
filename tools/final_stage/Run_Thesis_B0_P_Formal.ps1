@@ -510,7 +510,8 @@ function Write-JsonFile {
     $temporary = "$Path.tmp.$PID"
     $Value | ConvertTo-Json -Depth 30 |
         Set-Content -LiteralPath $temporary -Encoding UTF8
-    Move-Item -LiteralPath $temporary -Destination $Path -Force
+    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, $null) }
+    else { [IO.File]::Move($temporary, $Path) }
 }
 
 function Set-ObjectProperty {

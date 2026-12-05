@@ -51,7 +51,7 @@ $b = $fixed.IndexOf('if ($PrepareOnly) {')
 $p = $fixed.IndexOf('Invoke-FormalStage -Stage "Pilot"',$b)
 Require ($b -ge 0 -and $p -gt $b) 'Preparation boundary'
 Has ($fixed.Substring($b,$p-$b)) 'return'
-Has $fixed ('Assert-IdleMeasurementHost -Label "qualification"'+[char]10+'    Invoke-FormalStage -Stage "Qualification"')
+Has $fixed ('Assert-IdleMeasurementHost -Label "qualification"'+[char]10+'Invoke-FormalStage -Stage "Qualification"')
 Has $fixed ('Assert-IdleMeasurementHost -Label "formal"'+[char]10+'Invoke-FormalStage -Stage "Pilot"')
 Lacks $source ('[IO.File]::WriteAllText('+[char]10+'        $Driver')
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('hair process '+[guid]::NewGuid().ToString('N'))
