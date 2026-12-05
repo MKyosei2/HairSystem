@@ -33,6 +33,9 @@ function Invoke-HairSystemNativeProcess {
         status = 'RUNNING'; pid = $null; exitCode = $null; timedOut = $false
         nativeErrorCode = $null; exceptionType = $null; message = $null; scriptStackTrace = $null
         stdout = $outPath; stderr = $errPath
+        processStarted = $false; failureKind = $null
+        executableSha256 = $null; signatureStatus = $null; signerThumbprint = $null
+        codeIntegrityEvents = @(); codeIntegrityReadStatus = 'NOT_REQUESTED'
     }
     $process = $null; $outStream = $null; $errStream = $null
     $started = $false
@@ -57,6 +60,7 @@ function Invoke-HairSystemNativeProcess {
         $process.StartInfo = $psi
         if (-not $process.Start()) { throw 'Native process did not start.' }
         $started = $true
+        $record.processStarted = $true
         $record.pid = $process.Id
         # Drain both streams concurrently to avoid deadlock and preserve raw bytes.
         $outTask = $process.StandardOutput.BaseStream.CopyToAsync($outStream)
@@ -95,6 +99,42 @@ function Invoke-HairSystemNativeProcess {
             }
             $cursor = $cursor.InnerException
         }
+        # Diagnose only; do not change Windows trust, policy or the executable.
+        if (-not $started -and ($record.nativeErrorCode -in @(4551,1260) -or $record.message -match '(?i)application control policy|blocked by (?:group )?policy|code integrity')) {
+            $record.failureKind = 'EXECUTION_POLICY_BLOCKED'
+        } elseif (-not $started) {
+            $record.failureKind = 'PROCESS_START_FAILED'
+        } elseif ($record.timedOut) {
+            $record.failureKind = 'TIMEOUT'
+        } elseif ($null -ne $record.exitCode -and $record.exitCode -ne 0) {
+            $record.failureKind = 'NONZERO_EXIT'
+        } else {
+            $record.failureKind = 'PROCESS_IO_FAILED'
+        }
+        if (-not $started) {
+            try {
+                if (Test-Path -LiteralPath $record.executable -PathType Leaf) {
+                    $record.executableSha256 = (Get-FileHash -LiteralPath $record.executable -Algorithm SHA256).Hash.ToLowerInvariant()
+                    $sig = Get-AuthenticodeSignature -LiteralPath $record.executable
+                    $record.signatureStatus = [string]$sig.Status
+                    if ($null -ne $sig.SignerCertificate) { $record.signerThumbprint = $sig.SignerCertificate.Thumbprint }
+                }
+            } catch { $record['signatureDiagnosticError'] = $_.Exception.Message }
+            # Best-effort read-only evidence. An unreadable or empty event log
+            # must never overwrite the original native launch failure.
+            if ($record.failureKind -eq 'EXECUTION_POLICY_BLOCKED') {
+                try {
+                    $name = [IO.Path]::GetFileName([string]$record.executable)
+                    $since = [DateTime]::Parse($record.startedAtUtc).ToLocalTime().AddSeconds(-10)
+                    $events = @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3033,3077,3089; StartTime=$since} -MaxEvents 100 -ErrorAction Stop)
+                    $matched = @($events | Where-Object { $_.Message -and $_.Message.IndexOf($name,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
+                    $record.codeIntegrityEvents = @($matched | ForEach-Object {
+                        [ordered]@{id=$_.Id; recordId=$_.RecordId; timeCreated=$_.TimeCreated.ToUniversalTime().ToString('o'); message=$_.Message}
+                    })
+                    $record.codeIntegrityReadStatus = 'READ_OK'
+                } catch { $record.codeIntegrityReadStatus = 'UNAVAILABLE_OR_EMPTY'; $record['codeIntegrityReadError'] = $_.Exception.Message }
+            }
+        }
     }
     finally {
         if ($null -ne $process) {
@@ -129,7 +169,7 @@ function Invoke-HairSystemNativeProcess {
         }
     }
     if ($null -ne $failure) {
-        throw "$Label failed. ExitCode=$($record.exitCode) NativeErrorCode=$($record.nativeErrorCode) Message=$($record.message) Evidence=$recordPath"
+        throw "$Label failed. FailureKind=$($record.failureKind) ExitCode=$($record.exitCode) NativeErrorCode=$($record.nativeErrorCode) Message=$($record.message) Evidence=$recordPath"
     }
     Write-Host ("[PASS] {0} ExitCode={1}" -f $Label,$record.exitCode) -ForegroundColor Green
     return [pscustomobject]$record

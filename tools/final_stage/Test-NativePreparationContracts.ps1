@@ -1,18 +1,16 @@
 # Local native admission checks and formal matrix regression.
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$Repo,[switch]$NoBuild)
+param([Parameter(Mandatory=$true)][string]$Repo,[switch]$NoBuild,[string]$EvidenceRoot=(Join-Path $env:TEMP 'HairSystemNativePreparationContracts'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
 if(-not $NoBuild){& (Join-Path $PSScriptRoot 'Build-NativeExperimentForTests.ps1') -Repo $Repo}
 $exe=Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
 if(-not [IO.File]::Exists($exe)){throw 'Native experiment executable missing.'}
-& $exe --self-test | Out-Host
-if($LASTEXITCODE -ne 0){throw 'Native self-test failed.'}
-& $exe --source-contract-tests $Repo | Out-Host
-if($LASTEXITCODE -ne 0){throw 'Native source contract failed.'}
-& $exe --native-formal-plan-self-test $Repo | Out-Host
-if($LASTEXITCODE -ne 0){throw 'Native formal matrix plan failed.'}
+. (Join-Path $PSScriptRoot 'Invoke-HairSystemNativeProcess.ps1')
+[void](Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--self-test') -Label 'Native self-test' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 300)
+[void](Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--source-contract-tests',$Repo) -Label 'Native source contract' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 300)
+[void](Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--native-formal-plan-self-test',$Repo) -Label 'Native formal matrix plan' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 300)
 foreach($revision in @('7030','7031','7032')){
     $path=Join-Path $Repo ("docs\experiments\NOVELTY01_FORMAL_CONTRACT_{0}.json" -f $revision)
     $contract=Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json

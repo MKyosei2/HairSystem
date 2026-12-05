@@ -23,7 +23,8 @@ param(
     [int]$Repetitions = 1,
     [string]$SigningSubjectLike = "HairSystem Internal Test Signing",
     [ValidateSet("CurrentUser","LocalMachine")]
-    [string]$SigningStoreScope = "CurrentUser"
+    [string]$SigningStoreScope = "CurrentUser",
+    [string]$SigningThumbprint = ""
 )
 
 Set-StrictMode -Version Latest
@@ -126,9 +127,11 @@ function Enter-FormalHostGuard {
 
     # Keep the active power scheme in high-performance mode.  This does not
     # weaken the Viewer resolution gate; it only avoids idle power transitions.
-    & powercfg.exe /S SCHEME_MIN | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not activate the High Performance power scheme."
+    if ((Get-ActivePowerSchemeIdentity).Guid -ne "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c") {
+        & powercfg.exe /S SCHEME_MIN | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not activate the High Performance power scheme."
+        }
     }
 
     # Validate by GUID, not by the localized display name.  The native runtime
@@ -314,11 +317,13 @@ function Get-CertificateEkuOidValues {
 
 function Get-FormalSigningCertificate {
     $store = "Cert:\$SigningStoreScope\My"
+    $selectedThumbprint = ($SigningThumbprint -replace '\s+','').ToUpperInvariant()
+    if ($selectedThumbprint -and $selectedThumbprint -notmatch '^[0-9A-F]{40}$') { throw 'SigningThumbprint must contain exactly 40 hexadecimal characters.' }
     $cert = Get-ChildItem -Path $store -ErrorAction Stop |
         Where-Object {
             (
-                $_.Subject -like "*$SigningSubjectLike*" -or
-                $_.FriendlyName -like "*$SigningSubjectLike*"
+                ($selectedThumbprint -and $_.Thumbprint -ieq $selectedThumbprint) -or
+                (-not $selectedThumbprint -and ($_.Subject -like "*$SigningSubjectLike*" -or $_.FriendlyName -like "*$SigningSubjectLike*"))
             ) -and
             $_.HasPrivateKey -and
             (Get-Date) -ge $_.NotBefore -and
@@ -331,10 +336,10 @@ function Get-FormalSigningCertificate {
         throw @"
 Formal signing certificate was not found in $store.
 
-Required subject/friendly-name:
-$SigningSubjectLike
+Required thumbprint (if provided): $selectedThumbprint
+Otherwise required subject/friendly-name: $SigningSubjectLike
 
-Create/install the existing HairSystem internal test signing certificate before starting a formal session.
+Use an existing authorized code-signing certificate in the selected store. A valid signature alone does not grant execution permission.
 Do not disable Windows App Control / Code Integrity.
 "@
     }
@@ -666,11 +671,19 @@ function Invoke-StaticContractChecks {
     $signing = Assert-FormalSigningReady
     & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo
     $native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+    # A different existing valid signer is never silently overwritten. For an
+    # explicit authorized signer, rebuild the native project from pinned sources.
+    if ($SigningThumbprint) {
+        $existingSignature = Get-AuthenticodeSignature -LiteralPath $native
+        if ($existingSignature.Status -eq 'Valid' -and $null -ne $existingSignature.SignerCertificate -and $existingSignature.SignerCertificate.Thumbprint -ine $signing.Certificate.Thumbprint) {
+            Invoke-NativeChecked -FilePath (Get-MSBuildPath) -Arguments @((Join-Path $Repo 'HairSystemExperiment.vcxproj'),'/m','/t:Rebuild','/p:Configuration=Release','/p:Platform=x64') -Label 'Fresh native build for explicitly selected signer' -TimeoutSeconds 1800
+        }
+    }
     $signLogs = Join-Path (Join-Path $OutputRoot 'process_logs') ('prepare_native_sign_'+[guid]::NewGuid().ToString('N'))
     Invoke-NativeChecked -FilePath 'powershell.exe' -Arguments @('-NoProfile','-NonInteractive','-File',$signing.SignScript,'-BuildRoot',(Split-Path -Parent $native),'-Thumbprint',$signing.Certificate.Thumbprint,'-StoreScope',$SigningStoreScope,'-EvidenceRoot',$signLogs) -Label 'Sign native preparation tool' -TimeoutSeconds 900
     $signature = Get-AuthenticodeSignature -LiteralPath $native
     if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine $signing.Certificate.Thumbprint) { throw 'Native preparation signature mismatch.' }
-    & (Join-Path $Repo 'tools\final_stage\Test-NativePreparationContracts.ps1') -Repo $Repo -NoBuild
+    & (Join-Path $Repo 'tools\final_stage\Test-NativePreparationContracts.ps1') -Repo $Repo -NoBuild -EvidenceRoot (Join-Path $signLogs 'contract_tests')
     & (Join-Path $Repo 'tools\final_stage\Test-NativeOnlyContracts.ps1') -Repo $Repo
     $preflightPath = Join-Path (Join-Path $OutputRoot 'process_logs') ('strict_preflight_'+[guid]::NewGuid().ToString('N')+'.json')
     Invoke-NativeChecked -FilePath $native -Arguments @('--preflight',$Repo,$preflightPath,'required','clean') -Label 'Strict native source and shader preflight' -TimeoutSeconds 900

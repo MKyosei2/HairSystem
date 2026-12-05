@@ -237,12 +237,11 @@ function Get-NvidiaQueryRows {
 function Assert-FormalHost {
     Write-Section -Title "FORMAL 70.32 HOST PREFLIGHT"
 
-    Invoke-NativeChecked `
-        -FilePath "powercfg.exe" `
-        -Arguments @("/S", "SCHEME_MIN") `
-        -Label "Activate High Performance power scheme"
-
     $powerGuid = Get-ActivePowerSchemeGuid
+    if ($powerGuid -ne $ExpectedPowerSchemeGuid) {
+        Invoke-NativeChecked -FilePath "powercfg.exe" -Arguments @("/S", "SCHEME_MIN") -Label "Activate High Performance power scheme"
+        $powerGuid = Get-ActivePowerSchemeGuid
+    }
     if ($powerGuid -ne $ExpectedPowerSchemeGuid) {
         throw "High Performance GUID mismatch. Expected=$ExpectedPowerSchemeGuid Observed=$powerGuid"
     }
@@ -359,13 +358,15 @@ function Invoke-FormalStage {
     }
 
     Write-Section -Title "FORMAL 70.32 STAGE: $Stage"
-    Invoke-NativeChecked -FilePath $PowerShellExe -Label ("Formal stage " + $Stage) -Arguments @(
+    $stageArguments = @(
         "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
         "-File", $StageRunner, "-Stage", $Stage, "-Repo", $Repo,
         "-OutputRoot", $OutputRoot, "-SessionId", $SessionId, "-Operator", $Operator,
         "-Seeds", $Seeds, "-Repetitions", $Repetitions,
         "-SigningSubjectLike", $SigningSubjectLike, "-SigningStoreScope", $SigningStoreScope
     )
+    if ($SigningThumbprint) { $stageArguments += @('-SigningThumbprint',$SigningThumbprint) }
+    Invoke-NativeChecked -FilePath $PowerShellExe -Label ("Formal stage " + $Stage) -Arguments $stageArguments
 
     $session = Read-JsonFile -Path (Join-Path $SessionDirectory "formal_session.json")
     if ($Stage -ne "Qualification" -and @($session.completedStages) -notcontains $Stage) {
@@ -531,6 +532,7 @@ function Assert-FinalEvidence {
 function Assert-PreparedReadiness {
     $sessionPath = Join-Path $SessionDirectory "formal_session.json"
     $session = Read-JsonFile -Path $sessionPath
+    if ($SigningThumbprint -and [string]$session.viewerSignatureThumbprint -ine $SigningThumbprint) { throw 'Prepared session signer differs from the requested signer.' }
     if ([string]$session.formalCommit -ne $ExpectedCommit -or
         [string]$session.formalRevision -ne $FormalRevision -or
         [string]$session.sessionId -ne $SessionId -or
@@ -596,6 +598,10 @@ function Assert-PreparedReadiness {
 }
 
 Assert-PowerShell51
+if ($SigningThumbprint) {
+    $SigningThumbprint = ($SigningThumbprint -replace '\s+','').ToUpperInvariant()
+    if ($SigningThumbprint -notmatch '^[0-9A-F]{40}$') { throw 'SigningThumbprint must contain exactly 40 hexadecimal characters.' }
+}
 if ($ResumePostprocessing -and ($PrepareOnly -or $ResumePrepared -or $ResumeInterruptedStage -or $RetryQualification -or $ValidateOnly -or $SyncMain -or [string]::IsNullOrWhiteSpace($SessionId))) { throw 'ResumePostprocessing requires the existing SessionId and exact commit; no other run mode.' }
 if (($PrepareOnly -and $ResumePrepared) -or ($ValidateOnly -and ($PrepareOnly -or $ResumePrepared))) {
     throw "ValidateOnly, PrepareOnly and ResumePrepared are mutually exclusive."
@@ -616,19 +622,9 @@ Assert-ScriptParses -Path $StageRunner
 
 if ($ValidateOnly) {
     Write-Section -Title "FORMAL 70.32 VALIDATE-ONLY"
-    & $PowerShellExe `
-        -NoProfile `
-        -ExecutionPolicy Bypass `
-        -File $StageRunner `
-        -Stage Asset `
-        -Repo $Repo `
-        -OutputRoot $OutputRoot `
-        -Operator $Operator `
-        -Seeds $Seeds `
-        -Repetitions $Repetitions `
-        -SigningSubjectLike $SigningSubjectLike `
-        -SigningStoreScope $SigningStoreScope `
-        -ValidateTransformOnly
+    $validateArguments = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$StageRunner,'-Stage','Asset','-Repo',$Repo,'-OutputRoot',$OutputRoot,'-Operator',$Operator,'-Seeds',$Seeds,'-Repetitions',$Repetitions,'-SigningSubjectLike',$SigningSubjectLike,'-SigningStoreScope',$SigningStoreScope,'-ValidateTransformOnly')
+    if ($SigningThumbprint) { $validateArguments += @('-SigningThumbprint',$SigningThumbprint) }
+    & $PowerShellExe @validateArguments
     if ($LASTEXITCODE -ne 0) {
         throw "Formal 70.32 runtime transformation validation failed. ExitCode=$LASTEXITCODE"
     }

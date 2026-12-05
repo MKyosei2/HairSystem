@@ -62,6 +62,15 @@ try {
     }
 
     foreach ($file in $files) {
+        $existing = Get-AuthenticodeSignature -LiteralPath $file.FullName
+        if ($existing.Status -eq 'Valid') {
+            Write-Host "Preserving existing valid signature: $($file.FullName)"
+            continue
+        }
+        if ($existing.Status -ne 'NotSigned') {
+            Write-Warning "Existing signature is not valid; optional auto-sign will not replace it: $($file.FullName)"
+            continue
+        }
         Write-Host "Auto-signing $($file.FullName)" -ForegroundColor Cyan
         $signArgs = @('sign','/fd','SHA256','/sha1',$cert.Thumbprint,'/s','My')
         if ($StoreScope -eq 'LocalMachine') { $signArgs += '/sm' }

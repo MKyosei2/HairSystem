@@ -259,8 +259,8 @@ function Wait-HairSystemPostSignExecutionReadiness {
             $nativeCode = Get-NativeErrorCode -Exception $_.Exception
             $message = $_.Exception.Message
 
-            if ($nativeCode -eq 4551 -or $message -match '4551') {
-                throw "Windows App Control / Code Integrity explicitly blocked the signed HairSystem.exe (WinError 4551). No retry/bypass is permitted. Original=$message"
+            if ($nativeCode -in @(4551,1260) -or $message -match '(?i)4551|application control policy|blocked by (?:group )?policy|code integrity') {
+                throw "Windows App Control / Code Integrity explicitly blocked the signed HairSystem.exe (WinError $nativeCode). No retry/bypass is permitted. Original=$message"
             }
 
             $transientAccessDenied = (
@@ -326,9 +326,11 @@ foreach ($file in $files) {
     if (
         $existing.Status -eq 'Valid' -and
         $null -ne $existing.SignerCertificate -and
-        ([string]$existing.SignerCertificate.Thumbprint).ToUpperInvariant() -ne
-            ([string]$cert.Thumbprint).ToUpperInvariant()
+        $existing.SignerCertificate.Thumbprint
     ) {
+        if ($file.Name -in @('HairSystem.exe','HairSystemExperiment.exe') -and $existing.SignerCertificate.Thumbprint -ine $cert.Thumbprint) {
+            throw "Existing valid application signature differs from selected signer. Use a fresh build with the authorized certificate: $($file.FullName)"
+        }
         Write-Host "Preserving existing valid signature: $($file.FullName)" -ForegroundColor DarkCyan
         continue
     }
@@ -410,6 +412,14 @@ if (-not $WhatIf) {
             -RetryWindowSeconds 90 `
             -RetryDelaySeconds 5 `
             -AttemptTimeoutSeconds 30
+    }
+    foreach ($experiment in @($files | Where-Object { $_.Name -ieq 'HairSystemExperiment.exe' })) {
+        $signingPhase = 'POST_SIGN_NATIVE_EXECUTION_PROBE'
+        [void](Assert-SignatureValid -Path $experiment.FullName -ExpectedThumbprint $cert.Thumbprint)
+        $hash = (Get-FileHash -LiteralPath $experiment.FullName -Algorithm SHA256).Hash
+        [void](Invoke-HairSystemNativeProcess -FilePath $experiment.FullName -Arguments @('--self-test') -Label 'Signed native experiment execution admission' -EvidenceRoot $EvidenceRoot -WorkingDirectory $experiment.DirectoryName -TimeoutSeconds 300)
+        [void](Assert-SignatureValid -Path $experiment.FullName -ExpectedThumbprint $cert.Thumbprint)
+        if ((Get-FileHash -LiteralPath $experiment.FullName -Algorithm SHA256).Hash -ine $hash) { throw 'Native experiment changed during execution admission.' }
     }
 }
 

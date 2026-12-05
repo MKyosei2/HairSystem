@@ -24,6 +24,7 @@ param(
     [string]$SigningSubjectLike = "HairSystem Internal Test Signing",
     [ValidateSet("CurrentUser","LocalMachine")]
     [string]$SigningStoreScope = "CurrentUser",
+    [string]$SigningThumbprint = "",
     [switch]$ValidateTransformOnly
 )
 
@@ -94,6 +95,7 @@ $forward = @{
     Repetitions = $Repetitions
     SigningSubjectLike = $SigningSubjectLike
     SigningStoreScope = $SigningStoreScope
+    SigningThumbprint = $SigningThumbprint
 }
 if ($ValidateTransformOnly) {
     $forward["ValidateTransformOnly"] = $true
