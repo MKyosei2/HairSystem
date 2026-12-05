@@ -72,6 +72,8 @@
     <ClCompile Include="tools\final_stage\native\AssetBinding.cpp" />
     <ClCompile Include="tools\final_stage\native\NoveltySourceContracts.cpp" />
     <ClCompile Include="tools\final_stage\native\LocalDebugReport.cpp" />
+    <ClCompile Include="tools\final_stage\native\NativeSqlite.cpp" />
+    <ClCompile Include="tools\final_stage\native\NativeWorkbook.cpp" />
     <ClCompile Include="tools\final_stage\native\ShaderSafetyContracts.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
