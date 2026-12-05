@@ -602,9 +602,23 @@ def _resolve_bundle_member(manifest_path: Path, value: Any) -> tuple[Path | None
     return resolved, None
 
 
+def _native_json(command, operation, payload):
+    exe = Path(__file__).resolve().parents[2] / "bin/Release/HairSystemExperiment/HairSystemExperiment.exe"
+    if not exe.is_file():
+        raise ValueError("Build HairSystemExperiment.vcxproj Release x64 before native analysis")
+    with tempfile.TemporaryDirectory() as temp:
+        inp = Path(temp) / "input.json"
+        inp.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        try:
+            cp = subprocess.run([str(exe), command, operation, str(inp)], capture_output=True, text=True, encoding="utf-8", timeout=3600)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(str(exc)) from exc
+        if cp.returncode:
+            raise ValueError(cp.stderr.strip() or "Native analysis failed")
+        return json.loads(cp.stdout)
+
+
 def exploratory_native(operation, payload):
-    # Lazy import avoids a circular dependency during legacy runner startup.
-    from hairgpu_final_evidence import _native_json
     return _native_json("--exploratory-asset", operation, payload)
 
 
