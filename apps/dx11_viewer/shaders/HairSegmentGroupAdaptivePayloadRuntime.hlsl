@@ -1541,16 +1541,37 @@ void N01ScanLocalCS(
     }
 }
 
-[numthreads(1, 1, 1)]
-void N01ScanBlocksCS(uint3 dispatchThreadId : SV_DispatchThreadID)
+[numthreads(256, 1, 1)]
+void N01ScanBlocksCS(uint lane : SV_GroupIndex)
 {
-    uint4 running = uint4(0u, 0u, 0u, 0u);
-    [loop]
-    for (uint block = 0u; block < gScanBlockCount; ++block)
+    // Each lane owns a contiguous tile. Scan tile totals, then emit
+    // exclusive offsets within each tile. Integer ordering is identical
+    // to the serial scan, including a short final tile.
+    const uint tileSize = (gScanBlockCount + 255u) / 256u;
+    const uint begin = lane * tileSize;
+    const uint end = min(begin + tileSize, gScanBlockCount);
+    uint4 subtotal = 0u;
+    for (uint block = begin; block < end; ++block)
+        subtotal += N01BlockCounts[block];
+    N01ScanValues[lane] = subtotal;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll]
+    for (uint offset = 1u; offset < 256u; offset <<= 1u)
+    {
+        uint4 addValue = 0u;
+        if (lane >= offset) addValue = N01ScanValues[lane - offset];
+        GroupMemoryBarrierWithGroupSync();
+        N01ScanValues[lane] += addValue;
+        GroupMemoryBarrierWithGroupSync();
+    }
+    uint4 running = N01ScanValues[lane] - subtotal;
+    for (uint block = begin; block < end; ++block)
     {
         N01BlockOffsets[block] = running;
         running += N01BlockCounts[block];
     }
+    if (lane != 255u) return;
+    running = N01ScanValues[255u];
 
     if (gPassKind == 0u)
     {
@@ -1665,6 +1686,7 @@ void N01BuildSleepingIdentityListCS(uint3 dispatchThreadId : SV_DispatchThreadID
 StructuredBuffer<uint> N01DynamicListIn : register(t0);
 StructuredBuffer<uint> N01StaticListIn : register(t1);
 StructuredBuffer<uint> N01RepairListIn : register(t2);
+StructuredBuffer<float4> N01GuideRootFrames : register(t3);
 StructuredBuffer<float4> N01RestPositions : register(t4);
 StructuredBuffer<float4> N01RestScalp : register(t5);
 StructuredBuffer<float4> N01CurrentScalp : register(t6);
@@ -1697,28 +1719,11 @@ void N01GetRootFrame(
     out float3 bitangent,
     out float3 normal)
 {
-    const RootBindingData binding = N01RootBindings[strandIndex];
-    const TriangleData triIndices =
-        N01ScalpTriangles[binding.triangleIndex];
-
-    const float3 a =
-        previousFrame
-        ? N01PreviousScalp[triIndices.a].xyz
-        : N01CurrentScalp[triIndices.a].xyz;
-    const float3 b =
-        previousFrame
-        ? N01PreviousScalp[triIndices.b].xyz
-        : N01CurrentScalp[triIndices.b].xyz;
-    const float3 c =
-        previousFrame
-        ? N01PreviousScalp[triIndices.c].xyz
-        : N01CurrentScalp[triIndices.c].xyz;
-
-    root =
-        a * binding.barycentric.x +
-        b * binding.barycentric.y +
-        c * binding.barycentric.z;
-    N01BuildFrame(a, b, c, tangent, bitangent, normal);
+    const uint base = strandIndex * 8u + (previousFrame ? 4u : 0u);
+    root = N01GuideRootFrames[base].xyz;
+    tangent = N01GuideRootFrames[base + 1u].xyz;
+    bitangent = N01GuideRootFrames[base + 2u].xyz;
+    normal = N01GuideRootFrames[base + 3u].xyz;
 }
 
 [numthreads(64, 1, 1)]
@@ -5338,3 +5343,36 @@ void N01InjectDesignScenarioCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 }
 
 #endif // mode 12
+
+
+#if N01_BINDING_MODE == 13
+StructuredBuffer<float4> N01FrameCurrentScalp : register(t0);
+StructuredBuffer<float4> N01FramePreviousScalp : register(t1);
+StructuredBuffer<TriangleData> N01FrameTriangles : register(t2);
+StructuredBuffer<RootBindingData> N01FrameBindings : register(t3);
+RWStructuredBuffer<float4> N01FrameOut : register(u0);
+
+[numthreads(64, 1, 1)]
+void N01BuildRootFramesCS(uint3 id : SV_DispatchThreadID)
+{
+    const uint guide = id.x;
+    if (guide >= gGuideCount) return;
+    const RootBindingData binding = N01FrameBindings[guide];
+    const TriangleData tri = N01FrameTriangles[binding.triangleIndex];
+    [unroll]
+    for (uint previous = 0u; previous < 2u; ++previous)
+    {
+        const float3 a = previous != 0u ? N01FramePreviousScalp[tri.a].xyz : N01FrameCurrentScalp[tri.a].xyz;
+        const float3 b = previous != 0u ? N01FramePreviousScalp[tri.b].xyz : N01FrameCurrentScalp[tri.b].xyz;
+        const float3 c = previous != 0u ? N01FramePreviousScalp[tri.c].xyz : N01FrameCurrentScalp[tri.c].xyz;
+        float3 tangent, bitangent, normal;
+        N01BuildFrame(a, b, c, tangent, bitangent, normal);
+        const float3 root = a * binding.barycentric.x + b * binding.barycentric.y + c * binding.barycentric.z;
+        const uint base = guide * 8u + previous * 4u;
+        N01FrameOut[base] = float4(root, 1.0f);
+        N01FrameOut[base + 1u] = float4(tangent, 0.0f);
+        N01FrameOut[base + 2u] = float4(bitangent, 0.0f);
+        N01FrameOut[base + 3u] = float4(normal, 0.0f);
+    }
+}
+#endif // mode 13

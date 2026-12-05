@@ -57,6 +57,17 @@ class SSCorrectness(unittest.TestCase):
         self.assertIn("gPassKind == 1u",reduction)
         self.assertIn("strand.pointCount == particlesPerStrand",HOST)
 
+    def test_root_frames_and_stable_parallel_scan(self):
+        root = SHADER.split("void N01BuildRootFramesCS(",1)[1]
+        self.assertIn("N01BuildFrame(a, b, c",root)
+        self.assertIn("guide * 8u + previous * 4u",root)
+        self.assertEqual(HOST.count("BuildNovelty01RootFrames();"),2)
+        self.assertIn("runtime.guideRootFrames.srv.Get()",HOST)
+        scan = section("N01ScanBlocksCS","N01ScatterListsCS")
+        self.assertIn("N01ScanValues[lane] - subtotal",scan)
+        self.assertIn("if (lane != 255u) return",scan)
+        self.assertIn("GroupMemoryBarrierWithGroupSync()",scan)
+
     def test_cache_rebuild_and_expiration(self):
         classify = section("N01DescribeClassifyCS", "N01FinalizeBlocksCS")
         guard = classify.split("const bool cacheValid =", 1)[1].split("const bool stablePreconditions", 1)[0]

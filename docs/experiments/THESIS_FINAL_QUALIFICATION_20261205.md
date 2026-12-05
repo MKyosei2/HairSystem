@@ -238,3 +238,13 @@ longer consumes its slot prematurely. On the 508000-group asset, the two
 legacy list copies would otherwise total 4064000 bytes per submitted slot;
 this is a logical transfer reduction, not measured PCIe bandwidth. The
 existing query-gated performance feedback controller is retained.
+
+## Stage 5–7: shared root frames and stable parallel scan
+
+A new root-frame pass stores current/previous root bases once per Guide,
+using the same triangle, barycentric and basis equations as the prior mode-2
+per-group evaluation. Both partial and baseline rebase paths refresh it.
+The block-total scan now uses 256 lanes with contiguous tiles and an integer
+prefix over tile totals; output ranks remain stable. The preflight map is
+updated for both the preceding guide reduction and the new root-frame pass.
+These are source changes, not measured speedup or bitwise GPU parity proof.

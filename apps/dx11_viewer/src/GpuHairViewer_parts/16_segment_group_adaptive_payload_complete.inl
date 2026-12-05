@@ -610,6 +610,7 @@
         StructuredBuffer groundTruthDistanceLambdas;
         StructuredBuffer groundTruthBendLambdas;
         StructuredBuffer previousScalp;
+        StructuredBuffer guideRootFrames;
         StructuredBuffer proposalRestPositions;
 
         Microsoft::WRL::ComPtr<ID3D11Buffer> indirectArguments;
@@ -633,6 +634,7 @@
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> applyStaticCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> repairCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> updateCacheCS;
+        Microsoft::WRL::ComPtr<ID3D11ComputeShader> buildRootFramesCS;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> shadowValidateCS;
 
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> clearDynamicGuideLambdasCS;
@@ -1590,6 +1592,8 @@
             runtime->groupCount,
             runtime->zeroGroundTruthMetrics.data(),
             true);
+        runtime->guideRootFrames = CreateStructuredBuffer(sizeof(GpuParticle),
+            std::max<uint32_t>(guideCount * 8u, 8u), nullptr, true);
         runtime->previousScalp = CreateStructuredBuffer(
             sizeof(GpuParticle),
             static_cast<UINT>(runtime->previousScalpCpu.size()),
@@ -1715,7 +1719,7 @@
             runtime->migratingDynamicCores.buffer &&
             runtime->migratingStaticCores.buffer &&
             runtime->groundTruthMetrics.buffer &&
-            runtime->previousScalp.buffer &&
+            runtime->previousScalp.buffer && runtime->guideRootFrames.buffer &&
             runtime->indirectArguments &&
             runtime->indirectArgumentsUav &&
             (!runtime->formalGroundTruthEnabled ||
@@ -1771,6 +1775,7 @@
         shaderReady &= load("N01ApplyStaticCS", 2u, runtime->applyStaticCS);
         shaderReady &= load("N01RepairCS", 2u, runtime->repairCS);
         shaderReady &= load("N01UpdateCacheCS", 2u, runtime->updateCacheCS);
+        shaderReady &= load("N01BuildRootFramesCS", 13u, runtime->buildRootFramesCS);
         shaderReady &= load("N01ShadowValidateCS", 2u, runtime->shadowValidateCS);
         shaderReady &= load("N01ClearDynamicGuideLambdasCS", 3u, runtime->clearDynamicGuideLambdasCS);
         shaderReady &= load("N01IntegrateDynamicGuidesCS", 3u, runtime->integrateDynamicGuidesCS);
@@ -2907,6 +2912,25 @@
         }
     }
 
+    void GpuHairViewer::BuildNovelty01RootFrames()
+    {
+        const auto ptr = N01FindRuntime(this);
+        if (!ptr || !ptr->ready) return;
+        auto& runtime = *ptr;
+        N01UnbindCompute(m_context.Get());
+        m_context->UpdateSubresource(runtime.constantBuffer.Get(), 0u, nullptr, &runtime.constants, 0u, 0u);
+        ID3D11Buffer* cb = runtime.constantBuffer.Get();
+        ID3D11ShaderResourceView* srvs[4] = {m_scalpPositions.srv.Get(),
+            runtime.previousScalp.srv.Get(), m_scalpTrianglesBuffer.srv.Get(), m_rootBindingsBuffer.srv.Get()};
+        ID3D11UnorderedAccessView* uavs[1] = {runtime.guideRootFrames.uav.Get()};
+        m_context->CSSetConstantBuffers(0u, 1u, &cb);
+        m_context->CSSetShaderResources(0u, 4u, srvs);
+        m_context->CSSetUnorderedAccessViews(0u, 1u, uavs, nullptr);
+        m_context->CSSetShader(runtime.buildRootFramesCS.Get(), nullptr, 0u);
+        m_context->Dispatch(N01DispatchGroups(m_asset.guideStrandCount, 64u), 1u, 1u);
+        N01UnbindCompute(m_context.Get());
+    }
+
     void GpuHairViewer::RefreshNovelty01BaselineHistory()
     {
         const auto runtimePointer = N01FindRuntime(this);
@@ -2917,6 +2941,7 @@
         constants.solverPhase = runtime.lastBaselineRebaseFrame != 0xffffffffu &&
             runtime.lastBaselineRebaseFrame + 1u == m_globalFrameIndex ? 1u : 0u;
         constants.payloadGeneration = runtime.payloadReadIndex;
+        BuildNovelty01RootFrames();
         N01UnbindCompute(m_context.Get());
         if (constants.solverPhase == 0u)
         {
@@ -2930,6 +2955,7 @@
         ID3D11Buffer* cb = runtime.constantBuffer.Get();
         m_context->CSSetConstantBuffers(0u, 1u, &cb);
         ID3D11ShaderResourceView* srvs[12] = {};
+        srvs[3] = runtime.guideRootFrames.srv.Get();
         srvs[4] = runtime.usesResampledRestPositions ? runtime.proposalRestPositions.srv.Get() : m_restPositions.srv.Get();
         srvs[5] = m_scalpPositions.srv.Get();
         srvs[6] = m_scalpPositions.srv.Get();
@@ -3278,6 +3304,7 @@
         ExecuteNovelty01B4MigrationBaseline();
         ExecuteNovelty01BuildIndirectArguments();
 
+        BuildNovelty01RootFrames();
         const uint32_t nextPayloadIndex =
             runtime.payloadGeneration;
         constants.payloadGeneration = nextPayloadIndex;
@@ -3289,7 +3316,7 @@
                 runtime.dynamicList.srv.Get(),
                 runtime.staticList.srv.Get(),
                 runtime.repairList.srv.Get(),
-                nullptr,
+                runtime.guideRootFrames.srv.Get(),
                 proposalRestSrv,
                 m_scalpPositions.srv.Get(),
                 m_scalpPositions.srv.Get(),
