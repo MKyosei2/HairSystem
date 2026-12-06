@@ -10,7 +10,10 @@ function Get-FormalApprovedArtifacts {
     param([string]$Repo,[string]$ManifestPath,[string]$ManifestSha256,[string]$Commit,[string]$Tree,[string]$Revision,[string]$Signer,[string]$BuildLogPath='')
     if ($ManifestSha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Independently supplied approved manifest SHA-256 required.' }
     $manifestFile=(Resolve-Path -LiteralPath $ManifestPath -ErrorAction Stop).ProviderPath
+    $manifestItem=Get-Item -LiteralPath $manifestFile -Force
+    if (($manifestItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $manifestItem.Length -gt 16MB) { throw 'Invalid approved manifest file.' }
     $bytes=[IO.File]::ReadAllBytes($manifestFile)
+    if ($bytes.Length -gt 16MB) { throw 'Approved manifest exceeded size limit.' }
     $sha=[Security.Cryptography.SHA256]::Create()
     try { $actual=([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
     if ($actual -ine $ManifestSha256) { throw 'Approved manifest SHA-256 mismatch.' }
@@ -55,6 +58,8 @@ function Get-FormalApprovedArtifacts {
     foreach ($relative in @($viewerRel,$nativeRel)) {
         $signature=Get-AuthenticodeSignature -LiteralPath (Join-Path $root $relative)
         if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine $Signer) { throw "Approved signer mismatch or invalid signature: $relative" }
+        if ((Get-FileHash -LiteralPath (Join-Path $root $relative) -Algorithm SHA256).Hash -ine $expected[$relative]) { throw "Approved executable changed during signature verification: $relative" }
     }
+    if ((Get-FileHash -LiteralPath $manifestFile -Algorithm SHA256).Hash -ine $actual -or (Get-FileHash -LiteralPath $BuildLogPath -Algorithm SHA256).Hash -ine $manifest.buildLogSha256) { throw 'Approved provenance changed during verification.' }
     return [pscustomobject]@{manifest=$manifest;manifestSha256=$actual;manifestBytes=$bytes;buildLogPath=$BuildLogPath;viewerSha256=$expected[$viewerRel];nativeSha256=$expected[$nativeRel];signerThumbprint=$Signer.ToUpperInvariant()}
 }

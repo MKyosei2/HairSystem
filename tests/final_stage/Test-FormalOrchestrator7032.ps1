@@ -127,7 +127,17 @@ $legacy=Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Formal.ps1')
 Has $legacy '-Scenarios "S14" -SeedList "1" -RepeatCount 1'
 Has $legacy '-Scenarios "S01,S11,S14" -SeedList "1" -RepeatCount 1'
 foreach ($entry in @($legacy,$fixed)) { Has $entry "'LocalResearch'" }
-Has $legacy 'Local research native execution admission'
+Has $legacy 'ordinary native execution admission for all artifact modes.'
+Has $legacy '-NoBuild -ExpectedSha256 $admitted.sha256'
+Has $legacy '-AfterPreparationTests -ExpectedSha256 $admitted.sha256'
+Has $prepSource 'Native image changed during preparation tests.'
+$nativeOnly=Read-Source (Join-Path $tools 'Test-NativeOnlyContracts.ps1')
+Has $nativeOnly 'if(-not $AfterPreparationTests)'
+Has $nativeOnly 'Pinned preparation identity required.'
+Has $legacy 'Approved Viewer changed before execution probes.'
+Has $legacy 'Source identity changed during preparation.'
+Has $legacy '"-SignOnly", "-FirstPartyExecutable", "HairSystem.exe"'
+Has $legacy "'-SignOnly','-FirstPartyExecutable','HairSystemExperiment.exe'"
 Has $legacy 'hashRecordedAfterExecutionProbe = $true'
 Has $legacy 'LocalResearch requires a fresh unsigned Viewer.'
 Has $fixed 'Cannot change artifact mode for a prepared session.'
@@ -147,6 +157,8 @@ Lacks $assetBuild 'HairSystemExperiment.vcxproj'
 Lacks $assetBuild 'Sign native formal tool'
 Has $assetBuild '-ExpectedSha256 $preparedNative.sha256'
 Has $assetBuild '$nativeFinal.sha256'
+Has $assetBuild 'Build output cleanup incomplete:'
+Has $assetBuild '-WorkingDirectory $Repo -TimeoutSeconds 1800'
 Has $assetBuild 'Assert-FormalSigningReady -ExpectedThumbprint $Session.Value.prepareNativeSignerThumbprint'
 Has $legacy 'SIGNING_MATERIAL_READY (execution permission not certified)'
 $prepareStart=$legacy.IndexOf('switch ($Stage) {')

@@ -1,9 +1,12 @@
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$Repo)
+param([Parameter(Mandatory=$true)][string]$Repo,[switch]$AfterPreparationTests,[string]$ExpectedSha256='')
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
 $exe=Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+$testedHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+if($AfterPreparationTests -and ($ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $testedHash -ine $ExpectedSha256)){throw 'Pinned preparation identity required.'}
+if($ExpectedSha256 -and -not $AfterPreparationTests){throw 'ExpectedSha256 requires AfterPreparationTests.'}
 $git=(Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $files=@(& $git -C $Repo ls-files)
 if($LASTEXITCODE -ne 0){throw 'Cannot enumerate tracked sources.'}
@@ -19,12 +22,14 @@ foreach($script in @('FormalRecovery.ps1','FormalStorage.ps1','FormalArchive.ps1
     $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Repo ('tools/final_stage/'+$script)),[ref]$tokens,[ref]$parseErrors)
     if($parseErrors.Count){throw ($parseErrors|Out-String)}
 }
-& $exe --self-test
-if($LASTEXITCODE -ne 0){throw 'Native self-test failed.'}
-& $exe --source-contract-tests $Repo
-if($LASTEXITCODE -ne 0){throw 'Native source regression failed.'}
-& $exe --native-formal-plan-self-test $Repo
-if($LASTEXITCODE -ne 0){throw 'Formal plan regression failed.'}
+if(-not $AfterPreparationTests){
+    & $exe --self-test
+    if($LASTEXITCODE -ne 0){throw 'Native self-test failed.'}
+    & $exe --source-contract-tests $Repo
+    if($LASTEXITCODE -ne 0){throw 'Native source regression failed.'}
+    & $exe --native-formal-plan-self-test $Repo
+    if($LASTEXITCODE -ne 0){throw 'Formal plan regression failed.'}
+}
 $scenario=(1..18|ForEach-Object {'S{0:D2}' -f $_}) -join ','
 foreach($rev in @('70.30','70.31','70.32')){
     $total=0;$methods=@{B0=0;P=0}
@@ -47,4 +52,5 @@ foreach($method in @('B0','P')){
     if($method -eq 'B0' -and ($settings.enableNoNoveltyBaseline -ne $true -or $settings.enableSegmentGroupSleep -ne $false)){throw 'Baseline flags invalid'}
     if($method -eq 'P' -and ($settings.enableNoNoveltyBaseline -ne $false -or $settings.enableSegmentGroupIntegratedState -ne $true)){throw 'Proposal flags invalid'}
 }
-Write-Host 'NATIVE_ONLY_CONTRACTS_PASS'
+if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $testedHash){throw 'Native image changed during dependency and plan checks.'}
+if($AfterPreparationTests){Write-Host 'NATIVE_DEPENDENCY_AND_PLAN_CHECKS_PASS (self-tests owned by preceding preparation suite)'}else{Write-Host 'NATIVE_ONLY_CONTRACTS_PASS'}

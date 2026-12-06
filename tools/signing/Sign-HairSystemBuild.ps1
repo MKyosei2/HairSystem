@@ -9,6 +9,7 @@ param(
     [switch]$IncludePowershellScripts,
     [switch]$WhatIf,
     [switch]$SignOnly,
+    [ValidateSet('HairSystem.exe','HairSystemExperiment.exe')][string]$FirstPartyExecutable,
     [string]$EvidenceRoot = (Join-Path $env:TEMP 'HairSystemSigning')
 )
 
@@ -302,13 +303,19 @@ $cert = Resolve-Certificate `
 $signingPhase = 'FILE_DISCOVERY'
 $resolvedRoot = (Resolve-Path -LiteralPath $BuildRoot).Path
 $patterns = @('*.exe','*.dll','*.msi','*.appx','*.msix')
-$files = foreach ($pattern in $patterns) {
+$files = if ($FirstPartyExecutable) {
+    if ($IncludePowershellScripts) { throw 'FirstPartyExecutable cannot include PowerShell scripts.' }
+    $selected = Get-Item -LiteralPath (Join-Path $resolvedRoot $FirstPartyExecutable) -ErrorAction Stop
+    if ($selected.PSIsContainer -or ($selected.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid first-party signing target.' }
+    $selected
+} else { foreach ($pattern in $patterns) {
     Get-ChildItem `
         -LiteralPath $resolvedRoot `
         -Recurse `
         -File `
         -Filter $pattern `
         -ErrorAction SilentlyContinue
+}
 }
 $files = @($files | Sort-Object FullName -Unique)
 
@@ -335,6 +342,8 @@ foreach ($file in $files) {
         Write-Host "Preserving existing valid signature: $($file.FullName)" -ForegroundColor DarkCyan
         continue
     }
+
+    if ($existing.Status -ne 'NotSigned') { throw "Refusing to replace an existing invalid signature: $($file.FullName) ($($existing.Status))" }
 
     $args = @(
         'sign',

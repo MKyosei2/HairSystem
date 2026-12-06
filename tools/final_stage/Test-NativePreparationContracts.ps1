@@ -1,12 +1,15 @@
 # Local native admission checks and formal matrix regression.
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$Repo,[switch]$NoBuild,[string]$EvidenceRoot=(Join-Path $env:TEMP 'HairSystemNativePreparationContracts'))
+param([Parameter(Mandatory=$true)][string]$Repo,[switch]$NoBuild,[string]$ExpectedSha256='', [string]$EvidenceRoot=(Join-Path $env:TEMP 'HairSystemNativePreparationContracts'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
+if($ExpectedSha256 -and (-not $NoBuild -or $ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$')){throw 'Pinned native tests require NoBuild and a full SHA-256.'}
 if(-not $NoBuild){& (Join-Path $PSScriptRoot 'Build-NativeExperimentForTests.ps1') -Repo $Repo}
 $exe=Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
 if(-not [IO.File]::Exists($exe)){throw 'Native experiment executable missing.'}
+$testedHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+if($ExpectedSha256 -and $testedHash -ine $ExpectedSha256){throw 'Native image differs from the prepared identity.'}
 . (Join-Path $PSScriptRoot 'Invoke-HairSystemNativeProcess.ps1')
 [void](Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--self-test') -Label 'Native self-test' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 300)
 [void](Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--source-contract-tests',$Repo) -Label 'Native source contract' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 300)
@@ -41,4 +44,5 @@ foreach($revision in @('7030','7031','7032')){
         if($revision -eq '7032' -and ($g.normalShutdownWindowGraceSeconds -ne 2 -or $g.revision -ne 'fixed-client-window-guard-v2')){throw 'Invalid 70.32 shutdown policy.'}
     }
 }
+if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $testedHash){throw 'Native image changed during preparation tests.'}
 Write-Host 'NATIVE_PREPARATION_CONTRACTS_PASS (local native admission, not formal GPU evidence)'

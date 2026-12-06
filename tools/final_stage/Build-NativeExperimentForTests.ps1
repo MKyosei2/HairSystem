@@ -11,6 +11,7 @@ if ($VerifyOnly) {
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $ExpectedSha256) { throw 'Pre-deployed native tool hash mismatch.' }
     $sig=Get-AuthenticodeSignature -LiteralPath $exe
     if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ine $ExpectedSigner) { throw 'Pre-deployed native tool signer mismatch.' }
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $ExpectedSha256) { throw 'Pre-deployed native tool changed during signature verification.' }
     Write-Host 'PREDEPLOYED_NATIVE_VERIFIED: no build, no signing, no launch.'
     return
 }
@@ -27,7 +28,7 @@ if (-not $EvidenceRoot) { $EvidenceRoot=Join-Path $env:TEMP 'HairSystemNativeBui
 $buildLog=Join-Path $EvidenceRoot ('native_build_'+[guid]::NewGuid().ToString('N')+'.log')
 $buildArgs += @('/fl',"/flp:logfile=$buildLog;verbosity=normal;encoding=UTF-8")
 Write-Host "Native UTF-8 build log: $buildLog"
-& $msbuild @buildArgs | Out-Host
-if ($LASTEXITCODE -ne 0) { throw "Native dependency build failed: $LASTEXITCODE. Log=$buildLog" }
+. (Join-Path $Repo 'tools\final_stage\Invoke-HairSystemNativeProcess.ps1')
+[void](Invoke-HairSystemNativeProcess -FilePath $msbuild -Arguments $buildArgs -Label 'Native dependency build' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 1800)
 $exe = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
 if (-not [IO.File]::Exists($exe)) { throw 'Native dependency executable missing.' }

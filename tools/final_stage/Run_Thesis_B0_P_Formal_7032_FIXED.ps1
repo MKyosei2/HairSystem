@@ -153,7 +153,7 @@ function Invoke-NativeChecked {
         [ValidateRange(0,86400)][int]$TimeoutSeconds = 0
     )
     [void](Invoke-HairSystemNativeProcess -FilePath $FilePath -Arguments $Arguments `
-        -Label $Label -EvidenceRoot (Join-Path $OutputRoot "orchestrator_processes") -TimeoutSeconds $TimeoutSeconds)
+        -Label $Label -EvidenceRoot (Join-Path $OutputRoot "orchestrator_processes") -WorkingDirectory $Repo -TimeoutSeconds $TimeoutSeconds)
 }
 
 function Get-ActivePowerSchemeGuid {
@@ -290,8 +290,8 @@ function Assert-FormalHost {
         throw "At least 20 GiB free space is required on C:."
     }
 
-    if (@(Get-Process HairSystem -ErrorAction SilentlyContinue).Count -gt 0) {
-        throw "Close HairSystem before starting a formal or preparation session."
+    if (@(Get-Process -Name HairSystem,HairSystemExperiment -ErrorAction SilentlyContinue).Count -gt 0) {
+        throw "Close HairSystem and HairSystemExperiment before starting a formal or preparation session."
     }
 
     Write-Host "Power scheme: $powerGuid" -ForegroundColor Green

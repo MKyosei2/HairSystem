@@ -36,3 +36,5 @@ denied artifacts.
 
 All tracked scripts are parsed by the Windows CI parser check before native
 builds when CI is available. A parser pass does not imply a runtime pass.
+
+Build ownership: use ApprovedArtifact for already authorized artifacts without rebuilding or signing. LocalResearch and LocalBuild require fresh formal binaries; an IDE build receipt alone cannot certify source identity. Prepare runs the native preparation suite once, then the dependency/plan audit; Asset keeps its independent final checks. Ordinary build and formal execution remain separate.
