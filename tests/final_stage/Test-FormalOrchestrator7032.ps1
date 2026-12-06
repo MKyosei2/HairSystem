@@ -73,6 +73,12 @@ foreach ($field in @('commit','sourceTreeSha','formalRevision','configuration','
     $mock.$field=$old
     Require $rejected "Approved metadata mismatch accepted: $field"
 }
+$producer=Read-Source (Join-Path $root 'tools\signing\New-FormalSignedRelease.ps1')
+$producerTokens=$null;$producerErrors=$null
+$null=[System.Management.Automation.Language.Parser]::ParseInput($producer,[ref]$producerTokens,[ref]$producerErrors)
+Require (@($producerErrors).Count -eq 0) 'Release producer parse failure'
+foreach ($token in @('CertificateStore','ExternalSignTool','/dlib','/dmdf','/tr','/td','/p:HairGpuFormalBuild=true','/p:HairGpuStep0ProfileEnabled=false','/p:HairGpuReusePreparedExperiment=true','/p:BuildProjectReferences=false','/p:HairGpuFormalSelfTest=false','Get-FormalApprovedArtifacts','SIGNED_RELEASE_READY_FOR_OWNER_REVIEW','The current formal contract requires both EXEs to have the same signer certificate.')) { Has $producer $token }
+foreach ($token in @('New-SelfSignedCertificate','Import-Certificate','Set-ExecutionPolicy','--self-test','--native-self-test','--shader-self-test','/S SCHEME_MIN')) { Lacks $producer $token }
 $legacy=Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Formal.ps1')
 foreach ($marker in @('prepareNativeSha256','prepareNativeSignerThumbprint','Get-FormalNativeIdentity','HairSystem.vcxproj','-Repo $Repo -Rebuild','Viewer changed during post-sign execution probes.')) { Has $legacy $marker }
 $buildStart=$legacy.IndexOf('function Build-FormalRelease {')
