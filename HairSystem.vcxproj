@@ -222,7 +222,7 @@ exit /b 0</Command>
     <None Include="docs\PROJECT_ONE_PROJECT_NOTES.md" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="HairSystemExperiment.vcxproj">
+    <ProjectReference Include="HairSystemExperiment.vcxproj" Condition="'$(HairGpuReusePreparedExperiment)' != 'true'">
       <Project>{8D72AE94-672C-4FC9-9A4A-F543B78038C9}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>

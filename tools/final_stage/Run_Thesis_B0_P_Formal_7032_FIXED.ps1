@@ -242,10 +242,7 @@ function Assert-FormalHost {
     Write-Section -Title "FORMAL 70.32 HOST PREFLIGHT"
 
     $powerGuid = Get-ActivePowerSchemeGuid
-    if ($powerGuid -ne $ExpectedPowerSchemeGuid) {
-        Invoke-NativeChecked -FilePath "powercfg.exe" -Arguments @("/S", "SCHEME_MIN") -Label "Activate High Performance power scheme"
-        $powerGuid = Get-ActivePowerSchemeGuid
-    }
+    # Read-only: keep the existing required power-plan condition without changing it.
     if ($powerGuid -ne $ExpectedPowerSchemeGuid) {
         throw "High Performance GUID mismatch. Expected=$ExpectedPowerSchemeGuid Observed=$powerGuid"
     }

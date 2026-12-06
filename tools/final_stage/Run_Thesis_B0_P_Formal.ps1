@@ -132,15 +132,7 @@ function Enter-FormalHostGuard {
         throw "SetThreadExecutionState failed. Formal display/sleep guard is unavailable."
     }
 
-    # Keep the active power scheme in high-performance mode.  This does not
-    # weaken the Viewer resolution gate; it only avoids idle power transitions.
-    if ((Get-ActivePowerSchemeIdentity).Guid -ne "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c") {
-        & powercfg.exe /S SCHEME_MIN | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            throw "Could not activate the High Performance power scheme."
-        }
-    }
-
+    # Read-only power-plan validation: never change Windows settings.
     # Validate by GUID, not by the localized display name.  The native runtime
     # still records the localized name as evidence, but pass/fail of this host
     # guard is language-independent.
@@ -1083,6 +1075,9 @@ function Build-FormalRelease {
             "/p:Platform=x64",
             "/p:HairGpuStep0ProfileEnabled=false",
             "/p:HairGpuFormalBuild=true",
+            "/p:HairGpuReusePreparedExperiment=true",
+            "/p:BuildProjectReferences=false",
+            "/p:HairGpuFormalSelfTest=false",
             "/fl",
             "/flp:logfile=$log;verbosity=diagnostic"
         ) `
@@ -1315,64 +1310,6 @@ function Assert-FreeDiskSpace {
     }
 }
 
-function Enable-HairSystemCrashDumpCapture {
-    param([Parameter(Mandatory = $true)][string]$DumpFolder)
-
-    if ($env:OS -ne "Windows_NT") {
-        return $null
-    }
-    New-Item -ItemType Directory -Path $DumpFolder -Force | Out-Null
-    $key = "HKCU:\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\HairSystem.exe"
-    $existed = Test-Path -LiteralPath $key
-    $snapshot = [ordered]@{
-        Key = $key
-        Existed = $existed
-        DumpFolderPresent = $false
-        DumpFolder = $null
-        DumpTypePresent = $false
-        DumpType = $null
-        DumpCountPresent = $false
-        DumpCount = $null
-    }
-    if ($existed) {
-        $old = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
-        foreach ($name in @("DumpFolder", "DumpType", "DumpCount")) {
-            if ($null -ne $old -and $old.PSObject.Properties.Name -contains $name) {
-                $snapshot[$name + "Present"] = $true
-                $snapshot[$name] = $old.$name
-            }
-        }
-    }
-    New-Item -ItemType Directory -Path $key -Force | Out-Null
-    New-ItemProperty -LiteralPath $key -Name "DumpFolder" -Value $DumpFolder -PropertyType ExpandString -Force | Out-Null
-    New-ItemProperty -LiteralPath $key -Name "DumpType" -Value 2 -PropertyType DWord -Force | Out-Null
-    New-ItemProperty -LiteralPath $key -Name "DumpCount" -Value 1 -PropertyType DWord -Force | Out-Null
-    Write-Host "WER full crash dump capture: $DumpFolder"
-    return [PSCustomObject]$snapshot
-}
-
-function Restore-HairSystemCrashDumpCapture {
-    param($Snapshot)
-    if ($null -eq $Snapshot -or $env:OS -ne "Windows_NT") {
-        return
-    }
-    $key = [string]$Snapshot.Key
-    if (-not [bool]$Snapshot.Existed) {
-        Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue
-        return
-    }
-    foreach ($name in @("DumpFolder", "DumpType", "DumpCount")) {
-        $presentName = $name + "Present"
-        if ([bool]$Snapshot.$presentName) {
-            $type = if ($name -eq "DumpFolder") { "ExpandString" } else { "DWord" }
-            New-ItemProperty -LiteralPath $key -Name $name -Value $Snapshot.$name -PropertyType $type -Force | Out-Null
-        }
-        else {
-            Remove-ItemProperty -LiteralPath $key -Name $name -Force -ErrorAction SilentlyContinue
-        }
-    }
-}
-
 function Assert-MatrixSummaryContract {
     param(
         [Parameter(Mandatory = $true)][string]$Output,
@@ -1516,8 +1453,8 @@ function Invoke-Matrix {
     Write-Host "============================================================"
 
     $diagnosticRoot = Join-Path $OutputRoot "diagnostics\$([string]$Session.Value.sessionId)"
-    $dumpFolder = Join-Path $diagnosticRoot "crash_dumps"
-    $dumpSnapshot = Enable-HairSystemCrashDumpCapture -DumpFolder $dumpFolder
+    # Keep process stdout/stderr/exit evidence and optional application checkpoints.
+    # Do not configure Windows Error Reporting or modify the registry.
     $oldCheckpoint = $env:HAIRGPU_FORMAL_DIAGNOSTIC_CHECKPOINT_FILE
     if ($DiagnosticCheckpoints) {
         New-Item -ItemType Directory -Path $diagnosticRoot -Force | Out-Null
@@ -1549,7 +1486,6 @@ function Invoke-Matrix {
         else {
             $env:HAIRGPU_FORMAL_DIAGNOSTIC_CHECKPOINT_FILE = $oldCheckpoint
         }
-        Restore-HairSystemCrashDumpCapture -Snapshot $dumpSnapshot
         Remove-Item Env:HAIRGPU_FROZEN_ASSET_MANIFEST -ErrorAction SilentlyContinue
         Remove-Item Env:HAIRGPU_FORMAL_SESSION_ID -ErrorAction SilentlyContinue
         Remove-Item Env:HAIRGPU_FORMAL_COMMIT -ErrorAction SilentlyContinue

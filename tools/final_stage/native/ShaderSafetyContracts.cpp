@@ -80,8 +80,13 @@ void shaderSafetyContracts(const fs::path& repo){
     all(cpp,{"HAIRGPU_FORMAL_SOAK_SAMPLE_RETENTION_V1","HairGpuPerformanceSampleHistoryView","HairGpuFormalPerformanceSampleHistory","m_formalExperiment","std::min<size_t>(m_container.size(), 12000u)"});has(between(cpp,"#define m_performanceSamples","#undef m_performanceSamples"),"IsExperimentModeEnabled()");
     all(runner,{"Invoke-PreFormalQualificationSuite","Profile \"performance\"","Scenarios \"S01\"","Scenarios \"S01,S07,S13,S16,S17,S18\"","Profile \"determinism\"","Profile \"formal\"","Scenarios \"S13\"","PRE-FORMAL QUALIFICATION (NOT THESIS EVIDENCE)"});
     auto qual=at(runner,"Invoke-PreFormalQualificationSuite -Session $session");require(qual<at(runner,"Add-CompletedStage -Session $session -Name \"Asset\"",qual),"qualification ordering");
-    all(runner,{"Enable-HairSystemCrashDumpCapture","Windows Error Reporting\\LocalDumps\\HairSystem.exe","-Name \"DumpType\" -Value 2","-Name \"DumpCount\" -Value 1","Assert-MatrixSummaryContract","Assert-FormalEvidenceReadyForReport","Pre-Report evidence gate: PASS (100 total / 50 B0 / 50 P)","Assert-FreeDiskSpace"});
+    all(runner,{"Assert-MatrixSummaryContract","Assert-FormalEvidenceReadyForReport","Pre-Report evidence gate: PASS (100 total / 50 B0 / 50 P)","Assert-FreeDiskSpace"});
     all(cpp,{"1502u","1504u","1505u","1506u","1507u","1508u","1509u","1510u","1511u","1512u","1513u"});
+    // Formal execution must not edit host power or WER settings.
+    none(runner,{"Enable-HairSystemCrashDumpCapture","Restore-HairSystemCrashDumpCapture","New-ItemProperty","Remove-ItemProperty","/S SCHEME_MIN"});
+    all(runner,{"Assert-FormalHighPerformancePowerScheme","/p:HairGpuReusePreparedExperiment=true","/p:BuildProjectReferences=false","/p:HairGpuFormalSelfTest=false"});
+    auto project=read(repo/L"HairSystem.vcxproj");
+    has(project,"<ProjectReference Include=\"HairSystemExperiment.vcxproj\" Condition=\"'$(HairGpuReusePreparedExperiment)' != 'true'\">");
     std::cout<<"novelty01_performance_readback_stability: PASS\n";
 }
 }

@@ -78,6 +78,14 @@ Lacks $assetBuild 'HairSystemExperiment.vcxproj'
 Lacks $assetBuild 'Sign native formal tool'
 Has $assetBuild '-ExpectedSha256 $preparedNative.sha256'
 Has $assetBuild '$nativeFinal.sha256'
+foreach ($flag in @('/p:HairGpuReusePreparedExperiment=true','/p:BuildProjectReferences=false','/p:HairGpuFormalSelfTest=false')) { Has $assetBuild $flag }
+$project=[xml](Read-Source (Join-Path $root 'HairSystem.vcxproj'))
+$reference=$project.SelectSingleNode("//*[local-name()='ProjectReference' and @Include='HairSystemExperiment.vcxproj']")
+Require ($null -ne $reference) 'Native project reference missing'
+Require ($reference.GetAttribute('Condition') -ceq "'`$(HairGpuReusePreparedExperiment)' != 'true'") 'Native reference must be conditional'
+foreach ($token in @('Enable-HairSystemCrashDumpCapture','Restore-HairSystemCrashDumpCapture','New-ItemProperty','Remove-ItemProperty','/S SCHEME_MIN')) { Lacks $legacy $token }
+Lacks $fixed 'Activate High Performance power scheme'
+Has $fixed 'High Performance GUID mismatch.'
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('hair process '+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($temp)
 try {
