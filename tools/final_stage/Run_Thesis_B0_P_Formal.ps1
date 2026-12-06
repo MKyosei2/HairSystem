@@ -315,8 +315,9 @@ function Get-CertificateEkuOidValues {
 }
 
 function Get-FormalSigningCertificate {
+    param([string]$ExpectedThumbprint = $SigningThumbprint)
     $store = "Cert:\$SigningStoreScope\My"
-    $selectedThumbprint = ($SigningThumbprint -replace '\s+','').ToUpperInvariant()
+    $selectedThumbprint = ($ExpectedThumbprint -replace '\s+','').ToUpperInvariant()
     if ($selectedThumbprint -and $selectedThumbprint -notmatch '^[0-9A-F]{40}$') { throw 'SigningThumbprint must contain exactly 40 hexadecimal characters.' }
     $cert = Get-ChildItem -Path $store -ErrorAction Stop |
         Where-Object {
@@ -326,7 +327,8 @@ function Get-FormalSigningCertificate {
             ) -and
             $_.HasPrivateKey -and
             (Get-Date) -ge $_.NotBefore -and
-            (Get-Date) -le $_.NotAfter
+            (Get-Date) -le $_.NotAfter -and
+            @(Get-CertificateEkuOidValues -Certificate $_) -contains '1.3.6.1.5.5.7.3.3'
         } |
         Sort-Object NotAfter -Descending |
         Select-Object -First 1
@@ -352,13 +354,14 @@ Do not disable Windows App Control / Code Integrity.
 }
 
 function Assert-FormalSigningReady {
+    param([string]$ExpectedThumbprint = $SigningThumbprint)
     $signScript = Join-Path $Repo "tools\signing\Sign-HairSystemBuild.ps1"
     if (-not (Test-Path -LiteralPath $signScript -PathType Leaf)) {
         throw "Formal signing script is missing: $signScript"
     }
 
     $signtool = Get-SignToolPath
-    $cert = Get-FormalSigningCertificate
+    $cert = Get-FormalSigningCertificate -ExpectedThumbprint $ExpectedThumbprint
 
     Write-Host ""
     Write-Host "============================================================"
@@ -369,7 +372,7 @@ function Assert-FormalSigningReady {
     Write-Host "Thumbprint : $($cert.Thumbprint)"
     Write-Host "Store      : $SigningStoreScope\My"
     Write-Host "Valid until: $($cert.NotAfter.ToString('o'))"
-    Write-Host "Status     : READY"
+    Write-Host "Status     : SIGNING_MATERIAL_READY (execution permission not certified)"
     Write-Host "============================================================"
 
     return [PSCustomObject]@{
@@ -1037,7 +1040,8 @@ function Build-FormalRelease {
     }
     $signing=$null
     if ($null -eq $approved) {
-        $signing = Assert-FormalSigningReady
+        if ($SigningThumbprint -and ($SigningThumbprint -replace '\s+','') -ine $Session.Value.prepareNativeSignerThumbprint) { throw 'Requested signer differs from prepared signer.' }
+        $signing = Assert-FormalSigningReady -ExpectedThumbprint $Session.Value.prepareNativeSignerThumbprint
         if ($signing.Certificate.Thumbprint -ine $Session.Value.prepareNativeSignerThumbprint) { throw 'Signer changed after Prepare.' }
     }
     # Only rebuild the Viewer; the solution also includes the native tool.
@@ -1815,13 +1819,6 @@ switch ($Stage) {
     "Prepare" {
         $identity = Get-RepositoryIdentity
         Assert-CleanWorktree
-        if ($ArtifactMode -eq 'LocalBuild') { Assert-FormalSigningReady | Out-Null }
-        $preparedNative=$null
-        Invoke-StaticContractChecks -PreparedNative ([ref]$preparedNative)
-        if ($null -eq $preparedNative) { throw 'Missing prepared native identity.' }
-        $approved=$null
-        if ($ArtifactMode -eq 'ApprovedArtifact') { $approved=Get-CurrentApprovedArtifacts }
-
         if (-not $SessionId) {
             $SessionId = "{0}_{1}" -f (
                 Get-Date -Format "yyyyMMdd_HHmmss"
@@ -1835,6 +1832,12 @@ switch ($Stage) {
         if (Test-Path -LiteralPath $sessionDirectory) {
             throw "Session already exists. Refusing overwrite: $sessionDirectory"
         }
+        # Validate identity and execute Prepare only after checking the session path.
+        $preparedNative=$null
+        Invoke-StaticContractChecks -PreparedNative ([ref]$preparedNative)
+        if ($null -eq $preparedNative) { throw 'Missing prepared native identity.' }
+        $approved=$null
+        if ($ArtifactMode -eq 'ApprovedArtifact') { $approved=Get-CurrentApprovedArtifacts }
 
         foreach ($relative in @(
             "environment", "integrity", "logs", "smoke", "pilot",

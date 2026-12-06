@@ -147,10 +147,11 @@ function Invoke-NativeChecked {
     param(
         [Parameter(Mandatory = $true)][string]$FilePath,
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments,
-        [Parameter(Mandatory = $true)][string]$Label
+        [Parameter(Mandatory = $true)][string]$Label,
+        [ValidateRange(0,86400)][int]$TimeoutSeconds = 0
     )
     [void](Invoke-HairSystemNativeProcess -FilePath $FilePath -Arguments $Arguments `
-        -Label $Label -EvidenceRoot (Join-Path $OutputRoot "orchestrator_processes"))
+        -Label $Label -EvidenceRoot (Join-Path $OutputRoot "orchestrator_processes") -TimeoutSeconds $TimeoutSeconds)
 }
 
 function Get-ActivePowerSchemeGuid {
@@ -594,8 +595,8 @@ function Assert-PreparedReadiness {
     Assert-WindowGuardCount -ExpectedCount $guardCount -Root $qualificationRoot
     $native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
     if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -ine [string]$session.nativeFormalToolSha256) { throw 'Pinned native executable changed.' }
-    & $native --verify-native-qualification $Repo $SessionDirectory $qualificationRoot
-    if ($LASTEXITCODE -ne 0) { throw "Native qualification evidence verification failed." }
+    Invoke-NativeChecked -FilePath $native -Arguments @('--verify-native-qualification',$Repo,$SessionDirectory,$qualificationRoot) -Label 'Native qualification evidence verification' -TimeoutSeconds 900
+    if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -ine [string]$session.nativeFormalToolSha256) { throw 'Pinned native executable changed during qualification verification.' }
     $viewer = Join-Path $Repo "bin\Release\HairSystem\HairSystem.exe"
     $manifest = Join-Path $SessionDirectory "asset\frozen_asset_manifest.json"
     $profile = Join-Path $SessionDirectory "environment\hardware_profile.json"

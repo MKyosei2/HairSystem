@@ -84,6 +84,14 @@ Lacks $assetBuild 'HairSystemExperiment.vcxproj'
 Lacks $assetBuild 'Sign native formal tool'
 Has $assetBuild '-ExpectedSha256 $preparedNative.sha256'
 Has $assetBuild '$nativeFinal.sha256'
+Has $assetBuild 'Assert-FormalSigningReady -ExpectedThumbprint $Session.Value.prepareNativeSignerThumbprint'
+Has $legacy 'SIGNING_MATERIAL_READY (execution permission not certified)'
+$prepareStart=$legacy.IndexOf('switch ($Stage) {')
+$prepareCheck=$legacy.IndexOf('Session already exists. Refusing overwrite:',$prepareStart)
+$prepareBuild=$legacy.IndexOf('Invoke-StaticContractChecks -PreparedNative',$prepareStart)
+Require ($prepareStart -ge 0 -and $prepareCheck -gt $prepareStart -and $prepareBuild -gt $prepareCheck) 'Duplicate session must fail before native build'
+Has $fixed " -Label 'Native qualification evidence verification' -TimeoutSeconds 900"
+Has $fixed 'Pinned native executable changed during qualification verification.'
 foreach ($flag in @('/p:HairGpuReusePreparedExperiment=true','/p:BuildProjectReferences=false','/p:HairGpuFormalSelfTest=false')) { Has $assetBuild $flag }
 $project=[xml](Read-Source (Join-Path $root 'HairSystem.vcxproj'))
 $reference=$project.SelectSingleNode("//*[local-name()='ProjectReference' and @Include='HairSystemExperiment.vcxproj']")
