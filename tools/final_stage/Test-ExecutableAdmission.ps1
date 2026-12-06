@@ -8,12 +8,16 @@ param(
     [string]$OutputRoot=(Join-Path $env:LOCALAPPDATA 'HairSystemAdmissionDiagnostics'),
     [switch]$Build,
     [switch]$Probe,
-    [string]$HistoricalSessionDirectory=''
+    [string]$HistoricalSessionDirectory='',
+    [string]$HistoricalArchive='',
+    [string]$ExpectedHistoricalArchiveSha256='0427f5ff361740fc00c966569b7d927b0bab518760d3e236922c7f61d1b7dfe9'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
 . (Join-Path $PSScriptRoot 'Invoke-HairSystemNativeProcess.ps1')
+. (Join-Path $PSScriptRoot 'Read-HistoricalAdmissionEvidence.ps1')
+if($HistoricalArchive -and $HistoricalSessionDirectory){throw 'Specify either a historical ZIP or directory, not both.'}
 function GitText([string[]]$Arguments){
     $value=@(& git.exe -C $Repo @Arguments)
     if($LASTEXITCODE -ne 0){throw "git failed: $($Arguments -join ' ')"}
@@ -24,15 +28,6 @@ function Write-NewJson($Data,[string]$Path){
     [IO.File]::WriteAllText($Path,($Data | ConvertTo-Json -Depth 20),(New-Object Text.UTF8Encoding($false)))
 }
 function Get-Sha([string]$Path){return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()}
-function Read-OptionalJson([string]$Path){
-    if(Test-Path -LiteralPath $Path -PathType Leaf){
-        $before=Get-Sha $Path
-        $data=Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
-        if((Get-Sha $Path) -cne $before){throw "Historical file changed: $Path"}
-        return [ordered]@{path=$Path;sha256=$before;recorded=$data}
-    }
-    return $null
-}
 function Resolve-MSBuild{
     $app=Get-Command msbuild.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if($app){return $app.Source}
@@ -63,14 +58,14 @@ $history=[ordered]@{
     referenceNativeExperimentProjectPresent=$false
     referenceSignerNotIndependentlyVerified=$true
     source='Historical thesis appendix I.1 and pilot B0 S13 environment record; repository comparison'
-    historicalSession=$null;historicalSigning=$null;readError=$null
+    historicalSession=$null;historicalSigning=$null;readError=$null;comparison=$null
 }
-if($HistoricalSessionDirectory){
+if($HistoricalSessionDirectory -or $HistoricalArchive){
     try{
-        $historical=(Resolve-Path -LiteralPath $HistoricalSessionDirectory).ProviderPath
-        $history.historicalSession=Read-OptionalJson (Join-Path $historical 'formal_session.json')
-        $history.historicalSigning=Read-OptionalJson (Join-Path $historical 'integrity\formal_signing.json')
-    }catch{$history.readError=$_.Exception.Message}
+        $history.comparison=Read-HistoricalAdmissionEvidence -SessionDirectory $HistoricalSessionDirectory -Archive $HistoricalArchive -ExpectedArchiveSha256 $ExpectedHistoricalArchiveSha256
+        $history.historicalSession=$history.comparison.session
+        $history.historicalSigning=$history.comparison.signing
+    }catch{$history.readError=$_.Exception.Message;Write-Warning "Historical evidence: $($history.readError)"}
 }
 # Viewer first, but neither target depends on the other's diagnostic outcome.
 $names=switch($Target){'Viewer'{'HairSystem'} 'Experiment'{'HairSystemExperiment'} default{'HairSystem';'HairSystemExperiment'}}
@@ -80,7 +75,7 @@ foreach($name in $names){
     $path=Join-Path $Repo ("bin\$Configuration\$name\$name.exe")
     $targetRoot=Join-Path $fullRoot $name
     [void][IO.Directory]::CreateDirectory($targetRoot)
-    $row=[ordered]@{target=$selection;path=$path;buildStatus='NOT_REQUESTED';packagingStatus='NOT_CHECKED';probeStatus='NOT_REQUESTED';sha256=$null;signatureStatus=$null;signerSubject=$null;signerThumbprint=$null;nativeErrorCode=$null;failureKind=$null;processEvidence=$null;sourceIdentityVerified=$false;error=$null}
+    $row=[ordered]@{target=$selection;path=$path;buildStatus='NOT_REQUESTED';packagingStatus='NOT_CHECKED';probeStatus='NOT_REQUESTED';sha256=$null;signatureStatus=$null;signerSubject=$null;signerThumbprint=$null;historicalSignerComparison='NOT_AVAILABLE';historicalViewerHashComparison='NOT_AVAILABLE';nativeErrorCode=$null;failureKind=$null;processEvidence=$null;sourceIdentityVerified=$false;error=$null}
     try{
         if($Build){
             $row.buildStatus='FAILED'
@@ -98,6 +93,10 @@ foreach($name in $names){
         if($null -ne $signature.SignerCertificate){
             $row.signerSubject=$signature.SignerCertificate.Subject
             $row.signerThumbprint=$signature.SignerCertificate.Thumbprint
+        }
+        if($selection -eq 'Viewer' -and $null -ne $history.comparison -and $history.comparison.status -eq 'RECORDED_IDENTITIES_CONSISTENT'){
+            $row.historicalSignerComparison=if($row.signerThumbprint -and $row.signerThumbprint -ieq $history.comparison.recordedSignerThumbprint){'MATCH'}elseif($row.signerThumbprint){'DIFFERENT'}else{'CURRENT_SIGNER_ABSENT'}
+            $row.historicalViewerHashComparison=if($row.sha256 -ieq $history.comparison.recordedViewerSha256){'MATCH'}else{'DIFFERENT'}
         }
         $row.packagingStatus='FAILED'
         & (Join-Path $Repo 'tests\final_stage\Test-WindowsExecutablePackaging.ps1') -Repo $Repo -Configuration $Configuration -Target $selection

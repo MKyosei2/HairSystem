@@ -87,6 +87,14 @@ foreach($token in @('HistoricalSessionDirectory','21e206250d902912fc429c0c024dcc
 foreach($token in @('/t:Rebuild','Set-ExecutionPolicy','New-SelfSignedCertificate','Unblock-File','-ResumePrepared')){Lacks $admissionDiagnostic $token}
 $packaging=Read-Source (Join-Path $root 'tests\final_stage\Test-WindowsExecutablePackaging.ps1')
 Has $packaging "[ValidateSet('Both','Viewer','Experiment')]"
+$historicalAdmission=Read-Source (Join-Path $tools 'Read-HistoricalAdmissionEvidence.ps1')
+$historyTokens=$null;$historyErrors=$null
+$null=[System.Management.Automation.Language.Parser]::ParseInput($historicalAdmission,[ref]$historyTokens,[ref]$historyErrors)
+Require (@($historyErrors).Count -eq 0) 'Historical admission evidence parser failure'
+foreach($token in @('OpenRead','ExpectedArchiveSha256','RECORDED_IDENTITIES_CONSISTENT','signingEvidenceSha256','currentPolicyApprovalCertified=$false')){Has $historicalAdmission $token}
+foreach($token in @('ExtractToDirectory','Expand-Archive','Set-ExecutionPolicy','Import-Certificate')){Lacks $historicalAdmission $token}
+Has $admissionDiagnostic 'HistoricalArchive'
+Has $admissionDiagnostic 'historicalSignerComparison'
 $offline=Read-Source (Join-Path $tools 'Review-HistoricalFormalResults.ps1')
 $reviewTokens=$null;$reviewErrors=$null
 $null=[System.Management.Automation.Language.Parser]::ParseInput($offline,[ref]$reviewTokens,[ref]$reviewErrors)

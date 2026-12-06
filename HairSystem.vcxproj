@@ -192,9 +192,9 @@
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
   </ItemGroup>
-  <Target Name="HairGpuFormalSelfTests" AfterTargets="Build" Condition="'$(HairGpuFormalSelfTest)' == 'true'">
-    <Exec Command="&quot;$(TargetPath)&quot; --native-self-test" />
-    <Exec Command="&quot;$(TargetPath)&quot; --shader-self-test" />
+  <Target Name="HairGpuFormalSelfTests" AfterTargets="Build" DependsOnTargets="HairGpuDeployViewerShaders" Condition="'$(HairGpuFormalSelfTest)' == 'true'">
+    <Exec Command="&quot;$(TargetPath)&quot; --native-self-test" WorkingDirectory="$(TargetDir)" />
+    <Exec Command="&quot;$(TargetPath)&quot; --shader-self-test" WorkingDirectory="$(TargetDir)" />
   </Target>
   <ItemDefinitionGroup>
     <Manifest>
