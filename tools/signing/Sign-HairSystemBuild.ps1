@@ -260,7 +260,7 @@ function Wait-HairSystemPostSignExecutionReadiness {
             $nativeCode = Get-NativeErrorCode -Exception $_.Exception
             $message = $_.Exception.Message
 
-            if ($nativeCode -in @(4551,1260) -or $message -match '(?i)4551|application control policy|blocked by (?:group )?policy|code integrity') {
+            if ($nativeCode -eq 4551 -or $nativeCode -eq 1260 -or $message -match '(?i)4551|application control policy|blocked by (?:group )?policy|code integrity') {
                 throw "Windows App Control / Code Integrity explicitly blocked the signed HairSystem.exe (WinError $nativeCode). No retry/bypass is permitted. Original=$message"
             }
 
