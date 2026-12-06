@@ -82,13 +82,13 @@ void sourceContractTests(const fs::path& repo){
     for(auto m:{"m_performanceSamples.size() < static_cast<size_t>(localDebugCaptureFrames)","m_performanceSamples.size() >= static_cast<size_t>(localDebugCaptureFrames)","!localDebugCaptureEnabled &&\n                    !IsExperimentModeEnabled()","m_performanceSamples.erase(m_performanceSamples.begin(), m_performanceSamples.begin() + static_cast<std::ptrdiff_t>(m_performanceSamples.size() - 12000));"})lacks(init,m);
     std::cout<<"local_debug_capture_vector: PASS\n";
     // test_v9_deployment_proof_contract.py
-    auto app=load(src/L"AppMain.cpp"),shader=load(repo/L"apps/dx11_viewer/shaders/HairStrandInstanced.hlsl"),project=load(repo/L"HairSystem.vcxproj"),force=load(repo/L"tools/final_stage/FORCE_APPLY_V9_AND_LAUNCH.bat");
+    auto app=load(src/L"AppMain.cpp"),shader=load(repo/L"apps/dx11_viewer/shaders/HairStrandInstanced.hlsl"),project=load(repo/L"HairSystem.vcxproj");
     has(app,"HAIRGPU_BUILD_V9_20260724_FORCE_APPLIED");has(capture,"[HAIRGPU V11 PRESENTATION-STABLE]");
     need(shader.find("// HAIRGPU_STRAND_RIBBON_VISIBILITY_V19_WEIGHTED_OIT_ROOT_COVERAGE")==shader.find_first_not_of(" \t\n\r"),"shader identity");
     has(startup,"sample_hybrid_cache_v6_layout_g");for(unsigned i=1;i<=5;++i)has(startup,"name.rfind(L\"sample_hybrid_cache_v"+std::to_string(i)+"\"");
     has(startup,"cachedTopologyReport.valid");has(init,"HAIRGPU_RUNTIME_IDENTITY_V9.txt");
     lacks(project,"--local-capture-autocommit");has(project,"<LocalDebuggerWorkingDirectory>$(OutDir)</LocalDebuggerWorkingDirectory>");
-    for(auto m:{"/p:Configuration=Release","HAIRGPU_BUILD_V9_20260724_FORCE_APPLIED","HAIRGPU_RUNTIME_IDENTITY_V9.txt","bin\\Release\\HairSystem\\HairSystem.exe"})has(force,m);
+    // The retired force-rebuild batch is no longer an executable entry point.
     std::cout<<"v9_deployment_proof: PASS\n";
     // test_novelty01_d3d11_binding_counts.py
     bindingCounts(runtime,load(repo/L"apps/dx11_viewer/shaders/HairSegmentGroupAdaptivePayloadRuntime.hlsl"));

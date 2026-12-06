@@ -41,7 +41,6 @@ jobs:
         shell: powershell
         run: |
           $targets = @(
-            'tools/final_stage/Run_Thesis_B0_P_Formal_7032_All.ps1',
             'tools/final_stage/Run_Thesis_B0_P_Formal_7031.ps1',
             'tools/final_stage/Run_Thesis_B0_P_Formal_7032.ps1',
             'tools/final_stage/Run_Thesis_B0_P_Formal_7032_FIXED.ps1'
@@ -60,18 +59,6 @@ jobs:
             }
           }
           Write-Host '70.32 PowerShell 5.1 parser check: PASS'
-
-      - name: 70.32 validate-only runtime path
-        shell: powershell
-        run: |
-          & powershell.exe `
-            -NoProfile `
-            -ExecutionPolicy Bypass `
-            -File tools\final_stage\Run_Thesis_B0_P_Formal_7032_All.ps1 `
-            -Repo $PWD.Path `
-            -OutputRoot (Join-Path $env:RUNNER_TEMP 'HairSystem7032Validation') `
-            -ValidateOnly
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Actual FIXED runner validation
         shell: powershell

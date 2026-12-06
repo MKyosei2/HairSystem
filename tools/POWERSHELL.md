@@ -8,7 +8,6 @@ signing. Do not execute every script in order.
 | Role | Script(s) |
 | --- | --- |
 | Formal preparation and execution | final_stage/Run_Thesis_B0_P_Formal_7032_FIXED.ps1 |
-| Retired public compatibility entry (validation only) | final_stage/Run_Thesis_B0_P_Formal_7032_All.ps1 |
 | Internal stage implementation | final_stage/Run_Thesis_B0_P_Formal.ps1, Run_Thesis_B0_P_Formal_7030.ps1, Run_Thesis_B0_P_Formal_7031.ps1, Run_Thesis_B0_P_Formal_7032.ps1 |
 | Native development only | final_stage/Run_Thesis_B0_P_Native.ps1, Invoke-NativeMigrationEntry.ps1 |
 | Native build and process helpers | final_stage/Build-NativeExperimentForTests.ps1, Resolve-HairSystemMSBuild.ps1, Invoke-HairSystemNativeProcess.ps1 |
@@ -22,6 +21,12 @@ signing. Do not execute every script in order.
 | Signing (authorized release owner only; local test certificates are not OS approval) | signing/New-FormalSignedRelease.ps1, Sign-HairSystemBuild.ps1, Sign-BuildOutputIfPossible.ps1, Create-HairSystemTestBundle.ps1, Create-InternalTestCodeSigningCert.ps1, Install-InternalTestCodeSigningCert.ps1 |
 
 ## Minimal preparation
+
+The obsolete V8/V9 repair launchers, redundant safe-suite batch and retired
+7032_All entry have been removed. Their previous versions remain in Git
+history. Use the FIXED runner for formal work and the listed diagnostic
+scripts for independent diagnostics. Do not delete generated artifacts to
+resolve an OS execution denial.
 
 After synchronizing clean main and establishing actual permission to
 run the local research executables, invoke the FIXED runner once with

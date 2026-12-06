@@ -27,7 +27,7 @@ jobs:
           if(Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue){throw 'Unexpected interpreter in isolated PATH'}
           $evidence=Join-Path $env:RUNNER_TEMP 'hairsystem-native-preparation'
           & .\tools\final_stage\Test-NativePreparationContracts.ps1 -Repo "$PWD" -NoBuild -EvidenceRoot $evidence
-          foreach($script in @('Run_Thesis_B0_P_Native.ps1','Invoke-NativeMigrationEntry.ps1','Run_Thesis_B0_P_Formal_7032_FIXED.ps1','Run_Thesis_B0_P_Formal_7032_All.ps1')){
+          foreach($script in @('Run_Thesis_B0_P_Native.ps1','Invoke-NativeMigrationEntry.ps1','Run_Thesis_B0_P_Formal_7032_FIXED.ps1')){
             $tokens=$null;$errors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD ('tools\final_stage\'+$script)),[ref]$tokens,[ref]$errors)
             if(@($errors).Count){throw "PowerShell parser failure: $script"}

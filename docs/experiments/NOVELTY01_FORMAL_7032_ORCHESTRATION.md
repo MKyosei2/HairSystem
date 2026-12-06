@@ -2,8 +2,8 @@
 
 The supported public formal entry point is
 `tools/final_stage/Run_Thesis_B0_P_Formal_7032_FIXED.ps1`.
-The former 7032_All runner used formal revision 70.31 and is retired.
-It refuses measurement and delegates validation only; its original implementation remains in Git history.
+The former 7032_All runner has been removed. Its implementation remains in
+Git history. Use the FIXED runner for both validation and preparation.
 
 ## Preparation only
 

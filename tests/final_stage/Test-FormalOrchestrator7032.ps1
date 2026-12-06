@@ -9,11 +9,9 @@ function Read-Source([string]$p) { [IO.File]::ReadAllText($p,[Text.Encoding]::UT
 function Require([bool]$condition,[string]$message) { if (-not $condition) { throw $message } }
 function Has([string]$source,[string]$token) { Require ($source.Contains($token)) ("Missing contract: " + $token) }
 function Lacks([string]$source,[string]$token) { Require (-not $source.Contains($token)) ("Forbidden contract: " + $token) }
-$source = Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Formal_7032_All.ps1')
+Require (-not (Test-Path -LiteralPath (Join-Path $tools 'Run_Thesis_B0_P_Formal_7032_All.ps1'))) 'Retired public entry must remain removed'
 $fixed = Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Formal_7032_FIXED.ps1')
 $doc = Read-Source (Join-Path $root 'docs\experiments\NOVELTY01_FORMAL_7032_ORCHESTRATION.md')
-foreach ($token in @('RETIRED_ENTRY_POINT','Run_Thesis_B0_P_Formal_7032_FIXED.ps1','if (-not $ValidateOnly -or $NativeDevelopment)','ValidateOnly = $true')) { Has $source $token }
-foreach ($token in @('Invoke-FormalStage','ExecutionPolicy','powercfg.exe','-ResumePrepared')) { Lacks $source $token }
 Has $doc 'formal revision 70.32'
 foreach ($token in @('$FormalRevision = "70.32"','Run_Thesis_B0_P_Formal_7032.ps1','8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c','Get-ActivePowerSchemeGuid','powerPlanGuid','formal_window_guard_7032.json','fixed-client-window-guard-v2','viewerExit92RemainsFatal','FORMAL_COMPLETE_VALID','FinalGate did not PASS','Get-FileHash -LiteralPath $archivePath -Algorithm SHA256','Window Guard evidence: PASS','Assert-FinalEvidence','Real formal execution requires -ExpectedCommit','[switch]$ValidateOnly','[switch]$NativeDevelopment','Invoke-NativeMigrationEntry.ps1','Refusing automatic checkout of main.')) { Has $fixed $token }
 $nativeSource=Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Native.ps1')
@@ -59,7 +57,6 @@ $storageStart=$fixed.IndexOf('Assert-FormalStorageCapacity',$boundaryStart)
 Require ($boundaryStart -ge 0 -and $storageStart -gt $boundaryStart) 'Qualification must stop before storage/readiness'
 Has ($fixed.Substring($boundaryStart,$storageStart-$boundaryStart)) 'return'
 Has $fixed ('if ($FinalizePreparation) {'+[char]10+'    # Revalidate existing qualification; never run Prepare, Asset, Qualification or Pilot here.'+[char]10+'    Assert-PreparedReadiness'+[char]10+'    return')
-Lacks $source ('[IO.File]::WriteAllText('+[char]10+'        $Driver')
 # Synthetic metadata only; real signature and OS checks remain mandatory.
 . (Join-Path $tools 'FormalApprovedArtifacts.ps1')
 $mockCommit='a'*40;$mockTree='b'*40;$mockSigner='c'*40
