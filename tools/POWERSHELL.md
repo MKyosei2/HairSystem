@@ -20,6 +20,27 @@ signing. Do not execute every script in order.
 | Practical evaluation (not formal 70.32) | ../Run-ThesisPracticalEvaluation.ps1 |
 | Signing (authorized release owner only; local test certificates are not OS approval) | signing/New-FormalSignedRelease.ps1, Sign-HairSystemBuild.ps1, Sign-BuildOutputIfPossible.ps1, Create-HairSystemTestBundle.ps1, Create-InternalTestCodeSigningCert.ps1, Install-InternalTestCodeSigningCert.ps1 |
 
+## Optional integrated C++ development host
+
+The same native C++ command implementation is now compiled into the Viewer
+when explicitly requested with `HairGpuIntegratedExperiment=true`. The
+standalone build remains available and the official formal runner is unchanged.
+The integrated build has isolated output and intermediate directories. Its
+console entry accepts `--experiment-tool` followed by a nonformal command;
+normal Viewer commands are kept separate. Local-debug reporting uses the same
+image in this variant. The supported validation entry is:
+
+```powershell
+& .\tools\final_stage\Test-IntegratedExperimentHost.ps1 -Repo $PWD.Path
+```
+
+This builds and launches the integrated image through ordinary Windows execution
+checks, validates native regressions and the unchanged 90-run plan, and verifies
+that formal commands are rejected. It neither changes Windows policy nor claims
+formal readiness. A blocked image remains blocked. The existing 70.32 contract
+pins separate Viewer and experiment identities; a single-image formal runner,
+provenance/schema migration and real GPU qualification are still required.
+
 ## Minimal preparation
 
 The obsolete V8/V9 repair launchers, redundant safe-suite batch and retired

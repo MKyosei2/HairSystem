@@ -1,4 +1,5 @@
 #include "Foundation.h"
+#include "ExperimentEntry.h"
 #include "FinalDatabase.h"
 #include "ExecutionAdmission.h"
 #include "ExecutionAdmissionTests.h"
@@ -117,7 +118,7 @@ void selfTest(const fs::path& ownExe) {
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
 }
-int wmain(int argc,wchar_t** argv) {
+int experiment::runCommandLine(int argc,wchar_t** argv) {
     using namespace experiment;
     try {
         if((argc==2||argc==3)&&std::wstring_view(argv[1])==L"--execution-admission-self-test"){
@@ -449,3 +450,9 @@ int wmain(int argc,wchar_t** argv) {
         return argc==1?0:64;
     }catch(const std::exception& e){std::cerr<<"FOUNDATION_ERROR: "<<e.what()<<"\n";return 1;}
 }
+
+#ifndef HAIRGPU_EMBEDDED_EXPERIMENT
+int wmain(int argc, wchar_t** argv) {
+    return experiment::runCommandLine(argc, argv);
+}
+#endif

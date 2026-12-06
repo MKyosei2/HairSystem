@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Shared source inventory for console and embedded hosts. -->
+  <ItemGroup>
+    <ClInclude Include="$(MSBuildThisFileDirectory)tools\final_stage\native\Foundation.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ExperimentEntry.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ExecutionAdmission.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ExecutionAdmissionTests.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\DataIO.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\WindowsFoundation.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ExperimentMain.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ExecutionAdmission.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ExecutionAdmissionTests.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\Preparation.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ExperimentMatrix.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\WindowGuard.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\SeededInputs.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\RuntimeCase.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\TelemetryAudit.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\VisualAudit.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\QualificationCapture.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\DecisionAudit.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\DevelopmentReport.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\HardwareAudit.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\EvidenceContracts.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\SourceContractTests.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\EngineeringAudits.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\TrajectoryAudit.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\BundleLock.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\StartupTest.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ExtendedSourceContracts.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ExtendedAnalysis.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ExploratoryAsset.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\LegacyUtilities.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\MigratedPhysicsTests.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\FormalFinalGate.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\NativePreflight.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\BranchContext.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\HypothesisGate.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\PracticalReport.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\LegacyNoveltyReport.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\LegacyMatrixOrchestrator.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\Readiness.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\Step0Audit.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\DiagnosticOrchestration.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\AssetBinding.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\NoveltySourceContracts.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\LocalDebugReport.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\NativeSqlite.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\NativeWorkbook.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ProxyPipeline.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ProxyResearch.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\FinalWorkbook.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\FinalDatabase.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\CompletionGate.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\PreNoveltyArchive.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\FinalEvidence.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\FormalOutcomePolicy.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ShaderSafetyContracts.cpp" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'HairSystem'">
+    <ClCompile Update="$(MSBuildThisFileDirectory)tools\final_stage\native\*.cpp">
+      <FloatingPointModel>Strict</FloatingPointModel>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <WarningLevel>Level4</WarningLevel>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+  </ItemGroup>
+</Project>

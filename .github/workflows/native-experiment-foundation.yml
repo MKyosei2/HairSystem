@@ -222,3 +222,23 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
           path: ${{ runner.temp }}/hairsystem-native-preparation/**
+
+  integrated-development-host:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build and validate embedded experiment host
+        shell: powershell
+        run: |
+          & .\tools\final_stage\Test-IntegratedExperimentHost.ps1 -Repo $PWD.Path -EvidenceRoot (Join-Path $env:RUNNER_TEMP 'hairsystem-integrated-host')
+      - name: Upload development validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integrated-development-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/hairsystem-integrated-host/**

@@ -41,6 +41,11 @@
     <TargetName>HairSystem</TargetName>
     <LocalDebuggerWorkingDirectory>$(OutDir)</LocalDebuggerWorkingDirectory>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(HairGpuIntegratedExperiment)' == 'true'">
+    <OutDir>$(MSBuildThisFileDirectory)bin\$(Configuration)\HairSystemIntegrated\</OutDir>
+    <IntDir>$(MSBuildThisFileDirectory)bin-int\$(Configuration)\HairSystemIntegrated\</IntDir>
+    <LocalDebuggerWorkingDirectory>$(OutDir)</LocalDebuggerWorkingDirectory>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <LocalDebuggerWorkingDirectory>$(OutDir)</LocalDebuggerWorkingDirectory>
     <LocalDebuggerCommandArguments></LocalDebuggerCommandArguments>
@@ -97,6 +102,22 @@
       <AdditionalDependencies>d3d11.lib;dxgi.lib;d3dcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(HairGpuIntegratedExperiment)' == 'true'">
+    <ClCompile>
+      <PreprocessorDefinitions>HAIRGPU_EMBEDDED_EXPERIMENT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)tools\final_stage\native;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <AdditionalDependencies>bcrypt.lib;ole32.lib;powrprof.lib;psapi.lib;pdh.lib;user32.lib;wintrust.lib;crypt32.lib;wevtapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <Import Project="$(MSBuildThisFileDirectory)HairSystemExperimentSources.props" Condition="'$(HairGpuIntegratedExperiment)' == 'true'" />
+  <Target Name="HairGpuIntegratedExperimentDevelopmentOnly" BeforeTargets="PrepareForBuild" Condition="'$(HairGpuIntegratedExperiment)' == 'true'">
+    <Error Condition="'$(HairGpuFormalBuild)' == 'true'" Text="Integrated experiment host is not yet qualified for the 70.32 formal contract." />
+    <Error Condition="'$(HairGpuStep0ProfileEnabled)' == 'true'" Text="Disable Step0 profile for integrated host validation." />
+    <Error Condition="'$(HairGpuFormalSelfTest)' == 'true'" Text="Run explicit integrated host validation after build." />
+  </Target>
   <ItemGroup>
     <ClCompile Include="apps\dx11_viewer\src\AppMain.cpp" />
     <ClCompile Include="apps\dx11_viewer\src\GpuHairViewer.cpp" />
@@ -185,7 +206,7 @@
     <None Include="apps\hairgpu_cli\src\main.cpp" />
     <None Include="docs\PROJECT_ONE_PROJECT_NOTES.md" />
   </ItemGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(HairGpuIntegratedExperiment)' != 'true'">
     <ProjectReference Include="HairSystemExperiment.vcxproj" Condition="'$(HairGpuReusePreparedExperiment)' != 'true'">
       <Project>{8D72AE94-672C-4FC9-9A4A-F543B78038C9}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>

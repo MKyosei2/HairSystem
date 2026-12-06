@@ -1,4 +1,9 @@
 #include "GpuHairViewer.h"
+#ifdef HAIRGPU_EMBEDDED_EXPERIMENT
+#include "ExperimentEntry.h"
+#include <iostream>
+#include <string_view>
+#endif
 
 #include "hairgpu/AssetIO.h"
 #include "hairgpu/Types.h"
@@ -852,8 +857,13 @@ namespace
         wchar_t module[MAX_PATH] = {};
         const DWORD length = GetModuleFileNameW(nullptr, module, MAX_PATH);
         if (!length || length >= MAX_PATH) return {};
+#ifdef HAIRGPU_EMBEDDED_EXPERIMENT
+        (void)repo;
+        const auto reporter = std::filesystem::path(module);
+#else
         const auto configuration = std::filesystem::path(module).parent_path().parent_path().filename();
         const auto reporter = repo / L"bin" / configuration / L"HairSystemExperiment" / L"HairSystemExperiment.exe";
+#endif
         if (std::filesystem::is_regular_file(reporter)) return reporter;
         return {};
     }
@@ -870,7 +880,12 @@ namespace
             error << "Native HairSystemExperiment.exe missing for Viewer configuration.\n";
             return ERROR_FILE_NOT_FOUND;
         }
-        std::wstring arguments = L" --local-debug-report" +
+        std::wstring arguments =
+#ifdef HAIRGPU_EMBEDDED_EXPERIMENT
+            L" --experiment-tool --local-debug-report" +
+#else
+            L" --local-debug-report" +
+#endif
             std::wstring(L" --repo-root ") + QuoteCommandLineArgument(options.repositoryRoot.wstring()) +
             L" --run-dir " + QuoteCommandLineArgument(options.runDirectory.wstring()) +
             L" --run-name " + QuoteCommandLineArgument(options.runName) +
@@ -951,7 +966,12 @@ namespace
             error << "Native HairSystemExperiment.exe missing for Viewer configuration.\n";
             return false;
         }
-        std::wstring arguments = L" --local-debug-report" +
+        std::wstring arguments =
+#ifdef HAIRGPU_EMBEDDED_EXPERIMENT
+            L" --experiment-tool --local-debug-report" +
+#else
+            L" --local-debug-report" +
+#endif
             std::wstring(L" --repo-root ") + QuoteCommandLineArgument(options.repositoryRoot.wstring()) +
             L" --run-dir " + QuoteCommandLineArgument(options.runDirectory.wstring()) +
             L" --run-name " + QuoteCommandLineArgument(options.runName) +
@@ -1318,3 +1338,46 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
     }
     return viewerExitCode;
 }
+
+#ifdef HAIRGPU_EMBEDDED_EXPERIMENT
+// The optional development host uses the console CRT for reliable redirected
+// stdout/stderr. The ordinary Windows-subsystem Viewer remains unchanged.
+int wmain(int argc, wchar_t** argv)
+{
+    const std::wstring_view command = argc > 1 ? std::wstring_view(argv[1]) : std::wstring_view();
+    // Existing foundation fixtures use ordinary child-process admission.
+    if (command == L"--test-child-echo" || command == L"--test-child-fail" ||
+        command == L"--test-child-sleep" || command == L"--test-child-environment" ||
+        command == L"--test-child-process")
+    {
+        return experiment::runCommandLine(argc, argv);
+    }
+    if (command == L"--experiment-tool")
+    {
+        if (argc < 3) { std::cerr << "Missing embedded experiment command\n"; return 64; }
+        const std::wstring_view tool = argv[2];
+        // Until single-image formal provenance is ported, only nonformal
+        // validation/planning and local debug processing are enabled.
+        if (tool != L"--self-test" && tool != L"--source-contract-tests" &&
+            tool != L"--native-formal-plan-self-test" && tool != L"--execution-admission-self-test" &&
+            tool != L"--execution-admission-check-signature" && tool != L"--matrix-plan" &&
+            tool != L"--qualification-plan" && tool != L"--sha256" && tool != L"--validate-json" &&
+            tool != L"--method-settings" && tool != L"--shader-tree-sha256" && tool != L"--local-debug-report")
+        {
+            std::cerr << "INTEGRATED_FORMAL_NOT_ENABLED: command not enabled in development host\n";
+            return 64;
+        }
+        std::vector<wchar_t*> nativeArgs;
+        nativeArgs.reserve(static_cast<size_t>(argc));
+        nativeArgs.push_back(argv[0]);
+        for (int i = 2; i < argc; ++i) nativeArgs.push_back(argv[i]);
+        nativeArgs.push_back(nullptr);
+        return experiment::runCommandLine(argc - 1, nativeArgs.data());
+    }
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    GetStartupInfoW(&startup);
+    const int show = (startup.dwFlags & STARTF_USESHOWWINDOW) ? startup.wShowWindow : SW_SHOWNORMAL;
+    return wWinMain(GetModuleHandleW(nullptr), nullptr, GetCommandLineW(), show);
+}
+#endif
