@@ -3,7 +3,8 @@
 param(
     [string[]]$SearchRoots=@((Join-Path $env:LOCALAPPDATA 'HairSystemFormalResults'),'C:\HairSystemFormalResults'),
     [string]$OutputDirectory=(Join-Path $env:LOCALAPPDATA ('HairSystemThesisReview\'+(Get-Date -Format 'yyyyMMdd_HHmmss_fff'))),
-    [string]$CurrentCommit=''
+    [string]$CurrentCommit='',
+    [switch]$RecalculatePerformanceCsv
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -26,6 +27,41 @@ function Read-Metric($Object,[string]$Name) {
     $n=[double]$v
     if ([double]::IsNaN($n) -or [double]::IsInfinity($n) -or $n -le 0) { return $null }
     return $n
+}
+function Get-Percentile([double[]]$Sorted,[double]$Q) {
+    $rank=($Sorted.Length-1)*$Q
+    $lo=[int][math]::Floor($rank);$hi=[int][math]::Ceiling($rank)
+    return $Sorted[$lo]+($Sorted[$hi]-$Sorted[$lo])*($rank-$lo)
+}
+function Measure-RecordedPerformanceCsv([string]$Matrix,[string]$CaseId,[string]$Seed) {
+    $caseDir=Join-Path (Split-Path -Parent $Matrix) $CaseId
+    $path=Join-Path $caseDir ($CaseId+'_frames.csv')
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Raw performance CSV missing: $path" }
+    foreach ($itemPath in @($caseDir,$path)) {
+        if ((Get-Item -LiteralPath $itemPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point in raw CSV path.' }
+    }
+    $before=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    $rows=@(Import-Csv -LiteralPath $path -Encoding UTF8)
+    if ($rows.Count -ne 6000) { throw "Performance frame count mismatch: $($rows.Count)" }
+    $frames=New-Object 'System.Collections.Generic.List[double]'
+    $first=$null;$index=0;$within=0;[double]$sum=0
+    foreach ($row in $rows) {
+        if ((Value $row 'caseId') -cne $CaseId -or [string](Value $row 'seed') -cne $Seed -or [string](Value $row 'totalStrandCount') -ne '100000') { throw 'CSV case/seed/workload identity mismatch.' }
+        [long]$frameIndex=0
+        if (-not [long]::TryParse([string](Value $row 'sourceFrameIndex'),[ref]$frameIndex) -or $frameIndex -lt 0) { throw 'Invalid source frame index.' }
+        if ($null -eq $first) { $first=$frameIndex }
+        if ($frameIndex -ne $first+$index) { throw 'Non-contiguous performance source frames.' }
+        foreach ($field in @('syntheticMetricCount','sameFrameReadbackCount','nanStateCount','infiniteStateCount','fatalFailure','fatalFailureCode')) {
+            if ([string](Value $row $field) -notin @('0','false')) { throw "Missing or nonzero fatal/invalid CSV counter: $field" }
+        }
+        [double]$v=0
+        if (-not [double]::TryParse([string](Value $row 'frameMilliseconds'),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$v) -or [double]::IsNaN($v) -or [double]::IsInfinity($v) -or $v -le 0) { throw 'Invalid raw frame time.' }
+        $frames.Add($v);$sum+=$v;$index++
+        if ($v -le (1000.0/60.0)) { $within++ }
+    }
+    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne $before) { throw 'Raw CSV changed during review.' }
+    $sorted=$frames.ToArray();[Array]::Sort($sorted)
+    return [pscustomobject]@{sha256=$before;path=$path;frameCount=$index;meanMs=$sum/$index;medianMs=Get-Percentile $sorted 0.5;p95Ms=Get-Percentile $sorted 0.95;p99Ms=Get-Percentile $sorted 0.99;maximumMs=$sorted[$sorted.Length-1];within60FpsPercent=100.0*$within/$index}
 }
 function Find-SessionManifests([string]$Root) {
     $queue=New-Object 'System.Collections.Generic.Queue[string]'
@@ -57,6 +93,7 @@ foreach ($root in $SearchRoots) {
 [void][IO.Directory]::CreateDirectory($OutputDirectory)
 $inventory=New-Object 'System.Collections.Generic.List[object]'
 $pairs=New-Object 'System.Collections.Generic.List[object]'
+$csvMetrics=New-Object 'System.Collections.Generic.List[object]'
 $issues=New-Object 'System.Collections.Generic.List[object]'
 $seen=@{}
 $profiles=[ordered]@{pilot=10;formal=36;performance=36;determinism=4;soak=4}
@@ -111,6 +148,16 @@ foreach ($root in $roots) {
                         $lp=Read-Metric $l 'p95FrameMilliseconds';$rp=Read-Metric $r 'p95FrameMilliseconds'
                         $local.Add([pscustomobject]@{sessionId=$session;commit=$commit;revision=$revision;profile=$profile;scenario=Value $left 'scenario';seed=Value $left 'seed';repetition=Value $left 'repetition';matrixSha256=$record.sha256;matrixPath=$matrix;B0MeanMs=Read-Metric $l 'averageFrameMilliseconds';PMeanMs=Read-Metric $r 'averageFrameMilliseconds';B0P95Ms=$lp;PP95Ms=$rp;P95DeltaMs=$(if ($null -ne $lp -and $null -ne $rp) {$rp-$lp});rawTelemetryVerified=$false;source='RECORDED_MATRIX_AGGREGATE_ONLY'})
                     }
+                    if ($RecalculatePerformanceCsv -and $profile -eq 'performance') {
+                        foreach ($row in $rows) {
+                            try {
+                                $raw=Measure-RecordedPerformanceCsv -Matrix $matrix -CaseId ([string](Value $row 'caseId')) -Seed ([string](Value $row 'seed'))
+                                $aggregate=Value (Value $row 'result') 'aggregate'
+                                $recordedP95=Read-Metric $aggregate 'p95FrameMilliseconds'
+                                $csvMetrics.Add([pscustomobject]@{sessionId=$session;commit=$commit;revision=$revision;scenario=Value $row 'scenario';method=Value $row 'variant';seed=Value $row 'seed';repetition=Value $row 'repetition';caseId=Value $row 'caseId';csvPath=$raw.path;csvSha256=$raw.sha256;frameCount=$raw.frameCount;meanMs=$raw.meanMs;medianMs=$raw.medianMs;p95Ms=$raw.p95Ms;p99Ms=$raw.p99Ms;maximumMs=$raw.maximumMs;within60FpsPercent=$raw.within60FpsPercent;recordedP95Ms=$recordedP95;p95DifferenceMs=$(if ($null -ne $recordedP95) {$raw.p95Ms-$recordedP95});source='RAW_CSV_RECALCULATION_ONLY';fullTelemetryVerified=$false})
+                            } catch { $issues.Add([pscustomobject]@{path=$matrix;reason=("CSV case "+[string](Value $row 'caseId')+": "+$_.Exception.Message)}) }
+                        }
+                    }
                     foreach ($item in $local) { $pairs.Add($item) }
                     $caseTotal+=$rows.Count;$pairTotal+=$local.Count
                 } catch { $complete=$false;$issues.Add([pscustomobject]@{path=$matrix;reason=$_.Exception.Message}) }
@@ -119,9 +166,10 @@ foreach ($root in $roots) {
         } catch { $issues.Add([pscustomobject]@{path=$manifest;reason=$_.Exception.Message}) }
     }
 }
-$report=[ordered]@{schema='hairsystem-historical-review-v1';status='HISTORICAL_INVENTORY_ONLY';formalEvidence=$false;measurementExecuted=$false;rawTelemetryVerified=$false;formalGateReexecuted=$false;searchRoots=$roots;sessionCount=$inventory.Count;pairCount=$pairs.Count;sessions=@($inventory.ToArray());issues=@($issues.ToArray())}
+$report=[ordered]@{schema='hairsystem-historical-review-v1';status='HISTORICAL_INVENTORY_ONLY';formalEvidence=$false;measurementExecuted=$false;rawTelemetryVerified=$false;formalGateReexecuted=$false;searchRoots=$roots;sessionCount=$inventory.Count;pairCount=$pairs.Count;recalculatedPerformanceCsvCount=$csvMetrics.Count;sessions=@($inventory.ToArray());issues=@($issues.ToArray())}
 [IO.File]::WriteAllText((Join-Path $OutputDirectory 'historical_inventory.json'),($report | ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
 if ($pairs.Count) { $pairs.ToArray() | Export-Csv -LiteralPath (Join-Path $OutputDirectory 'recorded_pairs.csv') -Encoding UTF8 -NoTypeInformation }
+if ($csvMetrics.Count) { $csvMetrics.ToArray() | Export-Csv -LiteralPath (Join-Path $OutputDirectory 'recalculated_performance.csv') -Encoding UTF8 -NoTypeInformation }
 $inventory.ToArray() | Format-Table sessionId,revision,recordedCaseCount,recordedPairCount,gateRecordedStatus -AutoSize | Out-Host
 Write-Host "Historical sessions: $($inventory.Count); paired records: $($pairs.Count); issues: $($issues.Count)"
 Write-Host 'No new measurements. Recorded aggregates are not independently verified telemetry.'

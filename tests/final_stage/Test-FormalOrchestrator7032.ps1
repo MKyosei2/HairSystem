@@ -85,6 +85,9 @@ $null=[System.Management.Automation.Language.Parser]::ParseInput($offline,[ref]$
 Require (@($reviewErrors).Count -eq 0) 'Historical review parser failure'
 foreach ($token in @('HISTORICAL_INVENTORY_ONLY','rawTelemetryVerified=$false','formalGateReexecuted=$false','Paired input hash mismatch','currentCommitMatch')) { Has $offline $token }
 foreach ($token in @('Invoke-HairSystemNativeProcess','Build-NativeExperimentForTests','Start-Process','Set-ExecutionPolicy')) { Lacks $offline $token }
+Has $offline '[switch]$RecalculatePerformanceCsv'
+Has $offline 'RAW_CSV_RECALCULATION_ONLY'
+Has $offline 'Non-contiguous performance source frames.'
 Has $fixed '[switch]$ScreeningOnly'
 Has $fixed '[switch]$ScreeningFollowup'
 Has $fixed "Invoke-FormalStage -Stage 'ScreeningPair'"
