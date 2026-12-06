@@ -98,8 +98,30 @@ Save-Record $matched 'correlated_events.json'
 Save-Record $fields 'signing_fields.json'
 $fields | Export-Csv -LiteralPath (Join-Path $root 'signing_fields.csv') -NoTypeInformation -Encoding UTF8
 $denials=@($matched | Where-Object {$_.match -eq 'IMAGE_NAME_CANDIDATE' -and $_.id -in @(3033,3077)})
-$status=if($denials.Count){'HISTORICAL_DENIAL_EVIDENCE_FOUND'}elseif($readStatus -in @('READ','NO_EVENTS','LIMIT_REACHED')){'NO_MATCHING_DENIAL_FOUND'}else{'EVENT_LOG_UNAVAILABLE'}
-Save-Record ([ordered]@{schema='hairsystem-policy-preflight-v1';status=$status;eventReadStatus=$readStatus;parsedEvents=$events.Count;candidateEvents=$matched.Count;candidateDenials=$denials.Count;policyListStatus=$policy.status;issues=@($issues.ToArray());formalEvidence=$false;readyForFormal=$false;executionAdmissionVerified=$false;formalMeasurements=0;buildRequested=$false;signingRequested=$false;policyChangesRequested=$false;capturedAtUtc=[DateTime]::UtcNow.ToString('o')}) 'result.json'
+# Prior local captures remain evidence when the rolling event log loses entries.
+$prior=@()
+$priorReadErrors=@()
+foreach($dir in @(Get-ChildItem -LiteralPath $OutputRoot -Directory -ErrorAction SilentlyContinue | Where-Object {$_.FullName -ne $root} | Sort-Object Name -Descending | Select-Object -First 20)){
+    $file=Join-Path $dir.FullName 'correlated_events.json'
+    if(-not (Test-Path -LiteralPath $file -PathType Leaf)){continue}
+    try{
+        if((Get-Item -LiteralPath $file).Length -gt 32MB){throw 'Prior event record exceeds inspection limit.'}
+        $saved=@(Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json)
+        foreach($item in $saved){
+            if($null -ne $item -and $item.rawXml){
+                $prior+=ConvertFrom-HairSystemCodeIntegrityXml -RawXml $item.rawXml
+            }
+        }
+    }catch{$priorReadErrors+= "$file : $($_.Exception.Message)"}
+}
+$priorMatched=@(Select-HairSystemCodeIntegrityEvents -Events $prior)
+$flatNow=@(Get-HairSystemFlatHashDenials -Events $matched -Images $images)
+$flatPrior=@(Get-HairSystemFlatHashDenials -Events $priorMatched -Images $images)
+Save-Record ([ordered]@{currentEventLog=$flatNow;previousLocalCaptures=$flatPrior;previousCaptureReadErrors=$priorReadErrors;currentAdmissionVerified=$false}) 'identical_image_denials.json'
+Write-Host "Identical byte denial records: current=$($flatNow.Count), previous=$($flatPrior.Count)"
+
+$status=if($denials.Count){'HISTORICAL_DENIAL_EVIDENCE_FOUND'}elseif($flatPrior.Count){'PRIOR_IDENTICAL_IMAGE_DENIAL_FOUND'}elseif($readStatus -in @('READ','NO_EVENTS','LIMIT_REACHED')){'NO_MATCHING_DENIAL_IN_CURRENT_LOG_NOT_PERMISSION'}else{'EVENT_LOG_UNAVAILABLE'}
+Save-Record ([ordered]@{schema='hairsystem-policy-preflight-v1';status=$status;eventReadStatus=$readStatus;parsedEvents=$events.Count;candidateEvents=$matched.Count;candidateDenials=$denials.Count;currentIdenticalImageDenials=$flatNow.Count;priorIdenticalImageDenials=$flatPrior.Count;policyListStatus=$policy.status;issues=@($issues.ToArray());formalEvidence=$false;readyForFormal=$false;executionAdmissionVerified=$false;formalMeasurements=0;buildRequested=$false;signingRequested=$false;policyChangesRequested=$false;capturedAtUtc=[DateTime]::UtcNow.ToString('o')}) 'result.json'
 Write-Host "[4/4] Code Integrity: $readStatus; candidate denials=$($denials.Count)"
 $zip="$root.zip"
 try{Compress-Archive -LiteralPath $root -DestinationPath $zip -CompressionLevel Optimal -ErrorAction Stop;Write-Host "RESULT ZIP: $zip"}catch{Write-Warning "ZIP failed; evidence directory preserved: $($_.Exception.Message)"}

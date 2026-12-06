@@ -37,3 +37,15 @@ function Select-HairSystemCodeIntegrityEvents {
         }
     }
 }
+
+# Only a 3077 flat SHA-256 is comparable to Get-FileHash.
+function Get-HairSystemFlatHashDenials {
+    param([AllowEmptyCollection()][object[]]$Events,[AllowEmptyCollection()][object[]]$Images)
+    foreach($ev in @($Events | Where-Object {$_.id -eq 3077})){
+        $hashes=@($ev.eventData | Where-Object {($_.name -replace '\s','') -ieq 'SHA256FlatHash'} | ForEach-Object {$_.value} | Where-Object {$_ -match '^[0-9a-fA-F]{64}$'} | Sort-Object -Unique)
+        if($hashes.Count -ne 1){continue}
+        foreach($image in @($Images | Where-Object {$_.sha256 -and $_.sha256 -ieq $hashes[0]})){
+            [pscustomobject]@{path=$image.path;sha256=$hashes[0];recordId=$ev.recordId;timeUtc=$ev.timeUtc;activityId=$ev.activityId;eventData=$ev.eventData;meaning='PRIOR_DENIAL_OF_IDENTICAL_BYTES_NOT_CURRENT_ADMISSION_TEST'}
+        }
+    }
+}

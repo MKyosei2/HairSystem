@@ -83,3 +83,26 @@ unreadable logs are unknown, not an allow decision. If CiTool access is denied,
 run the same diagnostic in an elevated PowerShell if authorized; do not change
 policy. A matching event is not proof of the current file hash. The official
 70.32 runner is unchanged and requires actual normal execution admission.
+
+## Signed release and execution admission
+
+The existing signing/New-FormalSignedRelease.ps1 supports CertificateStore and
+ExternalSignTool (provider DLL and metadata). It requires a real signing service
+or certificate and a fresh release checkout; it does not grant OS approval.
+After the release owner verifies and supplies the manifest digest and signer,
+Test-ApprovedReleaseAdmission.ps1 can optionally test the exact deployed images
+without any rebuild or signing. It calls the same manifest verifier and ordinary
+native process runner as formal preparation. Failure is final for that attempt.
+To avoid duplicate testing when ready to measure, invoke the existing FIXED
+runner directly with -ArtifactMode ApprovedArtifact and the pinned manifest,
+digest and signer; it already performs actual admission and qualification.
+For unsigned local research the FIXED runner also supports explicit LocalResearch
+when the owner has legitimately established execution permission; never claim
+that changing this parameter grants permission. Do not select self-signed
+certificates automatically. No extra wrapper requires a signing thumbprint in
+LocalResearch mode. The 70.32 scientific gates are unchanged.
+
+The read-only preflight now records exact SHA256 Flat Hash matches for event
+3077, including up to 20 previous local captures, separately from the live log.
+These records identify previous denials, not the present policy's allow list.
+An empty current log is explicitly not permission.

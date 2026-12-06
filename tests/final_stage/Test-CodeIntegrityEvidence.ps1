@@ -14,3 +14,11 @@ foreach($file in @('Read-CodeIntegrityEvidence.ps1','Get-WindowsPolicyPreflight.
     if(@($errors).Count){throw ($errors | Out-String)}
 }
 Write-Host 'Code Integrity read-only evidence fixtures PASS'
+
+$hash='0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+$fixture='<Event><System><EventID>3077</EventID><EventRecordID>4</EventRecordID></System><EventData><Data Name="File Name">\Device\Volume1\HairSystem.exe</Data><Data Name="SHA256 Flat Hash">'+$hash+'</Data></EventData></Event>'
+$im=@([pscustomobject]@{path='HairSystem.exe';sha256=$hash.ToUpperInvariant()})
+$match=@(Get-HairSystemFlatHashDenials -Events @(ConvertFrom-HairSystemCodeIntegrityXml -RawXml $fixture) -Images $im)
+if($match.Count -ne 1 -or $match[0].recordId -ne '4'){throw 'Flat hash identity fixture failed.'}
+$nonflat=$fixture.Replace('SHA256 Flat Hash','SHA256 Hash')
+if(@(Get-HairSystemFlatHashDenials -Events @(ConvertFrom-HairSystemCodeIntegrityXml -RawXml $nonflat) -Images $im).Count -ne 0){throw 'PE hash must not be treated as flat hash.'}
