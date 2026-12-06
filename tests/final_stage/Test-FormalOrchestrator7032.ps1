@@ -79,7 +79,19 @@ $null=[System.Management.Automation.Language.Parser]::ParseInput($producer,[ref]
 Require (@($producerErrors).Count -eq 0) 'Release producer parse failure'
 foreach ($token in @('CertificateStore','ExternalSignTool','/dlib','/dmdf','/tr','/td','/p:HairGpuFormalBuild=true','/p:HairGpuStep0ProfileEnabled=false','/p:HairGpuReusePreparedExperiment=true','/p:BuildProjectReferences=false','/p:HairGpuFormalSelfTest=false','Get-FormalApprovedArtifacts','SIGNED_RELEASE_READY_FOR_OWNER_REVIEW','The current formal contract requires both EXEs to have the same signer certificate.')) { Has $producer $token }
 foreach ($token in @('New-SelfSignedCertificate','Import-Certificate','Set-ExecutionPolicy','--self-test','--native-self-test','--shader-self-test','/S SCHEME_MIN')) { Lacks $producer $token }
+$offline=Read-Source (Join-Path $tools 'Review-HistoricalFormalResults.ps1')
+$reviewTokens=$null;$reviewErrors=$null
+$null=[System.Management.Automation.Language.Parser]::ParseInput($offline,[ref]$reviewTokens,[ref]$reviewErrors)
+Require (@($reviewErrors).Count -eq 0) 'Historical review parser failure'
+foreach ($token in @('HISTORICAL_INVENTORY_ONLY','rawTelemetryVerified=$false','formalGateReexecuted=$false','Paired input hash mismatch','currentCommitMatch')) { Has $offline $token }
+foreach ($token in @('Invoke-HairSystemNativeProcess','Build-NativeExperimentForTests','Start-Process','Set-ExecutionPolicy')) { Lacks $offline $token }
+Has $fixed '[switch]$ScreeningOnly'
+Has $fixed '[switch]$ScreeningFollowup'
+Has $fixed "Invoke-FormalStage -Stage 'ScreeningPair'"
+Has $fixed "Invoke-FormalStage -Stage 'ScreeningThree'"
 $legacy=Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Formal.ps1')
+Has $legacy '-Scenarios "S14" -SeedList "1" -RepeatCount 1'
+Has $legacy '-Scenarios "S01,S11,S14" -SeedList "1" -RepeatCount 1'
 foreach ($entry in @($legacy,$fixed)) { Has $entry "'LocalResearch'" }
 Has $legacy 'Local research native execution admission'
 Has $legacy 'hashRecordedAfterExecutionProbe = $true'

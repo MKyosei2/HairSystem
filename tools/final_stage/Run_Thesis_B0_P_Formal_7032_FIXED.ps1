@@ -10,6 +10,8 @@ param(
     [switch]$ValidateOnly,
     [switch]$PrepareOnly,
     [switch]$QualificationOnly,
+    [switch]$ScreeningOnly,
+    [switch]$ScreeningFollowup,
     [switch]$FinalizePreparation,
     [switch]$ResumePrepared,
     [switch]$RetryQualification,
@@ -30,7 +32,7 @@ $ProgressPreference = "SilentlyContinue"
 # Explicitly select the native path before the historical main-only orchestrator
 # performs host setup or any Git checkout. Never silently certify development data.
 if ($NativeDevelopment) {
-    if ($QualificationOnly -or $FinalizePreparation) { throw 'Qualification boundary modes are formal main only.' }
+    if ($QualificationOnly -or $FinalizePreparation -or $ScreeningOnly -or $ScreeningFollowup) { throw 'Qualification boundary modes are formal main only.' }
     if ($ArtifactMode -ne 'LocalBuild' -or $ApprovedManifest -or $ApprovedManifestSha256) { throw 'ApprovedArtifact is for formal main only.' }
     if ($ResumePostprocessing -or $ResumeInterruptedStage -or $RetryQualification -or $SyncMain) { throw 'Use the native migration launcher for development recovery; no main sync is performed.' }
     $nativeStage = if($ValidateOnly){'Validate'}elseif($PrepareOnly){'PrepareOnly'}elseif($ResumePrepared){'Matrix'}else{'RunAll'}
@@ -376,7 +378,7 @@ function Invoke-FormalStage {
     Invoke-NativeChecked -FilePath $PowerShellExe -Label ("Formal stage " + $Stage) -Arguments $stageArguments
 
     $session = Read-JsonFile -Path (Join-Path $SessionDirectory "formal_session.json")
-    if ($Stage -ne "Qualification" -and @($session.completedStages) -notcontains $Stage) {
+    if ($Stage -notin @("Qualification","ScreeningPair","ScreeningThree") -and @($session.completedStages) -notcontains $Stage) {
         throw "Stage did not enter completedStages: $Stage"
     }
     Write-Host "STAGE VERIFIED: $Stage" -ForegroundColor Green
@@ -671,6 +673,9 @@ if ($SigningThumbprint) {
     $SigningThumbprint = ($SigningThumbprint -replace '\s+','').ToUpperInvariant()
     if ($SigningThumbprint -notmatch '^[0-9A-F]{40}$') { throw 'SigningThumbprint must contain exactly 40 hexadecimal characters.' }
 }
+if (($ScreeningOnly -or $ScreeningFollowup) -and ($QualificationOnly -or $FinalizePreparation -or $ResumePrepared -or $ResumeInterruptedStage -or $ResumePostprocessing -or $RetryQualification -or $ValidateOnly -or ($ScreeningOnly -and $ScreeningFollowup))) { throw 'Screening modes are mutually exclusive with qualification and formal execution.' }
+if ($ScreeningOnly -and -not $PrepareOnly) { throw 'ScreeningOnly requires PrepareOnly.' }
+if ($ScreeningFollowup -and ($PrepareOnly -or $SyncMain -or [string]::IsNullOrWhiteSpace($SessionId))) { throw 'ScreeningFollowup requires an existing frozen session and no source sync.' }
 if ($QualificationOnly -and (-not $PrepareOnly -or $ValidateOnly -or $ResumePrepared -or $ResumeInterruptedStage -or $ResumePostprocessing -or $FinalizePreparation)) {
     throw 'QualificationOnly requires PrepareOnly and cannot enter any formal/resume mode.'
 }
@@ -742,6 +747,16 @@ try {
 try {
     $sessionLock = [IO.File]::Open((Join-Path $lockDirectory ($SessionId+'.lock')),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
 } catch { throw "Cannot acquire exclusive formal session lock: $SessionId. $($_.Exception.Message)" }
+if ($ScreeningFollowup) {
+    $existing=Read-JsonFile -Path (Join-Path $SessionDirectory 'formal_session.json')
+    if ($existing.formalCommit -cne $ExpectedCommit -or $existing.formalRevision -cne $FormalRevision -or $existing.artifactMode -cne $ArtifactMode -or $existing.status -cne 'ASSET_FROZEN' -or (@($existing.completedStages) -join ',') -cne 'Prepare,Asset') { throw 'Screening requires the original frozen session before formal measurements.' }
+    Assert-WindowGuardCount -ExpectedCount 0
+    Assert-IdleMeasurementHost -Label 'screening-followup'
+    Invoke-FormalStage -Stage 'ScreeningThree'
+    Assert-WindowGuardCount -ExpectedCount 0
+    Write-Host 'SCREENING_THREE_COMPLETE: six diagnostic runs, no formal evidence.'
+    return
+}
 if ($FinalizePreparation) {
     # Revalidate existing qualification; never run Prepare, Asset, Qualification or Pilot here.
     Assert-PreparedReadiness
@@ -830,6 +845,13 @@ if ($prepared.formalSmokeIncluded -ne $false) {
 Approve-HardwareProfile
 Invoke-FormalStage -Stage "Asset"
 Assert-WindowGuardCount -ExpectedCount 0
+if ($ScreeningOnly) {
+    Assert-IdleMeasurementHost -Label 'screening-pair'
+    Invoke-FormalStage -Stage 'ScreeningPair'
+    Assert-WindowGuardCount -ExpectedCount 0
+    Write-Host 'SCREENING_PAIR_COMPLETE: two diagnostic runs, no formal evidence.'
+    return
+}
 Assert-IdleMeasurementHost -Label "qualification"
 Invoke-FormalStage -Stage "Qualification"
 Assert-PreparedReadiness -QualificationBoundaryOnly:$QualificationOnly

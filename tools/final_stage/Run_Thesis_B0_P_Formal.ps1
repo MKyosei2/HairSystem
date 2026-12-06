@@ -11,7 +11,9 @@ param(
         "Report",
         "VerifyBranches",
         "FinalGate",
-        "Archive"
+        "Archive",
+        "ScreeningPair",
+        "ScreeningThree"
     )]
     [string]$Stage = "Prepare",
     [string]$Repo = "C:\Users\kyose\source\repos\HairSystem",
@@ -2022,6 +2024,21 @@ switch ($Stage) {
         Invoke-PreFormalQualificationSuite -Session $session
 
         Add-CompletedStage -Session $session -Name "Asset"
+    }
+
+    "ScreeningPair" {
+        $session = Load-Session
+        Assert-CompletedStages -Session $session -Required @("Prepare","Asset")
+        if ((@($session.Value.completedStages) -join ',') -cne 'Prepare,Asset') { throw 'Screening requires a frozen session before any formal measurement.' }
+        Invoke-Matrix -Session $session -Profile "performance" -Scenarios "S14" -SeedList "1" -RepeatCount 1 -Output (Join-Path $OutputRoot "screening\$($session.Value.sessionId)\pair") -ExpectedRunCount 2
+    }
+    "ScreeningThree" {
+        $session = Load-Session
+        Assert-CompletedStages -Session $session -Required @("Prepare","Asset")
+        if ((@($session.Value.completedStages) -join ',') -cne 'Prepare,Asset') { throw 'Screening requires a frozen session before any formal measurement.' }
+        $pairPath=Join-Path $OutputRoot "screening\$($session.Value.sessionId)\pair"
+        Assert-MatrixSummaryContract -Output $pairPath -Profile "performance" -ExpectedRuns 2
+        Invoke-Matrix -Session $session -Profile "performance" -Scenarios "S01,S11,S14" -SeedList "1" -RepeatCount 1 -Output (Join-Path $OutputRoot "screening\$($session.Value.sessionId)\three") -ExpectedRunCount 6
     }
 
     "Smoke" {

@@ -11,7 +11,9 @@ param(
         "Report",
         "VerifyBranches",
         "FinalGate",
-        "Archive"
+        "Archive",
+        "ScreeningPair",
+        "ScreeningThree"
     )]
     [string]$Stage = "Prepare",
     [string]$Repo = "C:\Users\kyose\source\repos\HairSystem",
