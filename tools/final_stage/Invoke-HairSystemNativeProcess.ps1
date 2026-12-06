@@ -36,6 +36,7 @@ function Invoke-HairSystemNativeProcess {
         processStarted = $false; failureKind = $null
         executableSha256 = $null; signatureStatus = $null; signerThumbprint = $null
         codeIntegrityEvents = @(); codeIntegrityReadStatus = 'NOT_REQUESTED'
+        codeIntegrityCorrelation = 'NOT_REQUESTED'
         rootFailureKind = $null; rootNativeErrorCode = $null; rootBlockedExecutable = $null; rootEvidencePath = $null; policyIds = @()
     }
     $process = $null; $outStream = $null; $errStream = $null
@@ -130,21 +131,33 @@ function Invoke-HairSystemNativeProcess {
                     $matched=@()
                     for ($attempt=0;$attempt -lt 4;$attempt++) {
                         $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3033,3077,3089; StartTime=$since} -MaxEvents 100 -ErrorAction SilentlyContinue)
-                        $matched=@($events | Where-Object { $_.Message -and $_.Message.IndexOf($name,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
+                        $matched=@($events | Where-Object {
+                            $body=''
+                            try { $body=$_.ToXml() } catch {}
+                            ($body -and $body.IndexOf($name,[StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+                            ($_.Message -and $_.Message.IndexOf($name,[StringComparison]::OrdinalIgnoreCase) -ge 0)
+                        })
                         if ($matched.Count) { break }
                         if ($attempt -lt 3) { Start-Sleep -Milliseconds 300 }
                     }
                     $record.codeIntegrityEvents = @($matched | ForEach-Object {
                         $ev=$_
-                        $ids=@()
+                        $ids=@(); $rawXml=$null; $activityId=$null; $eventData=@()
                         try {
-                            [xml]$xml=$ev.ToXml()
+                            $rawXml=$ev.ToXml()
+                            [xml]$xml=$rawXml
                             $ids=@($xml.SelectNodes("//*[local-name()='Data']") | Where-Object { $_.GetAttribute('Name') -match '^(PolicyID|PolicyId|PolicyGUID|PolicyGuid)$' } | ForEach-Object { $_.InnerText } | Where-Object { $_ -match '^\{?[0-9a-fA-F-]{36}\}?$' })
+                            $correlation=$xml.SelectSingleNode("//*[local-name()='System']/*[local-name()='Correlation']")
+                            if($null -ne $correlation){$activityId=$correlation.GetAttribute('ActivityID')}
+                            $eventData=@($xml.SelectNodes("//*[local-name()='EventData']/*[local-name()='Data']") | ForEach-Object {
+                                [ordered]@{name=$_.GetAttribute('Name');value=$_.InnerText}
+                            })
                         } catch {}
-                        [ordered]@{id=$ev.Id; recordId=$ev.RecordId; timeCreated=$ev.TimeCreated.ToUniversalTime().ToString('o'); message=$ev.Message;policyIds=$ids}
+                        [ordered]@{id=$ev.Id; recordId=$ev.RecordId; timeCreated=$ev.TimeCreated.ToUniversalTime().ToString('o'); message=$ev.Message;policyIds=$ids;activityId=$activityId;eventData=$eventData;rawXml=$rawXml}
                     })
                     $record.policyIds=@($record.codeIntegrityEvents | ForEach-Object { $_.policyIds } | Sort-Object -Unique)
                     $record.codeIntegrityReadStatus = if ($matched.Count) { 'MATCHING_EVENTS' } else { 'UNAVAILABLE_OR_EMPTY' }
+                    $record.codeIntegrityCorrelation = 'RECENT_BASENAME_MATCH_NOT_POLICY_CERTIFICATION'
                 } catch { $record.codeIntegrityReadStatus = 'UNAVAILABLE_OR_EMPTY'; $record['codeIntegrityReadError'] = $_.Exception.Message }
             }
         }

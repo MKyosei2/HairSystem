@@ -1,11 +1,12 @@
 # Checks ordinary packaging without launching either research executable.
 [CmdletBinding()]
-param([string]$Repo=(Join-Path $PSScriptRoot '..\..'),[ValidateSet('Debug','Release')][string]$Configuration='Release')
+param([string]$Repo=(Join-Path $PSScriptRoot '..\..'),[ValidateSet('Debug','Release')][string]$Configuration='Release',[ValidateSet('Both','Viewer','Experiment')][string]$Target='Both')
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
 function Require([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
-foreach($name in @('HairSystem','HairSystemExperiment')){
+$names=switch($Target){'Viewer'{'HairSystem'} 'Experiment'{'HairSystemExperiment'} default{'HairSystem';'HairSystemExperiment'}}
+foreach($name in $names){
     $project=Join-Path $Repo ($name+'.vcxproj')
     [xml]$xml=[IO.File]::ReadAllText($project)
     $ns=New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
@@ -41,6 +42,7 @@ foreach($name in @('HairSystem','HairSystemExperiment')){
     }finally{$reader.Dispose();$stream.Dispose()}
     Write-Host "PACKAGING_CHECKED: $name SHA256=$((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)"
 }
+if($Target -ne 'Experiment'){
 [xml]$targets=[IO.File]::ReadAllText((Join-Path $Repo 'Directory.Build.targets'))
 $ns=New-Object System.Xml.XmlNamespaceManager($targets.NameTable)
 $ns.AddNamespace('m','http://schemas.microsoft.com/developer/msbuild/2003')
@@ -55,4 +57,5 @@ foreach($shader in $shaders){
         Require ((Get-FileHash -LiteralPath $deployed -Algorithm SHA256).Hash -ceq $expected) "Deployed shader mismatch: $relative"
     }
 }
-Write-Host 'EXECUTABLE_PACKAGING_PASS (not an OS execution admission or formal readiness result)'
+}
+Write-Host "EXECUTABLE_PACKAGING_PASS target=$Target (not an OS execution admission or formal readiness result)"

@@ -79,6 +79,14 @@ $null=[System.Management.Automation.Language.Parser]::ParseInput($producer,[ref]
 Require (@($producerErrors).Count -eq 0) 'Release producer parse failure'
 foreach ($token in @('CertificateStore','ExternalSignTool','/dlib','/dmdf','/tr','/td','/p:HairGpuFormalBuild=true','/p:HairGpuStep0ProfileEnabled=false','/p:HairGpuReusePreparedExperiment=true','/p:BuildProjectReferences=false','/p:HairGpuFormalSelfTest=false','Get-FormalApprovedArtifacts','SIGNED_RELEASE_READY_FOR_OWNER_REVIEW','The current formal contract requires both EXEs to have the same signer certificate.')) { Has $producer $token }
 foreach ($token in @('New-SelfSignedCertificate','Import-Certificate','Set-ExecutionPolicy','--self-test','--native-self-test','--shader-self-test','/S SCHEME_MIN')) { Lacks $producer $token }
+$admissionDiagnostic=Read-Source (Join-Path $tools 'Test-ExecutableAdmission.ps1')
+$diagnosticTokens=$null;$diagnosticErrors=$null
+$null=[System.Management.Automation.Language.Parser]::ParseInput($admissionDiagnostic,[ref]$diagnosticTokens,[ref]$diagnosticErrors)
+Require (@($diagnosticErrors).Count -eq 0) 'Independent executable diagnostic parser failure'
+foreach($token in @('HistoricalSessionDirectory','21e206250d902912fc429c0c024dcc992f522466','10.0.26200','formalEvidence=$false','sourceIdentityVerified=$false','/t:Build','/p:BuildProjectReferences=false','--native-self-test','--self-test','OS_EXECUTION_BLOCKED')){Has $admissionDiagnostic $token}
+foreach($token in @('/t:Rebuild','Set-ExecutionPolicy','New-SelfSignedCertificate','Unblock-File','-ResumePrepared')){Lacks $admissionDiagnostic $token}
+$packaging=Read-Source (Join-Path $root 'tests\final_stage\Test-WindowsExecutablePackaging.ps1')
+Has $packaging "[ValidateSet('Both','Viewer','Experiment')]"
 $offline=Read-Source (Join-Path $tools 'Review-HistoricalFormalResults.ps1')
 $reviewTokens=$null;$reviewErrors=$null
 $null=[System.Management.Automation.Language.Parser]::ParseInput($offline,[ref]$reviewTokens,[ref]$reviewErrors)
