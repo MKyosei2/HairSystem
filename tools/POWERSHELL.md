@@ -64,3 +64,22 @@ All tracked scripts are parsed by the Windows CI parser check before native
 builds when CI is available. A parser pass does not imply a runtime pass.
 
 Build ownership: use ApprovedArtifact for already authorized artifacts without rebuilding or signing. LocalResearch and LocalBuild require fresh formal binaries; an IDE build receipt alone cannot certify source identity. Prepare runs the native preparation suite once, then the dependency/plan audit; Asset keeps its independent final checks. Ordinary build and formal execution remain separate.
+
+
+## Windows policy preflight (before formal preparation)
+
+Run from clean main in Windows PowerShell 5.1:
+
+```powershell
+& .\tools\final_stage\Get-WindowsPolicyPreflight.ps1 -Repo $PWD.Path
+```
+This reads existing Code Integrity records, associates image-name candidates with
+nonempty ActivityIDs, preserves raw XML and all named event fields, and exports
+local policy enumeration, image SHA-256, Authenticode and certificate metadata.
+It does not launch HairSystem, build, sign, install certificates, change security
+settings or claim formal readiness. Authenticode validity and local certificate
+inventory are not proof of Windows execution permission. Missing fields or
+unreadable logs are unknown, not an allow decision. If CiTool access is denied,
+run the same diagnostic in an elevated PowerShell if authorized; do not change
+policy. A matching event is not proof of the current file hash. The official
+70.32 runner is unchanged and requires actual normal execution admission.

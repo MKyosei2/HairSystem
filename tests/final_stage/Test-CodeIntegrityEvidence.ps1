@@ -1,0 +1,16 @@
+$ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '..\..\tools\final_stage\Read-CodeIntegrityEvidence.ps1')
+$xml1='<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><EventID>3077</EventID><EventRecordID>1</EventRecordID><Correlation ActivityID="{12345678-1234-1234-1234-123456789abc}"/></System><EventData><Data Name="FileName">\Device\Volume1\HairSystem.exe</Data><Data Name="RequestedSigningLevel">12</Data></EventData></Event>'
+$xml2='<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><EventID>3089</EventID><EventRecordID>2</EventRecordID><Correlation ActivityID="{12345678-1234-1234-1234-123456789ABC}"/></System><EventData><Data Name="VerificationError">7</Data></EventData></Event>'
+$xml3='<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><EventID>3089</EventID><EventRecordID>3</EventRecordID></System><EventData><Data Name="VerificationError">8</Data></EventData></Event>'
+$events=@(foreach($x in @($xml1,$xml2,$xml3)){ConvertFrom-HairSystemCodeIntegrityXml -RawXml $x})
+$found=@(Select-HairSystemCodeIntegrityEvents -Events $events)
+if($found.Count -ne 2 -or $found[0].match -ne 'IMAGE_NAME_CANDIDATE' -or $found[1].match -ne 'SAME_ACTIVITY_CANDIDATE'){throw 'Event correlation fixture failed.'}
+if($found[0].eventData[1].value -ne '12' -or $found[1].eventData[0].value -ne '7'){throw 'Signing field preservation failed.'}
+if(@(Select-HairSystemCodeIntegrityEvents -Events @()).Count -ne 0){throw 'Empty input fixture failed.'}
+foreach($file in @('Read-CodeIntegrityEvidence.ps1','Get-WindowsPolicyPreflight.ps1')){
+    $tokens=$null;$errors=$null
+    [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot ('..\..\tools\final_stage\'+$file)),[ref]$tokens,[ref]$errors)
+    if(@($errors).Count){throw ($errors | Out-String)}
+}
+Write-Host 'Code Integrity read-only evidence fixtures PASS'

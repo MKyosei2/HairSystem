@@ -13,6 +13,10 @@ jobs:
         with:
           fetch-depth: 0
       - uses: microsoft/setup-msbuild@v2
+      - name: Read-only Code Integrity parser fixtures
+        shell: powershell
+        run: |
+          & .\tests\final_stage\Test-CodeIntegrityEvidence.ps1
       - name: Build native foundation
         id: native_build
         shell: powershell
