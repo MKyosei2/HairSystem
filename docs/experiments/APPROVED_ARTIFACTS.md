@@ -50,3 +50,9 @@ artifact arguments. Do not rebuild prepared artifacts. Both actual EXE starts,
 native regression, shader, qualification and storage checks remain mandatory.
 If either is denied, request authorized release deployment or use a permitted
 experiment environment. No change of Windows policy is implied or performed.
+
+## Historical release ownership
+
+The August 13 runner at commit 6d7ca21dc3bae9c9db0333742aef2c38cf84d16f used a formal Release build, signing, actual Viewer native/shader launch probes and post-sign hash pinning. The August 22 original successful run log and signer have not been recovered. This is source-based comparison, not evidence of current machine approval.
+
+LocalBuild now rebuilds the native experiment once in Prepare and pins its verified hash and signer. Asset builds only the Viewer with the formal settings, restores the existing post-sign Viewer readiness check and reuses the same signed native bytes. Both modes retain all tests and actual OS admission; explicit policy denials remain fatal. Start a fresh session with authorized signing or an authorized artifact. No old measurements are reused.

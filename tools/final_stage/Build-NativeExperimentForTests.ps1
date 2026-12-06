@@ -1,10 +1,11 @@
 # Build the native dependency before legacy compatibility regression tests.
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$Repo,[switch]$VerifyOnly,[string]$ExpectedSha256,[string]$ExpectedSigner)
+param([Parameter(Mandatory=$true)][string]$Repo,[switch]$VerifyOnly,[switch]$Rebuild,[string]$ExpectedSha256,[string]$ExpectedSigner)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $Repo = (Resolve-Path -LiteralPath $Repo).ProviderPath
 if ($VerifyOnly) {
+    if ($Rebuild) { throw 'VerifyOnly and Rebuild are mutually exclusive.' }
     $exe=Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
     if ($ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $ExpectedSigner -notmatch '^[0-9a-fA-F]{40}$') { throw 'Explicit expected hash and signer required.' }
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $ExpectedSha256) { throw 'Pre-deployed native tool hash mismatch.' }
@@ -24,7 +25,9 @@ else {
     if ($LASTEXITCODE -ne 0 -or $found.Count -lt 1) { throw 'MSBuild discovery failed.' }
     $msbuild = ([string]$found[0]).Trim()
 }
-& $msbuild $project /m /p:Configuration=Release /p:Platform=x64 | Out-Host
+$buildArgs=@($project,'/m','/p:Configuration=Release','/p:Platform=x64')
+if ($Rebuild) { $buildArgs += '/t:Rebuild' }
+& $msbuild @buildArgs | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "Native dependency build failed: $LASTEXITCODE" }
 $exe = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
 if (-not [IO.File]::Exists($exe)) { throw 'Native dependency executable missing.' }

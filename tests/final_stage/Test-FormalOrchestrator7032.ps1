@@ -67,9 +67,30 @@ foreach ($field in @('commit','sourceTreeSha','formalRevision','configuration','
     $mock.$field=$old
     Require $rejected "Approved metadata mismatch accepted: $field"
 }
+$legacy=Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Formal.ps1')
+foreach ($marker in @('prepareNativeSha256','prepareNativeSignerThumbprint','Get-FormalNativeIdentity','HairSystem.vcxproj','-Repo $Repo -Rebuild','Viewer changed during post-sign execution probes.')) { Has $legacy $marker }
+$buildStart=$legacy.IndexOf('function Build-FormalRelease {')
+$buildEnd=$legacy.IndexOf('function Assert-FrozenInputs {',$buildStart)
+Require ($buildStart -ge 0 -and $buildEnd -gt $buildStart) 'Formal build ownership missing'
+$assetBuild=$legacy.Substring($buildStart,$buildEnd-$buildStart)
+Lacks $assetBuild 'HairSystem.sln'
+Lacks $assetBuild 'HairSystemExperiment.vcxproj'
+Lacks $assetBuild 'Sign native formal tool'
+Has $assetBuild '-ExpectedSha256 $preparedNative.sha256'
+Has $assetBuild '$nativeFinal.sha256'
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('hair process '+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($temp)
 try {
+    $tokens=$null;$errors=$null
+    $ast=[System.Management.Automation.Language.Parser]::ParseInput($legacy,[ref]$tokens,[ref]$errors)
+    Require (@($errors).Count -eq 0) 'Base runner parse failure'
+    $writer=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Write-JsonFile'},$true)
+    Require ($null -ne $writer) 'JSON writer missing'
+    . ([scriptblock]::Create($writer.Extent.Text))
+    $jsonPath=Join-Path $temp 'atomic.json'
+    Write-JsonFile -Value @{status='FIRST'} -Path $jsonPath
+    Write-JsonFile -Value @{status='SECOND'} -Path $jsonPath
+    Require (((Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json).status) -eq 'SECOND') 'Atomic JSON replacement failed'
     $fixture = Join-Path $temp 'fake-nvidia.cmd'
     [IO.File]::WriteAllText($fixture,@'
 @echo off
