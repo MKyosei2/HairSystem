@@ -206,7 +206,11 @@ function Invoke-HairSystemNativeProcess {
             $marker=[ordered]@{kind=$record.rootFailureKind;nativeErrorCode=$record.rootNativeErrorCode;executable=$record.rootBlockedExecutable;evidence=$record.rootEvidencePath;policyIds=@($record.policyIds)}
             [Console]::Error.WriteLine('HAIRSYSTEM_POLICY_DENIAL '+($marker | ConvertTo-Json -Compress -Depth 5))
         }
-        throw "$Label failed. FailureKind=$($record.failureKind) ExitCode=$($record.exitCode) NativeErrorCode=$($record.nativeErrorCode) Message=$($record.message) Evidence=$recordPath"
+        $rootDetail=''
+        if ($record.rootFailureKind -eq 'EXECUTION_POLICY_BLOCKED') {
+            $rootDetail=" RootFailureKind=$($record.rootFailureKind) RootNativeErrorCode=$($record.rootNativeErrorCode) RootBlockedExecutable=$($record.rootBlockedExecutable) RootEvidence=$($record.rootEvidencePath) PolicyIds=$($record.policyIds -join ',')"
+        }
+        throw "$Label failed. FailureKind=$($record.failureKind) ExitCode=$($record.exitCode) NativeErrorCode=$($record.nativeErrorCode) Message=$($record.message) Evidence=$recordPath$rootDetail"
     }
     Write-Host ("[PASS] {0} ExitCode={1}" -f $Label,$record.exitCode) -ForegroundColor Green
     return [pscustomobject]$record

@@ -50,9 +50,9 @@ fs::path findFxc(){
 void csv(const fs::path& p,Findings& f){
     if(!fs::is_regular_file(p)){f.add("E_TELEMETRY_MISSING","Formal telemetry CSV is missing.",pathstr(p));return;}
     auto rows=parseCsv(readFile(p));
-    std::vector<std::string> required={"schema_version","frame","source_frame","variant","feature_mask","proposal_ms_ewma","full_dynamic_ms_ewma","used_full_dynamic","ground_truth_samples","false_static_samples","false_dynamic_samples","position_rmse_mm","position_max_mm","follower_error_mm","render_error_mm"};
-    for(unsigned i=0;i<64;++i)required.push_back("counter_"+std::to_string(i));
-    auto cols=rows.empty()?std::set<std::string>{}:setof(rows.front());std::vector<std::string> missing;for(auto& k:required)if(!cols.count(k))missing.push_back(k);
+    std::vector<std::string> requiredColumns={"schema_version","frame","source_frame","variant","feature_mask","proposal_ms_ewma","full_dynamic_ms_ewma","used_full_dynamic","ground_truth_samples","false_static_samples","false_dynamic_samples","position_rmse_mm","position_max_mm","follower_error_mm","render_error_mm"};
+    for(unsigned i=0;i<64;++i)requiredColumns.push_back("counter_"+std::to_string(i));
+    auto cols=rows.empty()?std::set<std::string>{}:setof(rows.front());std::vector<std::string> missing;for(auto& k:requiredColumns)if(!cols.count(k))missing.push_back(k);
     if(!missing.empty())f.add("E_TELEMETRY_COLUMNS","Missing columns: "+join(missing),pathstr(p));
     if(rows.size()<2)f.add("E_TELEMETRY_EMPTY","Formal telemetry has no rows.",pathstr(p));
 }

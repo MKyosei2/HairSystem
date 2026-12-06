@@ -237,7 +237,7 @@ std::uint64_t importFinalRun(NativeSqlite& db,const Json& meta,const fs::path& d
     if(r["measurement_mode"].kind==Json::Kind::Null)r["measurement_mode"]=get(meta,"measurement_mode");
     if(r["hardware_profile"].kind==Json::Kind::Null)r["hardware_profile"]=get(meta,"hardware_profile");
     if(get(validation,"aggregate").kind==Json::Kind::Object){
-        auto aggregate=get(validation,"aggregate");auto memory=get(validation,"processMemory");
+        auto aggregate=get(validation,"aggregate");
         for(auto kv:std::map<std::string,std::string>{{"avg_frame_ms","averageFrameMilliseconds"},{"p95_frame_ms","p95FrameMilliseconds"},{"p99_frame_ms","p99FrameMilliseconds"},{"sample_count","frameCount"}})
             if(r[kv.first].kind==Json::Kind::Null)r[kv.first]=numeric(get(aggregate,kv.second),kv.first=="sample_count");
         for(auto kv:std::map<std::string,std::string>{{"peak_vram_mb","peakDxgiLocalUsageMiB"},{"peak_ram_mb","peakProcessPrivateMiB"},{"vram_slope_mb_per_min","dxgiLocalUsageSlopeMiBPerMin"},{"ram_slope_mb_per_min","processPrivateSlopeMiBPerMin"}})
