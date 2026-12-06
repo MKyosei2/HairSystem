@@ -125,8 +125,8 @@ int wmain(int argc,wchar_t** argv) {
             if(!n||n>=exe.size())throw std::runtime_error("Cannot locate current executable");exe.resize(n);
             return executionAdmissionSelfTest(exe,argc==3?fs::path(argv[2]):fs::path{});
         }
-        if(argc==4&&std::wstring_view(argv[1])==L"--execution-admission-check-signature"){
-            std::cout<<dumpJson(verifyExecutionAdmissionSignature(argv[2],utf8(argv[3])))<<"\n";return 0;
+        if((argc==4||argc==5)&&std::wstring_view(argv[1])==L"--execution-admission-check-signature"){
+            std::cout<<dumpJson(verifyExecutionAdmissionSignature(argv[2],utf8(argv[3]),argc==5?utf8(argv[4]):std::string{}))<<"\n";return 0;
         }
         if(argc==2&&std::wstring_view(argv[1])==L"--self-test"){
             std::wstring exe(32768,L'\0');DWORD n=GetModuleFileNameW(nullptr,exe.data(),static_cast<DWORD>(exe.size()));
@@ -430,7 +430,7 @@ int wmain(int argc,wchar_t** argv) {
             std::cout<<"DEVELOPMENT_SESSION_CREATED (formalEvidence=false)\n";return 0;
         }
         std::cerr<<"HairSystemExperiment foundation (development only)\n"
-                 <<"  --self-test\n  --execution-admission-self-test [REPORT_JSON]\n  --execution-admission-check-signature EXE THUMBPRINT\n  --sha256 FILE\n  --validate-json FILE\n"
+                 <<"  --self-test\n  --execution-admission-self-test [REPORT_JSON]\n  --execution-admission-check-signature EXE THUMBPRINT [EXPECTED_SHA256]\n  --sha256 FILE\n  --validate-json FILE\n"
                  <<"  --new-development-session OUTPUT ID REPO GIT_EXE EXPECTED_COMMIT\n"
                  <<"  --prepare-development OUTPUT ID REPO GIT_EXE MSBUILD_EXE NVIDIA_SMI_EXE POWERSHELL_EXE CERT_THUMBPRINT EXPECTED_COMMIT\n"
                  <<"  --qualification-plan\n  --matrix-plan REPO formal|qualification [thermalCycles]\n"

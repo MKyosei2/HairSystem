@@ -24,7 +24,10 @@ param(
     [string]$SigningSubjectLike = "HairSystem Internal Test Signing",
     [ValidateSet("CurrentUser","LocalMachine")]
     [string]$SigningStoreScope = "CurrentUser",
-    [string]$SigningThumbprint = ""
+    [string]$SigningThumbprint = "",
+    [ValidateSet('LocalBuild','ApprovedArtifact')][string]$ArtifactMode = 'LocalBuild',
+    [string]$ApprovedManifest = "",
+    [string]$ApprovedManifestSha256 = ""
 )
 
 Set-StrictMode -Version Latest
@@ -56,6 +59,10 @@ if (Test-Path -LiteralPath $ChcpPath -PathType Leaf) {
 $Repo = [IO.Path]::GetFullPath($Repo)
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 . (Join-Path $Repo "tools\final_stage\Invoke-HairSystemNativeProcess.ps1")
+. (Join-Path $Repo "tools\final_stage\FormalApprovedArtifacts.ps1")
+if ($ArtifactMode -eq 'ApprovedArtifact') {
+    if (-not $ApprovedManifest -or $ApprovedManifestSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $SigningThumbprint -notmatch '^[0-9a-fA-F]{40}$') { throw 'Explicit authorized manifest/hash/signer required.' }
+} elseif ($ApprovedManifest -or $ApprovedManifestSha256) { throw 'Manifest arguments require ApprovedArtifact mode.' }
 $SessionsRoot = Join-Path $OutputRoot "sessions"
 $CurrentSessionPointer = Join-Path $OutputRoot "CURRENT_SESSION.txt"
 $ExpectedRemotePattern = "MKyosei2/HairSystem"
@@ -667,7 +674,22 @@ function Assert-CompletedStages {
     }
 }
 
+function Get-CurrentApprovedArtifacts {
+    $identity=Get-RepositoryIdentity
+    $revision=[Environment]::GetEnvironmentVariable('HAIRGPU_FORMAL_REVISION','Process')
+    if (-not $revision) { $revision='70.29' }
+    Get-FormalApprovedArtifacts -Repo $Repo -ManifestPath $ApprovedManifest -ManifestSha256 $ApprovedManifestSha256 -Commit $identity.Head -Tree $identity.Tree -Revision $revision -Signer $SigningThumbprint
+}
 function Invoke-StaticContractChecks {
+    $native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+    $signLogs = Join-Path (Join-Path $OutputRoot 'process_logs') ('prepare_native_sign_'+[guid]::NewGuid().ToString('N'))
+    if ($ArtifactMode -eq 'ApprovedArtifact') {
+        $approved=Get-CurrentApprovedArtifacts
+        & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo -VerifyOnly -ExpectedSha256 $approved.nativeSha256 -ExpectedSigner $SigningThumbprint
+        $viewer=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
+        Invoke-NativeChecked -FilePath $viewer -Arguments @('--native-self-test') -Label 'Approved Viewer execution admission' -TimeoutSeconds 60
+        Invoke-NativeChecked -FilePath $native -Arguments @('--self-test') -Label 'Approved native execution admission' -TimeoutSeconds 300
+    } else {
     $signing = Assert-FormalSigningReady
     & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo
     $native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
@@ -679,14 +701,20 @@ function Invoke-StaticContractChecks {
             Invoke-NativeChecked -FilePath (Get-MSBuildPath) -Arguments @((Join-Path $Repo 'HairSystemExperiment.vcxproj'),'/m','/t:Rebuild','/p:Configuration=Release','/p:Platform=x64') -Label 'Fresh native build for explicitly selected signer' -TimeoutSeconds 1800
         }
     }
-    $signLogs = Join-Path (Join-Path $OutputRoot 'process_logs') ('prepare_native_sign_'+[guid]::NewGuid().ToString('N'))
-    Invoke-NativeChecked -FilePath 'powershell.exe' -Arguments @('-NoProfile','-NonInteractive','-File',$signing.SignScript,'-BuildRoot',(Split-Path -Parent $native),'-Thumbprint',$signing.Certificate.Thumbprint,'-StoreScope',$SigningStoreScope,'-EvidenceRoot',$signLogs) -Label 'Sign native preparation tool' -TimeoutSeconds 900
+    Invoke-NativeChecked -FilePath 'powershell.exe' -Arguments @('-NoProfile','-NonInteractive','-File',$signing.SignScript,'-BuildRoot',(Split-Path -Parent $native),'-Thumbprint',$signing.Certificate.Thumbprint,'-StoreScope',$SigningStoreScope,'-EvidenceRoot',$signLogs,'-SignOnly') -Label 'Sign native preparation tool' -TimeoutSeconds 900
     $signature = Get-AuthenticodeSignature -LiteralPath $native
     if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine $signing.Certificate.Thumbprint) { throw 'Native preparation signature mismatch.' }
+    }
     & (Join-Path $Repo 'tools\final_stage\Test-NativePreparationContracts.ps1') -Repo $Repo -NoBuild -EvidenceRoot (Join-Path $signLogs 'contract_tests')
     & (Join-Path $Repo 'tools\final_stage\Test-NativeOnlyContracts.ps1') -Repo $Repo
     $preflightPath = Join-Path (Join-Path $OutputRoot 'process_logs') ('strict_preflight_'+[guid]::NewGuid().ToString('N')+'.json')
     Invoke-NativeChecked -FilePath $native -Arguments @('--preflight',$Repo,$preflightPath,'required','clean') -Label 'Strict native source and shader preflight' -TimeoutSeconds 900
+    if ($ArtifactMode -eq 'ApprovedArtifact') {
+        $approved=Get-CurrentApprovedArtifacts
+        Invoke-NativeChecked -FilePath $native -Arguments @('--execution-admission-check-signature',$native,$SigningThumbprint,$approved.nativeSha256) -Label 'Native approved tool identity' -TimeoutSeconds 120
+        Invoke-NativeChecked -FilePath $native -Arguments @('--execution-admission-check-signature',(Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'),$SigningThumbprint,$approved.viewerSha256) -Label 'Native approved Viewer identity' -TimeoutSeconds 120
+        $null=Get-CurrentApprovedArtifacts
+    }
     # The native regression suite runs before preparation.
     Invoke-NativeChecked `
         -FilePath "git.exe" `
@@ -998,7 +1026,14 @@ function Assert-NativeFormalTool {
 function Build-FormalRelease {
     param([Parameter(Mandatory = $true)]$Session)
 
-    $signing = Assert-FormalSigningReady
+    $approved=$null
+    if ($Session.Value.PSObject.Properties['artifactMode'] -and $Session.Value.artifactMode -ne $ArtifactMode) { throw 'Cannot change artifact mode after Prepare.' }
+    if ($ArtifactMode -eq 'ApprovedArtifact') {
+        $approved=Get-CurrentApprovedArtifacts
+        if ($Session.Value.approvedManifestSha256 -ine $approved.manifestSha256) { throw 'Approved manifest changed after Prepare.' }
+    }
+    $signing=$null
+    if ($null -eq $approved) { $signing = Assert-FormalSigningReady }
     $msbuild = Get-MSBuildPath
     $solution = Join-Path $Repo "HairSystem.sln"
     $log = Join-Path $Session.Directory "logs\formal_release_build.log"
@@ -1009,6 +1044,9 @@ function Build-FormalRelease {
         throw "Close the running HairSystem before rebuilding."
     }
 
+    $nativeRoot = Join-Path $Repo "bin\Release\HairSystemExperiment"
+    $nativeExe = Join-Path $nativeRoot "HairSystemExperiment.exe"
+    if ($null -eq $approved) {
     Remove-Item `
         -LiteralPath $buildRoot `
         -Recurse -Force -ErrorAction SilentlyContinue
@@ -1045,41 +1083,37 @@ function Build-FormalRelease {
         capturedAtUtc = [DateTime]::UtcNow.ToString("o")
     })
 
-    # Remove Mark-of-the-Web if it somehow propagated into copied build inputs.
-    # This does not bypass App Control; the executable still must be validly
-    # signed and must pass the actual execution-policy probe below.
-    Get-ChildItem `
-        -LiteralPath $buildRoot `
-        -Recurse `
-        -File `
-        -ErrorAction SilentlyContinue |
-        ForEach-Object {
-            Unblock-File -LiteralPath $_.FullName -ErrorAction SilentlyContinue
-        }
-
+    # Preserve deployment trust metadata; do not remove security markings.
     $nativeProject = Join-Path $Repo "HairSystemExperiment.vcxproj"
-    $nativeRoot = Join-Path $Repo "bin\Release\HairSystemExperiment"
-    $nativeExe = Join-Path $nativeRoot "HairSystemExperiment.exe"
     Invoke-NativeChecked `
         -FilePath $msbuild `
         -Arguments @($nativeProject, "/m", "/t:Rebuild", "/p:Configuration=Release", "/p:Platform=x64") `
         -Label "Build native formal report and integrity gate"
     if (-not (Test-Path -LiteralPath $nativeExe -PathType Leaf)) { throw "Native formal executable missing." }
+    } else {
+        # Copy provenance only, not binaries.
+        $manifestCopy=Join-Path $Session.Directory 'integrity\approved_artifacts.json'
+        if ([IO.File]::Exists($manifestCopy) -or [IO.File]::Exists($log)) { throw 'Approved provenance already exists.' }
+        [IO.File]::WriteAllBytes($manifestCopy,$approved.manifestBytes)
+        [IO.File]::Copy($approved.buildLogPath,$log,$false)
+        if ((Get-FileHash -LiteralPath $log -Algorithm SHA256).Hash -ine $approved.manifest.buildLogSha256) { throw 'Approved build log changed during copy.' }
+    }
     $signPhase = "SIGN_EXECUTION"
     try {
+    if ($null -eq $approved) {
     Invoke-NativeChecked `
         -FilePath "powershell.exe" `
         -Arguments @(
             "-NoProfile",
             "-NonInteractive",
-            "-ExecutionPolicy", "Bypass",
             "-File", $signing.SignScript,
             "-BuildRoot", $buildRoot,
             "-Thumbprint", $signing.Certificate.Thumbprint,
             "-StoreScope", $SigningStoreScope,
-            "-EvidenceRoot", (Join-Path $Session.Directory "integrity\signing_processes")
+            "-EvidenceRoot", (Join-Path $Session.Directory "integrity\signing_processes"), "-SignOnly"
         ) `
         -Label "Authenticode sign formal Release output" -TimeoutSeconds 900
+    }
 
     $signPhase = "SIGNATURE_VALIDATION"
     $viewerSignature = Get-AuthenticodeSignature -LiteralPath $viewer
@@ -1090,9 +1124,7 @@ function Build-FormalRelease {
         throw "Formal Viewer signature has no signer certificate."
     }
 
-    $expectedThumbprint = (
-        [string]$signing.Certificate.Thumbprint
-    ).ToUpperInvariant()
+    $expectedThumbprint = if ($null -ne $approved) { $approved.signerThumbprint } else { ([string]$signing.Certificate.Thumbprint).ToUpperInvariant() }
     $observedThumbprint = (
         [string]$viewerSignature.SignerCertificate.Thumbprint
     ).ToUpperInvariant()
@@ -1147,7 +1179,8 @@ function Build-FormalRelease {
         status = "PASS"
         signerSubject = [string]$viewerSignature.SignerCertificate.Subject
         signerThumbprint = $observedThumbprint
-        signingStoreScope = $SigningStoreScope
+        signingStoreScope = $(if ($null -ne $approved) { 'ApprovedArtifact' } else { $SigningStoreScope })
+        artifactMode = $ArtifactMode
         signatureStatus = [string]$viewerSignature.Status
         signatureStatusMessage = [string]$viewerSignature.StatusMessage
         viewerPath = $viewer
@@ -1164,14 +1197,21 @@ function Build-FormalRelease {
         Get-FileHash -LiteralPath $signingEvidencePath -Algorithm SHA256
     ).Hash.ToLowerInvariant()
 
+    if ($null -eq $approved) {
     Invoke-NativeChecked `
         -FilePath "powershell.exe" `
-        -Arguments @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $signing.SignScript, "-BuildRoot", $nativeRoot, "-Thumbprint", $observedThumbprint, "-StoreScope", $SigningStoreScope, "-EvidenceRoot", (Join-Path $Session.Directory "integrity\native_signing_processes")) `
+        -Arguments @("-NoProfile", "-NonInteractive", "-File", $signing.SignScript, "-BuildRoot", $nativeRoot, "-Thumbprint", $observedThumbprint, "-StoreScope", $SigningStoreScope, "-EvidenceRoot", (Join-Path $Session.Directory "integrity\native_signing_processes"), "-SignOnly") `
         -Label "Sign native formal tool" -TimeoutSeconds 900
+    }
     $nativeSignature = Get-AuthenticodeSignature -LiteralPath $nativeExe
     if ($nativeSignature.Status -ne "Valid" -or $null -eq $nativeSignature.SignerCertificate -or $nativeSignature.SignerCertificate.Thumbprint -ine $observedThumbprint) { throw "Native formal tool signature mismatch." }
     Invoke-NativeChecked -FilePath $nativeExe -Arguments @("--self-test") -Label "Signed native formal tool self-test" -TimeoutSeconds 300
     Invoke-NativeChecked -FilePath $nativeExe -Arguments @("--source-contract-tests", $Repo) -Label "Native source and shader safety regression tests" -TimeoutSeconds 300
+    if ($null -ne $approved) {
+        $checked=Get-FormalApprovedArtifacts -Repo $Repo -ManifestPath (Join-Path $Session.Directory 'integrity\approved_artifacts.json') -ManifestSha256 $approved.manifestSha256 -Commit $Session.Value.formalCommit -Tree $Session.Value.sourceTreeSha -Revision $approved.manifest.formalRevision -Signer $observedThumbprint -BuildLogPath $log
+        Invoke-NativeChecked -FilePath $nativeExe -Arguments @('--execution-admission-check-signature',$nativeExe,$observedThumbprint,$checked.nativeSha256) -Label 'Approved native hash and signature' -TimeoutSeconds 120
+        Invoke-NativeChecked -FilePath $nativeExe -Arguments @('--execution-admission-check-signature',$viewer,$observedThumbprint,$checked.viewerSha256) -Label 'Approved Viewer hash and signature' -TimeoutSeconds 120
+    }
     Set-ObjectProperty -Object $Session.Value -Name "nativeFormalToolSha256" -Value ((Get-FileHash -LiteralPath $nativeExe -Algorithm SHA256).Hash.ToLowerInvariant())
     Set-ObjectProperty -Object $Session.Value -Name "viewerPath" -Value $viewer
     Set-ObjectProperty -Object $Session.Value -Name "viewerSha256" -Value $viewerHash
@@ -1197,6 +1237,9 @@ function Assert-FrozenInputs {
         throw "Frozen asset manifest is missing. Run Stage=Asset first."
     }
 
+    if ($Session.Value.PSObject.Properties['artifactMode'] -and $Session.Value.artifactMode -eq 'ApprovedArtifact') {
+        $null=Get-FormalApprovedArtifacts -Repo $Repo -ManifestPath (Join-Path $Session.Directory 'integrity\approved_artifacts.json') -ManifestSha256 $Session.Value.approvedManifestSha256 -Commit $Session.Value.formalCommit -Tree $Session.Value.sourceTreeSha -Revision $Session.Value.formalRevision -Signer $Session.Value.viewerSignatureThumbprint -BuildLogPath (Join-Path $Session.Directory 'logs\formal_release_build.log')
+    }
     Assert-ViewerSignatureInvariant -Session $Session -Viewer $viewer
 
     $viewerHash = (
@@ -1823,8 +1866,10 @@ switch ($Stage) {
     "Prepare" {
         $identity = Get-RepositoryIdentity
         Assert-CleanWorktree
-        Assert-FormalSigningReady | Out-Null
+        if ($ArtifactMode -eq 'LocalBuild') { Assert-FormalSigningReady | Out-Null }
         Invoke-StaticContractChecks
+        $approved=$null
+        if ($ArtifactMode -eq 'ApprovedArtifact') { $approved=Get-CurrentApprovedArtifacts }
 
         if (-not $SessionId) {
             $SessionId = "{0}_{1}" -f (
@@ -1860,6 +1905,8 @@ switch ($Stage) {
         $sessionValue = [ordered]@{
             schema = "hairgpu-thesis-formal-session-v2"
             measurementEngine = "native-cpp"
+            artifactMode = $ArtifactMode
+            approvedManifestSha256 = $(if ($null -ne $approved) { $approved.manifestSha256 } else { "" })
             status = "PREPARED"
             sessionId = $SessionId
             repository = $identity.Origin

@@ -54,6 +54,19 @@ Has ($fixed.Substring($b,$p-$b)) 'return'
 Has $fixed ('Assert-IdleMeasurementHost -Label "qualification"'+[char]10+'Invoke-FormalStage -Stage "Qualification"')
 Has $fixed ('Assert-IdleMeasurementHost -Label "formal"'+[char]10+'Invoke-FormalStage -Stage "Pilot"')
 Lacks $source ('[IO.File]::WriteAllText('+[char]10+'        $Driver')
+# Synthetic metadata only; real signature and OS checks remain mandatory.
+. (Join-Path $tools 'FormalApprovedArtifacts.ps1')
+$mockCommit='a'*40;$mockTree='b'*40;$mockSigner='c'*40
+$mock=[pscustomobject]@{schema='hairsystem-approved-artifacts-v1';commit=$mockCommit;sourceTreeSha=$mockTree;formalRevision='70.32';configuration='Release';platform='x64';signerThumbprint=$mockSigner;formalBuild=$true;step0ProfileEnabled=$false;buildLogSha256=('d'*64);approvalReference='SYNTHETIC_NOT_APPROVED'}
+Assert-ApprovedArtifactMetadata -Manifest $mock -Commit $mockCommit -Tree $mockTree -Revision '70.32' -Signer $mockSigner
+foreach ($field in @('commit','sourceTreeSha','formalRevision','configuration','platform','signerThumbprint','buildLogSha256','approvalReference','formalBuild','step0ProfileEnabled')) {
+    $old=$mock.$field
+    if ($field -in @('formalBuild','step0ProfileEnabled')) { $mock.$field=-not $old } else { $mock.$field='invalid'; if ($field -eq 'approvalReference') {$mock.$field=''} }
+    $rejected=$false
+    try { Assert-ApprovedArtifactMetadata -Manifest $mock -Commit $mockCommit -Tree $mockTree -Revision '70.32' -Signer $mockSigner } catch { $rejected=$true }
+    $mock.$field=$old
+    Require $rejected "Approved metadata mismatch accepted: $field"
+}
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('hair process '+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($temp)
 try {

@@ -8,6 +8,7 @@ param(
     [string]$TimestampServer,
     [switch]$IncludePowershellScripts,
     [switch]$WhatIf,
+    [switch]$SignOnly,
     [string]$EvidenceRoot = (Join-Path $env:TEMP 'HairSystemSigning')
 )
 
@@ -400,6 +401,7 @@ if (-not $WhatIf) {
         }
     }
 
+    if (-not $SignOnly) {
     $hairSystemViewer = @(
         $files | Where-Object { $_.Name -ieq 'HairSystem.exe' }
     ) | Select-Object -First 1
@@ -421,6 +423,7 @@ if (-not $WhatIf) {
         [void](Assert-SignatureValid -Path $experiment.FullName -ExpectedThumbprint $cert.Thumbprint)
         if ((Get-FileHash -LiteralPath $experiment.FullName -Algorithm SHA256).Hash -ine $hash) { throw 'Native experiment changed during execution admission.' }
     }
+    } else { Write-Host 'SIGN_ONLY: execution admission must be performed separately.' }
 }
 
 Write-Host 'Signing complete and signatures verified.' -ForegroundColor Green

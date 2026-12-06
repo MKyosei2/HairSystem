@@ -36,6 +36,7 @@ function Invoke-HairSystemNativeProcess {
         processStarted = $false; failureKind = $null
         executableSha256 = $null; signatureStatus = $null; signerThumbprint = $null
         codeIntegrityEvents = @(); codeIntegrityReadStatus = 'NOT_REQUESTED'
+        rootFailureKind = $null; rootNativeErrorCode = $null; rootBlockedExecutable = $null; rootEvidencePath = $null; policyIds = @()
     }
     $process = $null; $outStream = $null; $errStream = $null
     $started = $false
@@ -126,17 +127,49 @@ function Invoke-HairSystemNativeProcess {
                 try {
                     $name = [IO.Path]::GetFileName([string]$record.executable)
                     $since = [DateTime]::Parse($record.startedAtUtc).ToLocalTime().AddSeconds(-10)
-                    $events = @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3033,3077,3089; StartTime=$since} -MaxEvents 100 -ErrorAction Stop)
-                    $matched = @($events | Where-Object { $_.Message -and $_.Message.IndexOf($name,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
+                    $matched=@()
+                    for ($attempt=0;$attempt -lt 4;$attempt++) {
+                        $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3033,3077,3089; StartTime=$since} -MaxEvents 100 -ErrorAction SilentlyContinue)
+                        $matched=@($events | Where-Object { $_.Message -and $_.Message.IndexOf($name,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
+                        if ($matched.Count) { break }
+                        if ($attempt -lt 3) { Start-Sleep -Milliseconds 300 }
+                    }
                     $record.codeIntegrityEvents = @($matched | ForEach-Object {
-                        [ordered]@{id=$_.Id; recordId=$_.RecordId; timeCreated=$_.TimeCreated.ToUniversalTime().ToString('o'); message=$_.Message}
+                        $ev=$_
+                        $ids=@()
+                        try {
+                            [xml]$xml=$ev.ToXml()
+                            $ids=@($xml.SelectNodes("//*[local-name()='Data']") | Where-Object { $_.GetAttribute('Name') -match '^(PolicyID|PolicyId|PolicyGUID|PolicyGuid)$' } | ForEach-Object { $_.InnerText } | Where-Object { $_ -match '^\{?[0-9a-fA-F-]{36}\}?$' })
+                        } catch {}
+                        [ordered]@{id=$ev.Id; recordId=$ev.RecordId; timeCreated=$ev.TimeCreated.ToUniversalTime().ToString('o'); message=$ev.Message;policyIds=$ids}
                     })
-                    $record.codeIntegrityReadStatus = 'READ_OK'
+                    $record.policyIds=@($record.codeIntegrityEvents | ForEach-Object { $_.policyIds } | Sort-Object -Unique)
+                    $record.codeIntegrityReadStatus = if ($matched.Count) { 'MATCHING_EVENTS' } else { 'UNAVAILABLE_OR_EMPTY' }
                 } catch { $record.codeIntegrityReadStatus = 'UNAVAILABLE_OR_EMPTY'; $record['codeIntegrityReadError'] = $_.Exception.Message }
             }
         }
     }
     finally {
+        if ($record.failureKind -eq 'EXECUTION_POLICY_BLOCKED') {
+            $record.rootFailureKind=$record.failureKind
+            $record.rootNativeErrorCode=$record.nativeErrorCode
+            $record.rootBlockedExecutable=$record.executable
+            $record.rootEvidencePath=$recordPath
+        } elseif ($record.failureKind -eq 'NONZERO_EXIT' -and [IO.File]::Exists($errPath)) {
+            try {
+                $marker=@(Get-Content -LiteralPath $errPath -Encoding UTF8 -Tail 200 | Where-Object { $_ -like 'HAIRSYSTEM_POLICY_DENIAL *' } | Select-Object -Last 1)
+                if ($marker.Count -eq 1) {
+                    $nested=$marker[0].Substring('HAIRSYSTEM_POLICY_DENIAL '.Length) | ConvertFrom-Json
+                    if ($nested.kind -eq 'EXECUTION_POLICY_BLOCKED' -and $nested.nativeErrorCode -in @(4551,1260)) {
+                        $record.rootFailureKind=$nested.kind
+                        $record.rootNativeErrorCode=$nested.nativeErrorCode
+                        $record.rootBlockedExecutable=$nested.executable
+                        $record.rootEvidencePath=$nested.evidence
+                        $record.policyIds=@($nested.policyIds)
+                    }
+                }
+            } catch { $record['nestedDiagnosticError']=$_.Exception.Message }
+        }
         if ($null -ne $process) {
             try {
                 if ($started -and -not $process.HasExited) {
@@ -169,6 +202,10 @@ function Invoke-HairSystemNativeProcess {
         }
     }
     if ($null -ne $failure) {
+        if ($record.rootFailureKind -eq 'EXECUTION_POLICY_BLOCKED') {
+            $marker=[ordered]@{kind=$record.rootFailureKind;nativeErrorCode=$record.rootNativeErrorCode;executable=$record.rootBlockedExecutable;evidence=$record.rootEvidencePath;policyIds=@($record.policyIds)}
+            [Console]::Error.WriteLine('HAIRSYSTEM_POLICY_DENIAL '+($marker | ConvertTo-Json -Compress -Depth 5))
+        }
         throw "$Label failed. FailureKind=$($record.failureKind) ExitCode=$($record.exitCode) NativeErrorCode=$($record.nativeErrorCode) Message=$($record.message) Evidence=$recordPath"
     }
     Write-Host ("[PASS] {0} ExitCode={1}" -f $Label,$record.exitCode) -ForegroundColor Green

@@ -12,5 +12,6 @@ bool certificateEligible(bool present, bool privateKey, bool timeValid, bool cod
 bool admissionAccepted(bool signatureValid, bool signerMatches, bool hashMatches, AdmissionFailure failure);
 bool relevantIntegrityEvent(unsigned id, std::wstring_view message, std::wstring_view executableName);
 Json executionIntegrityEvents(const fs::path& executable);
-Json verifyExecutionAdmissionSignature(const fs::path& executable, const std::string& thumbprint);
+bool approvedHashMatches(std::string_view expected, std::string_view actual);
+Json verifyExecutionAdmissionSignature(const fs::path& executable, const std::string& thumbprint, const std::string& expectedSha256 = {});
 }

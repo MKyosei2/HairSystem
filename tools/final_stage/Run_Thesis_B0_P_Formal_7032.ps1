@@ -25,6 +25,9 @@ param(
     [ValidateSet("CurrentUser","LocalMachine")]
     [string]$SigningStoreScope = "CurrentUser",
     [string]$SigningThumbprint = "",
+    [ValidateSet('LocalBuild','ApprovedArtifact')][string]$ArtifactMode = 'LocalBuild',
+    [string]$ApprovedManifest = "",
+    [string]$ApprovedManifestSha256 = "",
     [switch]$ValidateTransformOnly
 )
 
@@ -96,6 +99,9 @@ $forward = @{
     SigningSubjectLike = $SigningSubjectLike
     SigningStoreScope = $SigningStoreScope
     SigningThumbprint = $SigningThumbprint
+    ArtifactMode = $ArtifactMode
+    ApprovedManifest = $ApprovedManifest
+    ApprovedManifestSha256 = $ApprovedManifestSha256
 }
 if ($ValidateTransformOnly) {
     $forward["ValidateTransformOnly"] = $true

@@ -1,9 +1,18 @@
 # Build the native dependency before legacy compatibility regression tests.
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$Repo)
+param([Parameter(Mandatory=$true)][string]$Repo,[switch]$VerifyOnly,[string]$ExpectedSha256,[string]$ExpectedSigner)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $Repo = (Resolve-Path -LiteralPath $Repo).ProviderPath
+if ($VerifyOnly) {
+    $exe=Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+    if ($ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $ExpectedSigner -notmatch '^[0-9a-fA-F]{40}$') { throw 'Explicit expected hash and signer required.' }
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $ExpectedSha256) { throw 'Pre-deployed native tool hash mismatch.' }
+    $sig=Get-AuthenticodeSignature -LiteralPath $exe
+    if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ine $ExpectedSigner) { throw 'Pre-deployed native tool signer mismatch.' }
+    Write-Host 'PREDEPLOYED_NATIVE_VERIFIED: no build, no signing, no launch.'
+    return
+}
 $project = Join-Path $Repo 'HairSystemExperiment.vcxproj'
 if (-not [IO.File]::Exists($project)) { throw 'Native project missing.' }
 $app = Get-Command msbuild.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1

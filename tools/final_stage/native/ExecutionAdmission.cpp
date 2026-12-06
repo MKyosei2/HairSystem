@@ -85,11 +85,20 @@ Json executionIntegrityEvents(const fs::path& executable) {
     out.object["events"]=Json::list(std::move(events));
     return out;
 }
-Json verifyExecutionAdmissionSignature(const fs::path& executable,const std::string& thumbprint) {
+bool approvedHashMatches(std::string_view expected,std::string_view actual) {
+    auto valid=[](std::string_view s){return s.size()==64&&s.find_first_not_of("0123456789abcdefABCDEF")==std::string_view::npos;};
+    return valid(expected)&&valid(actual)&&std::equal(expected.begin(),expected.end(),actual.begin(),[](char a,char b){
+        return std::toupper(static_cast<unsigned char>(a))==std::toupper(static_cast<unsigned char>(b));
+    });
+}
+Json verifyExecutionAdmissionSignature(const fs::path& executable,const std::string& thumbprint,const std::string& expectedSha256) {
     if(!validSigningThumbprint(thumbprint))throw std::runtime_error("Invalid execution admission signer thumbprint");
     // Reuse the existing cache-only WinVerifyTrust, signer-chain thumbprint
     // and SHA-256 validation. This does not assert Windows launch permission.
+    if(!expectedSha256.empty()&&!approvedHashMatches(expectedSha256,sha256File(executable)))throw std::runtime_error("Approved artifact SHA-256 mismatch before signature check");
     auto result=verifyViewerSignature(executable,thumbprint);
+    if(!expectedSha256.empty()&&!approvedHashMatches(expectedSha256,result.object.at("viewerSha256").scalar))throw std::runtime_error("Approved artifact SHA-256 mismatch after signature check");
+    result.object["approvedHashVerified"]=Json::boolean(!expectedSha256.empty());
     result.object["executionPermission"]=Json::string("NOT_TESTED_BY_SIGNATURE_CHECK");
     return result;
 }

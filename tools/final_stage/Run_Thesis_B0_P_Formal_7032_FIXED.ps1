@@ -15,7 +15,10 @@ param(
     [switch]$ResumePostprocessing,
     [switch]$SyncMain,
     [switch]$NativeDevelopment,
-    [string]$SigningThumbprint
+    [string]$SigningThumbprint,
+    [ValidateSet('LocalBuild','ApprovedArtifact')][string]$ArtifactMode = 'LocalBuild',
+    [string]$ApprovedManifest = "",
+    [string]$ApprovedManifestSha256 = ""
 )
 
 Set-StrictMode -Version Latest
@@ -25,6 +28,7 @@ $ProgressPreference = "SilentlyContinue"
 # Explicitly select the native path before the historical main-only orchestrator
 # performs host setup or any Git checkout. Never silently certify development data.
 if ($NativeDevelopment) {
+    if ($ArtifactMode -ne 'LocalBuild' -or $ApprovedManifest -or $ApprovedManifestSha256) { throw 'ApprovedArtifact is for formal main only.' }
     if ($ResumePostprocessing -or $ResumeInterruptedStage -or $RetryQualification -or $SyncMain) { throw 'Use the native migration launcher for development recovery; no main sync is performed.' }
     $nativeStage = if($ValidateOnly){'Validate'}elseif($PrepareOnly){'PrepareOnly'}elseif($ResumePrepared){'Matrix'}else{'RunAll'}
     & (Join-Path $PSScriptRoot 'Invoke-NativeMigrationEntry.ps1') -Repo $Repo -OutputRoot $OutputRoot -ExpectedCommit $ExpectedCommit -SessionId $SessionId -SigningThumbprint $SigningThumbprint -Stage $nativeStage
@@ -359,13 +363,14 @@ function Invoke-FormalStage {
 
     Write-Section -Title "FORMAL 70.32 STAGE: $Stage"
     $stageArguments = @(
-        "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-NoProfile", "-NonInteractive",
         "-File", $StageRunner, "-Stage", $Stage, "-Repo", $Repo,
         "-OutputRoot", $OutputRoot, "-SessionId", $SessionId, "-Operator", $Operator,
         "-Seeds", $Seeds, "-Repetitions", $Repetitions,
         "-SigningSubjectLike", $SigningSubjectLike, "-SigningStoreScope", $SigningStoreScope
     )
     if ($SigningThumbprint) { $stageArguments += @('-SigningThumbprint',$SigningThumbprint) }
+    if ($ArtifactMode -eq 'ApprovedArtifact') { $stageArguments += @('-ArtifactMode',$ArtifactMode,'-ApprovedManifest',$ApprovedManifest,'-ApprovedManifestSha256',$ApprovedManifestSha256) }
     Invoke-NativeChecked -FilePath $PowerShellExe -Label ("Formal stage " + $Stage) -Arguments $stageArguments
 
     $session = Read-JsonFile -Path (Join-Path $SessionDirectory "formal_session.json")
@@ -532,6 +537,11 @@ function Assert-FinalEvidence {
 function Assert-PreparedReadiness {
     $sessionPath = Join-Path $SessionDirectory "formal_session.json"
     $session = Read-JsonFile -Path $sessionPath
+    if ($session.PSObject.Properties['artifactMode'] -and $session.artifactMode -eq 'ApprovedArtifact') {
+        . (Join-Path $Repo 'tools\final_stage\FormalApprovedArtifacts.ps1')
+        if ($ArtifactMode -ne 'ApprovedArtifact' -or $ApprovedManifestSha256 -ine $session.approvedManifestSha256) { throw 'Resume requires original ApprovedArtifact identity.' }
+        $null=Get-FormalApprovedArtifacts -Repo $Repo -ManifestPath (Join-Path $SessionDirectory 'integrity\approved_artifacts.json') -ManifestSha256 $session.approvedManifestSha256 -Commit $session.formalCommit -Tree $session.sourceTreeSha -Revision $FormalRevision -Signer $session.viewerSignatureThumbprint -BuildLogPath (Join-Path $SessionDirectory 'logs\formal_release_build.log')
+    } elseif ($ArtifactMode -eq 'ApprovedArtifact') { throw 'Cannot switch artifact mode on resume.' }
     if ($SigningThumbprint -and [string]$session.viewerSignatureThumbprint -ine $SigningThumbprint) { throw 'Prepared session signer differs from the requested signer.' }
     if ([string]$session.formalCommit -ne $ExpectedCommit -or
         [string]$session.formalRevision -ne $FormalRevision -or
@@ -598,6 +608,10 @@ function Assert-PreparedReadiness {
 }
 
 Assert-PowerShell51
+if ($ArtifactMode -eq 'ApprovedArtifact') {
+    if (-not $ApprovedManifest -or $ApprovedManifestSha256 -notmatch '^[0-9a-fA-F]{64}$' -or -not $SigningThumbprint) { throw 'ApprovedArtifact requires an independently pinned manifest and explicit signer.' }
+    $ApprovedManifest=[IO.Path]::GetFullPath($ApprovedManifest)
+} elseif ($ApprovedManifest -or $ApprovedManifestSha256) { throw 'Manifest arguments require ApprovedArtifact mode.' }
 if ($SigningThumbprint) {
     $SigningThumbprint = ($SigningThumbprint -replace '\s+','').ToUpperInvariant()
     if ($SigningThumbprint -notmatch '^[0-9A-F]{40}$') { throw 'SigningThumbprint must contain exactly 40 hexadecimal characters.' }
@@ -622,8 +636,9 @@ Assert-ScriptParses -Path $StageRunner
 
 if ($ValidateOnly) {
     Write-Section -Title "FORMAL 70.32 VALIDATE-ONLY"
-    $validateArguments = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$StageRunner,'-Stage','Asset','-Repo',$Repo,'-OutputRoot',$OutputRoot,'-Operator',$Operator,'-Seeds',$Seeds,'-Repetitions',$Repetitions,'-SigningSubjectLike',$SigningSubjectLike,'-SigningStoreScope',$SigningStoreScope,'-ValidateTransformOnly')
+    $validateArguments = @('-NoProfile','-NonInteractive','-File',$StageRunner,'-Stage','Asset','-Repo',$Repo,'-OutputRoot',$OutputRoot,'-Operator',$Operator,'-Seeds',$Seeds,'-Repetitions',$Repetitions,'-SigningSubjectLike',$SigningSubjectLike,'-SigningStoreScope',$SigningStoreScope,'-ValidateTransformOnly')
     if ($SigningThumbprint) { $validateArguments += @('-SigningThumbprint',$SigningThumbprint) }
+    if ($ArtifactMode -eq 'ApprovedArtifact') { $validateArguments += @('-ArtifactMode',$ArtifactMode,'-ApprovedManifest',$ApprovedManifest,'-ApprovedManifestSha256',$ApprovedManifestSha256) }
     & $PowerShellExe @validateArguments
     if ($LASTEXITCODE -ne 0) {
         throw "Formal 70.32 runtime transformation validation failed. ExitCode=$LASTEXITCODE"

@@ -15,7 +15,7 @@ function Find-SignTool {
     if ($cmd) { return $cmd.Source }
 
     $roots = @(
-        "$env:ProgramFiles(x86)\Windows Kits\10\bin",
+        "${env:ProgramFiles(x86)}\Windows Kits\10\bin",
         "$env:ProgramFiles\Windows Kits\10\bin"
     ) | Where-Object { $_ -and (Test-Path $_) }
 
@@ -38,7 +38,11 @@ try {
 
     $resolvedRoot = (Resolve-Path $BuildOutputDir).Path
     $cert = Get-ChildItem -Path "Cert:\$StoreScope\My" -ErrorAction SilentlyContinue |
-        Where-Object { $_.Subject -like "*$SubjectLike*" -or $_.FriendlyName -like "*$SubjectLike*" } |
+        Where-Object {
+            $_.HasPrivateKey -and $_.NotBefore -le (Get-Date) -and $_.NotAfter -ge (Get-Date) -and
+            ($_.Subject -like "*$SubjectLike*" -or $_.FriendlyName -like "*$SubjectLike*") -and
+            @($_.EnhancedKeyUsageList | Where-Object { $_.ObjectId -eq '1.3.6.1.5.5.7.3.3' }).Count -gt 0
+        } |
         Sort-Object NotAfter -Descending |
         Select-Object -First 1
 
@@ -79,7 +83,7 @@ try {
             [void](Invoke-HairSystemNativeProcess -FilePath $signtool -Arguments $signArgs `
                 -Label ("Auto-sign " + $file.Name) -EvidenceRoot (Join-Path $env:TEMP 'HairSystemAutoSigning') -TimeoutSeconds 300)
             $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
-            if ($signature.Status -ne 'Valid') { throw "Signature status=$($signature.Status)" }
+            if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine $cert.Thumbprint) { throw "Signature status or signer mismatch: $($signature.Status)" }
         } catch {
             Write-Warning ("Optional auto-sign failed for " + $file.FullName + ": " + $_.Exception.Message)
         }

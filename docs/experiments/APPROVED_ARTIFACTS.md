@@ -1,0 +1,52 @@
+# Formal approved artifact admission (70.32)
+
+This is an authorized release input mode, not an application-control override.
+Obtain the exact current main Release x64 formal artifacts from an authorized
+release owner, who must deploy them to the normal Release directories. The
+runner does not copy binaries, change policy, or install certificates. No
+local signing key is needed in this mode. Existing MSBuild/SDK source and
+shader prerequisites remain required. LocalBuild is the default.
+
+The owner supplies a manifest and original formal_release_build.log in the
+same directory, plus the manifest digest via an independent trusted channel.
+The manifest must not be self-issued as approval. Example schema (placeholders
+are invalid):
+
+```json
+{
+  "schema": "hairsystem-approved-artifacts-v1",
+  "commit": "<40 hex main commit>",
+  "sourceTreeSha": "<40 hex main tree>",
+  "formalRevision": "70.32",
+  "configuration": "Release",
+  "platform": "x64",
+  "formalBuild": true,
+  "step0ProfileEnabled": false,
+  "signerThumbprint": "<40 hex approved signer>",
+  "approvalReference": "<authorized release record>",
+  "buildLogSha256": "<64 hex>",
+  "files": [
+    {"path":"bin/Release/HairSystem/HairSystem.exe","sha256":"<64 hex>"},
+    {"path":"bin/Release/HairSystemExperiment/HairSystemExperiment.exe","sha256":"<64 hex>"}
+  ]
+}
+```
+
+Include every .exe, .dll, .cso and .hlsl under both Release directories.
+Missing or extra runtime files in those categories, changed hashes, invalid
+signatures, wrong signers, reparse points and metadata mismatch fail closed.
+The independent digest must be trusted; metadata is not itself a build
+attestation. Other asset/source guards remain mandatory.
+
+Use the FIXED runner in a PowerShell environment where scripts are authorized.
+Supply the usual exact commit and session arguments plus:
+
+```powershell
+-ArtifactMode ApprovedArtifact -ApprovedManifest $ApprovedManifest -ApprovedManifestSha256 $ApprovedManifestSha256 -SigningThumbprint $ApprovedSigner
+```
+
+Use -PrepareOnly and then -ResumePrepared with the same session, commit and
+artifact arguments. Do not rebuild prepared artifacts. Both actual EXE starts,
+native regression, shader, qualification and storage checks remain mandatory.
+If either is denied, request authorized release deployment or use a permitted
+experiment environment. No change of Windows policy is implied or performed.
