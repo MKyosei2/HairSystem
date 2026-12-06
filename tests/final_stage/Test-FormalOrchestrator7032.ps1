@@ -12,13 +12,10 @@ function Lacks([string]$source,[string]$token) { Require (-not $source.Contains(
 $source = Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Formal_7032_All.ps1')
 $fixed = Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Formal_7032_FIXED.ps1')
 $doc = Read-Source (Join-Path $root 'docs\experiments\NOVELTY01_FORMAL_7032_ORCHESTRATION.md')
-foreach ($token in @('$OrchestrationRevision = "70.32"','$FormalRevision = "70.31"','Run_Thesis_B0_P_Formal_7031.ps1','8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c','Get-ActivePowerSchemeGuid','powerPlanGuid','formal_window_guard_7031.json','fixed-client-window-guard-v1','viewerExit92RemainsFatal','FORMAL_COMPLETE_VALID','FinalGate did not PASS','Get-FileHash -LiteralPath $archivePath -Algorithm SHA256','Window Guard evidence: PASS','Assert-FinalEvidence','Real formal execution requires -ExpectedCommit','origin/main does not match ExpectedCommit','Local main does not match ExpectedCommit','[switch]$ValidateOnly')) { Has $source $token }
-Has $doc 'formal revision 70.31'
-foreach($entry in @($source,$fixed)){
-    Has $entry '[switch]$NativeDevelopment'
-    Has $entry 'Invoke-NativeMigrationEntry.ps1'
-    Has $entry 'Refusing automatic checkout of main.'
-}
+foreach ($token in @('RETIRED_ENTRY_POINT','Run_Thesis_B0_P_Formal_7032_FIXED.ps1','if (-not $ValidateOnly -or $NativeDevelopment)','ValidateOnly = $true')) { Has $source $token }
+foreach ($token in @('Invoke-FormalStage','ExecutionPolicy','powercfg.exe','-ResumePrepared')) { Lacks $source $token }
+Has $doc 'formal revision 70.32'
+foreach ($token in @('$FormalRevision = "70.32"','Run_Thesis_B0_P_Formal_7032.ps1','8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c','Get-ActivePowerSchemeGuid','powerPlanGuid','formal_window_guard_7032.json','fixed-client-window-guard-v2','viewerExit92RemainsFatal','FORMAL_COMPLETE_VALID','FinalGate did not PASS','Get-FileHash -LiteralPath $archivePath -Algorithm SHA256','Window Guard evidence: PASS','Assert-FinalEvidence','Real formal execution requires -ExpectedCommit','[switch]$ValidateOnly','[switch]$NativeDevelopment','Invoke-NativeMigrationEntry.ps1','Refusing automatic checkout of main.')) { Has $fixed $token }
 $nativeSource=Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Native.ps1')
 foreach($marker in @("'PrepareOnly'","'CheckPrepared'","'RunAll'","--verify-development-host","--check-development-ready","Test-NativePreparationContracts.ps1")){Has $nativeSource $marker}
 Lacks $nativeSource 'Resolve-LegacyPython'
@@ -26,25 +23,28 @@ $prepSource=Read-Source (Join-Path $tools 'Test-NativePreparationContracts.ps1')
 Has $prepSource '--source-contract-tests'
 Has $prepSource '--self-test'
 Lacks $prepSource 'Get-PythonCommand'
-Has ($source.ToLowerInvariant()) 'localized power-plan name intentionally ignored'
-foreach ($token in @('Run_Thesis_B0_P_Formal_7032.ps1','Invoke-FormalStage -Stage "Smoke"','Invoke-FormalStage -Stage "Qualification"','[ScriptBlock]::Create','$DriverScript','$FullDriverSource',('高パフォーマンス'))) { Lacks $source $token }
-Require ($source -cnotmatch 'powerPlan\s+-notmatch\s+.*High performance') 'Localized power name check'
-Require ($source -cmatch 'ExpectedCommit.*40-character') 'Commit validation missing'
+foreach ($token in @('Invoke-FormalStage -Stage "Smoke"','[ScriptBlock]::Create','$DriverScript','$FullDriverSource','ExecutionPolicy','Activate High Performance power scheme')) { Lacks $fixed $token }
+Require ($fixed -cnotmatch 'powerPlan\s+-notmatch\s+.*High performance') 'Localized power name check'
+Require ($fixed -cmatch 'ExpectedCommit.*40-character') 'Commit validation missing'
 $last = -1
 foreach ($stage in @('Prepare','Asset','Pilot','Quality','Performance','Determinism','Soak','Report','VerifyBranches','FinalGate','Archive')) {
     $token = 'Invoke-FormalStage -Stage "'+$stage+'"'
-    Require ([regex]::Matches($source,[regex]::Escape($token)).Count -eq 1) ('Stage multiplicity: '+$stage)
-    $position = $source.IndexOf($token,[StringComparison]::Ordinal)
+    Require ([regex]::Matches($fixed,[regex]::Escape($token)).Count -eq 1) ('Stage multiplicity: '+$stage)
+    $position = $fixed.IndexOf($token,[StringComparison]::Ordinal)
     Require ($position -gt $last) ('Stage order: '+$stage)
     $last = $position
 }
-foreach ($n in @(0,10,46,82,86,90)) { Has $source ("Assert-WindowGuardCount -ExpectedCount "+$n) }
-$v = $source.IndexOf('if ($ValidateOnly)')
-$h = $source.IndexOf(('Assert-FormalHostPreflight'+[char]10),$v)
+foreach ($n in @(0,10,46,82,86,90)) { Has $fixed ("Assert-WindowGuardCount -ExpectedCount "+$n) }
+$v = $fixed.IndexOf('if ($ValidateOnly) {')
+$h = $fixed.IndexOf(('Assert-FormalHost'+[char]10),$v)
 Require ($v -ge 0 -and $h -gt $v) 'ValidateOnly order'
-$block = $source.Substring($v,$h-$v)
+$block = $fixed.Substring($v,$h-$v)
 Has $block '-ValidateTransformOnly'
-Has $block '70.32 orchestrator parser/runtime validation: PASS'
+Has $block 'Formal 70.32 parser/runtime validation: PASS'
+$oneStep=$fixed.IndexOf('if ($PrepareOnly -and -not $QualificationBoundaryOnly) {')
+$storage=$fixed.IndexOf('Assert-FormalStorageCapacity',$oneStep)
+Require ($oneStep -ge 0 -and $storage -gt $oneStep) 'Single-command preparation must record qualification before storage'
+Has ($fixed.Substring($oneStep,$storage-$oneStep)) 'Save-OrVerifyQualificationBoundary -Identity $boundary -Path $checkpointPath -Create'
 foreach ($token in @('$raw = @(& $exe "--query-gpu=$Query" "--format=csv,noheader,nounits" 2>&1)','$code = $LASTEXITCODE','[switch]$PrepareOnly','[switch]$ResumePrepared','Invoke-FormalStage -Stage "Qualification"','READY_FOR_FORMAL','Prepare,Asset','qualificationSha256','medianLimitPercent = 5; peakLimitPercent = 20','formalEvidence = $false')) { Has $fixed $token }
 Require ($fixed -cnotmatch 'nvidiaSmi\.Source[^\n]*Select-Object -First') 'Unsafe NVIDIA executable extraction'
 $b = $fixed.IndexOf('if ($PrepareOnly) {')
@@ -257,7 +257,7 @@ foreach ($mode in @('fail','empty')) {
 Write-Output 'NATIVE_QUERY_TEST_PASS'
 
 '@
-    foreach ($name in @('Run_Thesis_B0_P_Formal_7032_FIXED.ps1','Run_Thesis_B0_P_Formal.ps1','Run_Thesis_B0_P_Formal_7032_All.ps1')) {
+    foreach ($name in @('Run_Thesis_B0_P_Formal_7032_FIXED.ps1','Run_Thesis_B0_P_Formal.ps1')) {
         $env:HAIRGPU_TEST_RUNNER = Join-Path $tools $name
         & ([scriptblock]::Create($queryScript))
     }

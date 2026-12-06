@@ -1,0 +1,38 @@
+# PowerShell entry points and ownership
+
+Use Windows PowerShell 5.1. The supported preparation entry point does
+not change Windows security settings. The following inventory separates
+public workflows, internal implementation, diagnostics, tests and
+signing. Do not execute every script in order.
+
+| Role | Script(s) |
+| --- | --- |
+| Formal preparation and execution | final_stage/Run_Thesis_B0_P_Formal_7032_FIXED.ps1 |
+| Retired public compatibility entry (validation only) | final_stage/Run_Thesis_B0_P_Formal_7032_All.ps1 |
+| Internal stage implementation | final_stage/Run_Thesis_B0_P_Formal.ps1, Run_Thesis_B0_P_Formal_7030.ps1, Run_Thesis_B0_P_Formal_7031.ps1, Run_Thesis_B0_P_Formal_7032.ps1 |
+| Native development only | final_stage/Run_Thesis_B0_P_Native.ps1, Invoke-NativeMigrationEntry.ps1 |
+| Native build and process helpers | final_stage/Build-NativeExperimentForTests.ps1, Resolve-HairSystemMSBuild.ps1, Invoke-HairSystemNativeProcess.ps1 |
+| Formal evidence helpers | final_stage/FormalApprovedArtifacts.ps1, FormalArchive.ps1, FormalRecovery.ps1, FormalStorage.ps1 |
+| Read-only or explicit diagnostic workflows | final_stage/Test-ExecutableAdmission.ps1, Read-HairSystemBuildReceipt.ps1, Read-HistoricalAdmissionEvidence.ps1, Review-HistoricalFormalResults.ps1, Run-NativeDiagnostic.ps1 |
+| Suite and legacy diagnostic helpers | final_stage/Invoke-NativeSuitePlan.ps1, Resolve-SuiteConfigPath.ps1, Run-LegacyNoveltyNative.ps1, Run_B0_Readiness_Smoke.ps1, Run_Novelty01_Readiness_Smoke.ps1 |
+| Native tests | final_stage/Test-NativeOnlyContracts.ps1, Test-NativePreparationContracts.ps1 |
+| Repository test scripts | ../tests/final_stage/Test-FormalOrchestrator7032.ps1, Test-FormalRecovery.ps1, Test-FormalStorageArchive.ps1, Test-WindowsExecutablePackaging.ps1 |
+| Phase 1 compatibility tools | phase1/Run-NativeProxy.ps1, Start-NativeProxyForm.ps1 |
+| Practical evaluation (not formal 70.32) | ../Run-ThesisPracticalEvaluation.ps1 |
+| Signing (authorized release owner only; local test certificates are not OS approval) | signing/New-FormalSignedRelease.ps1, Sign-HairSystemBuild.ps1, Sign-BuildOutputIfPossible.ps1, Create-HairSystemTestBundle.ps1, Create-InternalTestCodeSigningCert.ps1, Install-InternalTestCodeSigningCert.ps1 |
+
+## Minimal preparation
+
+After synchronizing clean main and establishing actual permission to
+run the local research executables, invoke the FIXED runner once with
+`-PrepareOnly`, the exact commit, a unique session ID, output root and
+the appropriate artifact mode. It saves both boundary records under
+qualification/<session-id>/ and never starts the 90 formal runs.
+Do not use a giant interactive wrapper. Use the original session ID and
+`-FinalizePreparation` if only storage/readiness failed after the
+qualification checkpoint. If execution is denied, preserve process logs
+and seek legitimate publisher/policy resolution; do not retry unchanged
+denied artifacts.
+
+All tracked scripts are parsed by the Windows CI parser check before native
+builds when CI is available. A parser pass does not imply a runtime pass.

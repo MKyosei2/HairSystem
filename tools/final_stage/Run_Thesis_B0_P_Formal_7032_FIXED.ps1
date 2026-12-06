@@ -639,8 +639,15 @@ function Assert-PreparedReadiness {
         Write-Host "QUALIFICATION_COMPLETE: $checkpointPath" -ForegroundColor Green
         return
     }
-    if ($FinalizePreparation -or [IO.File]::Exists($checkpointPath)) {
+    if ($PrepareOnly -and -not $QualificationBoundaryOnly) {
+        # Record qualification before storage checks; no separate launch.
+        Save-OrVerifyQualificationBoundary -Identity $boundary -Path $checkpointPath -Create
+        Write-Host "QUALIFICATION_COMPLETE: $checkpointPath" -ForegroundColor Green
+    } elseif ($FinalizePreparation -or [IO.File]::Exists($checkpointPath)) {
         Save-OrVerifyQualificationBoundary -Identity $boundary -Path $checkpointPath -AllowSessionAdvance:($ResumeInterruptedStage -or $ResumePostprocessing)
+    } elseif (-not ($ResumePrepared -or $ResumeInterruptedStage -or $ResumePostprocessing)) {
+        Save-OrVerifyQualificationBoundary -Identity $boundary -Path $checkpointPath -Create
+        Write-Host "QUALIFICATION_COMPLETE: $checkpointPath" -ForegroundColor Green
     }
     . (Join-Path $Repo 'tools\final_stage\FormalStorage.ps1')
     if (-not $ResumeInterruptedStage -and -not $ResumePostprocessing) {
