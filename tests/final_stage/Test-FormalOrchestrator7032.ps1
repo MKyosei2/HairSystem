@@ -246,6 +246,25 @@ foreach ($mode in @('ok','fail','timeout','missing')) {
     }
     Require ($records.timeout.timedOut -and $records.timeout.status -eq 'FAIL') 'Timeout accepted'
     Require ($records.missing.status -eq 'FAIL' -and $null -eq $records.missing.exitCode) 'Missing executable accepted'
+    # Synthetic nested failure verifies metadata propagation, not OS permission.
+    . (Join-Path $tools 'Invoke-HairSystemNativeProcess.ps1')
+    $nestedRoot=Join-Path $temp 'nested_diagnostic'
+    $child=Join-Path $temp 'synthetic_denial.ps1'
+    [IO.File]::WriteAllText($child,@'
+[Console]::Error.WriteLine('HAIRSYSTEM_POLICY_DENIAL {"kind":"EXECUTION_POLICY_BLOCKED","nativeErrorCode":4551,"executable":"synthetic.exe","evidence":"synthetic.json","policyIds":["synthetic-policy"]}')
+exit 1
+'@,[Text.Encoding]::ASCII)
+    $caught=$false
+    try {
+        $null=Invoke-HairSystemNativeProcess -FilePath (Join-Path $PSHOME 'powershell.exe') -Arguments @('-NoProfile','-NonInteractive','-File',$child) -Label 'Synthetic nested denial' -EvidenceRoot $nestedRoot -TimeoutSeconds 30
+    } catch {
+        $caught=$true
+        Require ($_.Exception.Message -match 'RootNativeErrorCode=4551') 'Nested denial not propagated'
+    }
+    Require $caught 'Synthetic failed process accepted'
+    $nestedFile=Get-ChildItem -LiteralPath $nestedRoot -Filter process.json -Recurse
+    $nestedRecord=(Read-Source $nestedFile.FullName)|ConvertFrom-Json
+    Require ($nestedRecord.status -eq 'FAIL' -and $nestedRecord.exitCode -eq 1 -and $nestedRecord.rootNativeErrorCode -eq 4551 -and $nestedRecord.rootBlockedExecutable -eq 'synthetic.exe') 'Nested failure evidence mismatch'
     Write-Host 'FORMAL_ORCHESTRATOR_7032_CONTRACT: PASS'
 } finally {
     Remove-Item -LiteralPath $temp -Recurse -Force

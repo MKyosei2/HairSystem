@@ -150,6 +150,21 @@ function Invoke-HairSystemNativeProcess {
         }
     }
     finally {
+        if ($null -ne $process) {
+            try {
+                if ($started -and -not $process.HasExited) {
+                    $process.Kill()
+                    [void]$process.WaitForExit(10000)
+                }
+                if ($started -and $process.HasExited -and $null -eq $record.exitCode) {
+                    $record.exitCode = $process.ExitCode
+                }
+            } catch { Write-Warning ("Process cleanup: " + $_.Exception.Message) }
+            $process.Dispose()
+        }
+        if ($null -ne $outStream) { $outStream.Dispose() }
+        if ($null -ne $errStream) { $errStream.Dispose() }
+        # Inspect child diagnostics only after the raw output streams are closed.
         if ($record.failureKind -eq 'EXECUTION_POLICY_BLOCKED') {
             $record.rootFailureKind=$record.failureKind
             $record.rootNativeErrorCode=$record.nativeErrorCode
@@ -170,20 +185,6 @@ function Invoke-HairSystemNativeProcess {
                 }
             } catch { $record['nestedDiagnosticError']=$_.Exception.Message }
         }
-        if ($null -ne $process) {
-            try {
-                if ($started -and -not $process.HasExited) {
-                    $process.Kill()
-                    [void]$process.WaitForExit(10000)
-                }
-                if ($started -and $process.HasExited -and $null -eq $record.exitCode) {
-                    $record.exitCode = $process.ExitCode
-                }
-            } catch { Write-Warning ("Process cleanup: " + $_.Exception.Message) }
-            $process.Dispose()
-        }
-        if ($null -ne $outStream) { $outStream.Dispose() }
-        if ($null -ne $errStream) { $errStream.Dispose() }
         if ($record.status -eq 'RUNNING') { $record.status = 'INTERRUPTED' }
         $record['finishedAtUtc'] = [DateTime]::UtcNow.ToString('o')
         $record['elapsedSeconds'] = [math]::Round($timer.Elapsed.TotalSeconds,3)
