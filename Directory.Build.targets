@@ -95,6 +95,39 @@
     </ItemGroup>
   </Target>
 
+  <!-- Record the actual on-disk build output for IDE/CLI comparison.
+       Not source attestation, runtime approval, or formal evidence. -->
+  <Target Name="HairGpuRecordBuildOutput" AfterTargets="Build" DependsOnTargets="HairGpuDeployViewerShaders" Condition="'$(MSBuildProjectName)' == 'HairSystem' Or '$(MSBuildProjectName)' == 'HairSystemExperiment'">
+    <Error Condition="!Exists('$(TargetPath)')" Text="Build output missing: $(TargetPath)" />
+    <GetFileHash Files="$(TargetPath)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="HairGpuReceiptArtifact" />
+    </GetFileHash>
+    <ItemGroup>
+      <HairGpuReceiptLine Include="schema=hairsystem-build-output-v1" />
+      <HairGpuReceiptLine Include="project=$(MSBuildProjectName)" />
+      <HairGpuReceiptLine Include="projectPath=$(MSBuildProjectFullPath)" />
+      <HairGpuReceiptLine Include="targetPath=$(TargetPath)" />
+      <HairGpuReceiptLine Include="configuration=$(Configuration)" />
+      <HairGpuReceiptLine Include="platform=$(Platform)" />
+      <HairGpuReceiptLine Include="msbuildBinPath=$(MSBuildBinPath)" />
+      <HairGpuReceiptLine Include="msbuildVersion=$(MSBuildVersion)" />
+      <HairGpuReceiptLine Include="visualStudioVersion=$(VisualStudioVersion)" />
+      <HairGpuReceiptLine Include="buildingInsideVisualStudio=$(BuildingInsideVisualStudio)" />
+      <HairGpuReceiptLine Include="platformToolset=$(PlatformToolset)" />
+      <HairGpuReceiptLine Include="vcToolsVersion=$(VCToolsVersion)" />
+      <HairGpuReceiptLine Include="windowsTargetPlatformVersion=$(WindowsTargetPlatformVersion)" />
+      <HairGpuReceiptLine Include="windowsSdkVersion=$(WindowsSDKVersion)" />
+      <HairGpuReceiptLine Include="formalBuild=$(HairGpuFormalBuild)" />
+      <HairGpuReceiptLine Include="step0ProfileEnabled=$(HairGpuStep0ProfileEnabled)" />
+      <HairGpuReceiptLine Include="formalSelfTest=$(HairGpuFormalSelfTest)" />
+      <HairGpuReceiptLine Include="sha256=%(HairGpuReceiptArtifact.FileHash)" />
+      <HairGpuReceiptLine Include="formalEvidence=false" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(TargetPath).build-info.txt" Lines="@(HairGpuReceiptLine)" Overwrite="true" Encoding="UTF-8" />
+    <ItemGroup><FileWrites Include="$(TargetPath).build-info.txt" /></ItemGroup>
+    <Message Importance="high" Text="HairSystem build output: $(TargetPath) SHA256=%(HairGpuReceiptArtifact.FileHash)" />
+  </Target>
+
   <!-- Validate the exact shader inputs before compiling a formal Viewer build. -->
   <Target Name="HairGpuValidateSgaptShaderInputs" BeforeTargets="ClCompile" Condition="'$(MSBuildProjectName)' == 'HairSystem' And '$(HairGpuFormalBuild)' == 'true'">
     <ItemGroup>

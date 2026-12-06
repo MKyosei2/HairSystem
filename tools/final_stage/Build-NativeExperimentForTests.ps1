@@ -1,6 +1,6 @@
 # Build the native dependency before legacy compatibility regression tests.
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$Repo,[switch]$VerifyOnly,[switch]$Rebuild,[string]$ExpectedSha256,[string]$ExpectedSigner,[string]$EvidenceRoot)
+param([Parameter(Mandatory=$true)][string]$Repo,[switch]$VerifyOnly,[switch]$Rebuild,[string]$ExpectedSha256,[string]$ExpectedSigner,[string]$EvidenceRoot,[switch]$FormalBuild)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $Repo = (Resolve-Path -LiteralPath $Repo).ProviderPath
@@ -16,16 +16,11 @@ if ($VerifyOnly) {
 }
 $project = Join-Path $Repo 'HairSystemExperiment.vcxproj'
 if (-not [IO.File]::Exists($project)) { throw 'Native project missing.' }
-$app = Get-Command msbuild.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($app) { $msbuild = [string]$app.Source }
-else {
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-    if (-not [IO.File]::Exists($vswhere)) { throw 'MSBuild and vswhere not found.' }
-    $found = @(& $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\Current\Bin\MSBuild.exe')
-    if ($LASTEXITCODE -ne 0 -or $found.Count -lt 1) { throw 'MSBuild discovery failed.' }
-    $msbuild = ([string]$found[0]).Trim()
-}
-$buildArgs=@($project,'/m','/p:Configuration=Release','/p:Platform=x64')
+. (Join-Path $Repo 'tools\final_stage\Resolve-HairSystemMSBuild.ps1')
+$msbuild = Resolve-HairSystemMSBuild
+Write-Host "MSBuild: $msbuild"
+$formalFlag=([bool]$FormalBuild).ToString().ToLowerInvariant()
+$buildArgs=@($project,'/m','/p:Configuration=Release','/p:Platform=x64','/p:HairGpuStep0ProfileEnabled=false','/p:HairGpuFormalSelfTest=false',"/p:HairGpuFormalBuild=$formalFlag")
 if ($Rebuild) { $buildArgs += '/t:Rebuild' }
 if (-not $EvidenceRoot) { $EvidenceRoot=Join-Path $env:TEMP 'HairSystemNativeBuildLogs' }
 [void][IO.Directory]::CreateDirectory($EvidenceRoot)

@@ -95,6 +95,21 @@ foreach($token in @('OpenRead','ExpectedArchiveSha256','RECORDED_IDENTITIES_CONS
 foreach($token in @('ExtractToDirectory','Expand-Archive','Set-ExecutionPolicy','Import-Certificate')){Lacks $historicalAdmission $token}
 Has $admissionDiagnostic 'HistoricalArchive'
 Has $admissionDiagnostic 'historicalSignerComparison'
+$buildResolver=Read-Source (Join-Path $tools 'Resolve-HairSystemMSBuild.ps1')
+$buildReceipt=Read-Source (Join-Path $tools 'Read-HairSystemBuildReceipt.ps1')
+foreach($sourceText in @($buildResolver,$buildReceipt)){
+    $buildTokens=$null;$buildErrors=$null
+    $null=[System.Management.Automation.Language.Parser]::ParseInput($sourceText,[ref]$buildTokens,[ref]$buildErrors)
+    Require (@($buildErrors).Count -eq 0) 'Build comparison helper parser failure'
+}
+foreach($token in @('Resolve-HairSystemMSBuild','-CommandType Application','Microsoft.VisualStudio.Component.VC.Tools.x86.x64')){Has $buildResolver $token}
+foreach($token in @('Read-HairSystemBuildReceipt','BUILD_OUTPUT_HASH_MATCH','BYTES_CHANGED_SINCE_BUILD','sourceIdentityVerified=$false','executionPermissionVerified=$false')){Has $buildReceipt $token}
+foreach($token in @('KnownWorkingExecutable','KnownWorkingSha256','IDENTICAL_BYTES','DIFFERENT_BYTES','Read-HairSystemBuildReceipt','Resolve-HairSystemMSBuild')){Has $admissionDiagnostic $token}
+$buildTargets=[xml](Read-Source (Join-Path $root 'Directory.Build.targets'))
+$receiptNode=$buildTargets.SelectSingleNode("//*[local-name()='Target' and @Name='HairGpuRecordBuildOutput']")
+Require ($null -ne $receiptNode) 'Build output receipt target missing'
+Require ($null -ne $receiptNode.SelectSingleNode("*[local-name()='GetFileHash' and @Algorithm='SHA256']")) 'Build output SHA-256 task missing'
+Require ($null -eq $receiptNode.SelectSingleNode(".//*[local-name()='Exec']")) 'Build receipt must not launch a process'
 $offline=Read-Source (Join-Path $tools 'Review-HistoricalFormalResults.ps1')
 $reviewTokens=$null;$reviewErrors=$null
 $null=[System.Management.Automation.Language.Parser]::ParseInput($offline,[ref]$reviewTokens,[ref]$reviewErrors)

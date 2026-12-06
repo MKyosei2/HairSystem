@@ -8,6 +8,8 @@ param(
     [string]$OutputRoot=(Join-Path $env:LOCALAPPDATA 'HairSystemAdmissionDiagnostics'),
     [switch]$Build,
     [switch]$Probe,
+    [string]$KnownWorkingExecutable='',
+    [string]$KnownWorkingSha256='',
     [string]$HistoricalSessionDirectory='',
     [string]$HistoricalArchive='',
     [string]$ExpectedHistoricalArchiveSha256='0427f5ff361740fc00c966569b7d927b0bab518760d3e236922c7f61d1b7dfe9'
@@ -17,6 +19,8 @@ $ErrorActionPreference='Stop'
 $Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
 . (Join-Path $PSScriptRoot 'Invoke-HairSystemNativeProcess.ps1')
 . (Join-Path $PSScriptRoot 'Read-HistoricalAdmissionEvidence.ps1')
+. (Join-Path $PSScriptRoot 'Resolve-HairSystemMSBuild.ps1')
+. (Join-Path $PSScriptRoot 'Read-HairSystemBuildReceipt.ps1')
 if($HistoricalArchive -and $HistoricalSessionDirectory){throw 'Specify either a historical ZIP or directory, not both.'}
 function GitText([string[]]$Arguments){
     $value=@(& git.exe -C $Repo @Arguments)
@@ -28,15 +32,6 @@ function Write-NewJson($Data,[string]$Path){
     [IO.File]::WriteAllText($Path,($Data | ConvertTo-Json -Depth 20),(New-Object Text.UTF8Encoding($false)))
 }
 function Get-Sha([string]$Path){return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()}
-function Resolve-MSBuild{
-    $app=Get-Command msbuild.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if($app){return $app.Source}
-    $vswhere=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-    if(-not [IO.File]::Exists($vswhere)){throw 'MSBuild not found.'}
-    $found=@(& $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\Current\Bin\MSBuild.exe')
-    if($LASTEXITCODE -ne 0 -or $found.Count -eq 0){throw 'MSBuild discovery failed.'}
-    return ([string]$found[0]).Trim()
-}
 $head=GitText @('rev-parse','HEAD')
 $tree=GitText @('rev-parse','HEAD^{tree}')
 $dirty=GitText @('status','--porcelain=v1','--untracked-files=all')
@@ -69,13 +64,22 @@ if($HistoricalSessionDirectory -or $HistoricalArchive){
 }
 # Viewer first, but neither target depends on the other's diagnostic outcome.
 $names=switch($Target){'Viewer'{'HairSystem'} 'Experiment'{'HairSystemExperiment'} default{'HairSystem';'HairSystemExperiment'}}
+$workingReference=$null
+if($KnownWorkingExecutable -or $KnownWorkingSha256){
+    if(-not $KnownWorkingExecutable -or $KnownWorkingSha256 -notmatch '^[0-9a-fA-F]{64}$'){throw 'Supply the actual normally launched executable path and its separately captured SHA-256 together.'}
+    if($Build){throw 'Working artifact comparison is inspection-only; do not rebuild the reference.'}
+    $workingPath=(Resolve-Path -LiteralPath $KnownWorkingExecutable).ProviderPath
+    if((Get-Sha $workingPath) -ine $KnownWorkingSha256){throw 'Known-working reference has changed.'}
+    $workingReference=[ordered]@{path=$workingPath;sha256=$KnownWorkingSha256.ToLowerInvariant();executionReportedByOperator=$true;executionIndependentlyVerified=$false;receipt=(Read-HairSystemBuildReceipt -Executable $workingPath)}
+    Write-NewJson $workingReference (Join-Path $fullRoot 'operator_working_reference.json')
+}
 $rows=@()
 foreach($name in $names){
     $selection=if($name -eq 'HairSystem'){'Viewer'}else{'Experiment'}
     $path=Join-Path $Repo ("bin\$Configuration\$name\$name.exe")
     $targetRoot=Join-Path $fullRoot $name
     [void][IO.Directory]::CreateDirectory($targetRoot)
-    $row=[ordered]@{target=$selection;path=$path;buildStatus='NOT_REQUESTED';packagingStatus='NOT_CHECKED';probeStatus='NOT_REQUESTED';sha256=$null;signatureStatus=$null;signerSubject=$null;signerThumbprint=$null;historicalSignerComparison='NOT_AVAILABLE';historicalViewerHashComparison='NOT_AVAILABLE';nativeErrorCode=$null;failureKind=$null;processEvidence=$null;sourceIdentityVerified=$false;error=$null}
+    $row=[ordered]@{target=$selection;path=$path;buildStatus='NOT_REQUESTED';packagingStatus='NOT_CHECKED';probeStatus='NOT_REQUESTED';sha256=$null;signatureStatus=$null;signerSubject=$null;signerThumbprint=$null;historicalSignerComparison='NOT_AVAILABLE';historicalViewerHashComparison='NOT_AVAILABLE';nativeErrorCode=$null;failureKind=$null;processEvidence=$null;sourceIdentityVerified=$false;buildReceipt=$null;msbuildPath=$null;workingReferenceComparison='NOT_SUPPLIED';error=$null}
     try{
         if($Build){
             $row.buildStatus='FAILED'
@@ -83,11 +87,14 @@ foreach($name in $names){
             # Diagnostic build only: no native link dependency, no launch.
             # The official runner still requires both binaries and its evidence.
             if($selection -eq 'Viewer'){$buildArgs+=@('/p:HairGpuReusePreparedExperiment=true','/p:BuildProjectReferences=false')}
-            $null=Invoke-HairSystemNativeProcess -FilePath (Resolve-MSBuild) -Arguments $buildArgs -Label 'Incremental project build' -EvidenceRoot (Join-Path $targetRoot 'build') -WorkingDirectory $Repo -TimeoutSeconds 1800
+            $row.msbuildPath=Resolve-HairSystemMSBuild
+            $null=Invoke-HairSystemNativeProcess -FilePath $row.msbuildPath -Arguments $buildArgs -Label 'Incremental project build' -EvidenceRoot (Join-Path $targetRoot 'build') -WorkingDirectory $Repo -TimeoutSeconds 1800
             $row.buildStatus='PASS'
         }
         if(-not (Test-Path -LiteralPath $path -PathType Leaf)){throw "Executable absent: $path"}
         $row.sha256=Get-Sha $path
+        $row.buildReceipt=Read-HairSystemBuildReceipt -Executable $path -ExpectedProject $name -ExpectedConfiguration $Configuration
+        if($null -ne $workingReference){$row.workingReferenceComparison=if($row.sha256 -ieq $workingReference.sha256){'IDENTICAL_BYTES'}else{'DIFFERENT_BYTES'}}
         $signature=Get-AuthenticodeSignature -LiteralPath $path
         $row.signatureStatus=[string]$signature.Status
         if($null -ne $signature.SignerCertificate){
@@ -129,10 +136,11 @@ foreach($name in $names){
     Write-NewJson $row (Join-Path $targetRoot 'result.json')
     $rows+=[pscustomobject]$row
 }
+if($null -ne $workingReference -and (Get-Sha $workingReference.path) -ine $workingReference.sha256){throw 'Working reference changed during comparison.'}
 $allGood=@($rows | Where-Object {$_.error -or $_.packagingStatus -ne 'PASS' -or ($Probe -and $_.probeStatus -ne 'PASS')}).Count -eq 0
 $unchanged=(GitText @('rev-parse','HEAD')) -ceq $head -and (GitText @('status','--porcelain=v1','--untracked-files=all')) -ceq $dirty
 $status=if(-not $unchanged){'SOURCE_STATE_CHANGED'}elseif(-not $allGood){'DIAGNOSTIC_INCOMPLETE'}elseif($Probe){'SELECTED_SELF_TESTS_PASSED'}else{'INSPECTION_COMPLETE'}
-Write-NewJson ([ordered]@{schema='hairsystem-executable-admission-diagnostics-v1';status=$status;commit=$head;sourceTree=$tree;sourceStateUnchanged=$unchanged;host=$hostInfo;historicalReference=$history;target=$Target;configuration=$Configuration;buildRequested=[bool]$Build;probeRequested=[bool]$Probe;formalEvidence=$false;formalMeasurements=0;rows=$rows}) (Join-Path $fullRoot 'admission_diagnostics.json')
+Write-NewJson ([ordered]@{schema='hairsystem-executable-admission-diagnostics-v1';status=$status;commit=$head;sourceTree=$tree;sourceStateUnchanged=$unchanged;host=$hostInfo;historicalReference=$history;workingReference=$workingReference;target=$Target;configuration=$Configuration;buildRequested=[bool]$Build;probeRequested=[bool]$Probe;formalEvidence=$false;formalMeasurements=0;rows=$rows}) (Join-Path $fullRoot 'admission_diagnostics.json')
 $rows | Select-Object target,buildStatus,packagingStatus,probeStatus,nativeErrorCode,error | Format-Table -AutoSize | Out-Host
 Write-Host "DIAGNOSTIC STATUS: $status"
 Write-Host "Evidence: $fullRoot"

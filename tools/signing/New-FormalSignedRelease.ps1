@@ -26,6 +26,7 @@ if ($EvidenceDirectory.StartsWith($Repo+'\',[StringComparison]::OrdinalIgnoreCas
 if (Test-Path -LiteralPath $EvidenceDirectory) { throw 'Use a new release evidence directory; never overwrite an existing release.' }
 . (Join-Path $Repo 'tools\final_stage\Invoke-HairSystemNativeProcess.ps1')
 . (Join-Path $Repo 'tools\final_stage\FormalApprovedArtifacts.ps1')
+. (Join-Path $Repo 'tools\final_stage\Resolve-HairSystemMSBuild.ps1')
 function Get-ReleaseGitText {
     param([string[]]$Arguments)
     $result=@(& git.exe -C $Repo @Arguments)
@@ -44,13 +45,7 @@ function Find-ReleaseTool {
     param([string]$Name)
     $direct=Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -ne $direct) { return [string]$direct.Source }
-    if ($Name -eq 'msbuild.exe') {
-        $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-        if ([IO.File]::Exists($vswhere)) {
-            $paths=@(& $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\Current\Bin\MSBuild.exe')
-            if ($LASTEXITCODE -eq 0 -and $paths.Count -gt 0) { return ([string]$paths[0]).Trim() }
-        }
-    } else {
+    if ($Name -eq 'msbuild.exe') { return (Resolve-HairSystemMSBuild) } else {
         $sdk=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
         if ([IO.Directory]::Exists($sdk)) {
             $tool=Get-ChildItem -LiteralPath $sdk -Recurse -File -Filter signtool.exe -ErrorAction SilentlyContinue | Where-Object {$_.FullName -match '\\x64\\signtool\.exe$'} | Sort-Object FullName -Descending | Select-Object -First 1
@@ -84,7 +79,7 @@ function Get-ReleaseInventory {
 }
 Assert-ReleaseSource
 $tree=Get-ReleaseGitText @('rev-parse','HEAD^{tree}')
-$msbuild=Find-ReleaseTool 'msbuild.exe'
+$msbuild=Resolve-HairSystemMSBuild
 $signtool=Find-ReleaseTool 'signtool.exe'
 $signArgs=@('sign','/fd','SHA256','/tr',$TimestampServer,'/td','SHA256')
 if ($SigningMode -eq 'CertificateStore') {

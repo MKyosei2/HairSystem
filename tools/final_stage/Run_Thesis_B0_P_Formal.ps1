@@ -62,6 +62,7 @@ $Repo = [IO.Path]::GetFullPath($Repo)
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 . (Join-Path $Repo "tools\final_stage\Invoke-HairSystemNativeProcess.ps1")
 . (Join-Path $Repo "tools\final_stage\FormalApprovedArtifacts.ps1")
+. (Join-Path $Repo "tools\final_stage\Resolve-HairSystemMSBuild.ps1")
 if ($ArtifactMode -eq 'ApprovedArtifact') {
     if (-not $ApprovedManifest -or $ApprovedManifestSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $SigningThumbprint -notmatch '^[0-9a-fA-F]{40}$') { throw 'Explicit authorized manifest/hash/signer required.' }
 } elseif ($ApprovedManifest -or $ApprovedManifestSha256) { throw 'Manifest arguments require ApprovedArtifact mode.' }
@@ -208,26 +209,7 @@ function Invoke-NativeChecked {
 }
 
 function Get-MSBuildPath {
-    $direct = Get-Command msbuild.exe -ErrorAction SilentlyContinue
-    if ($null -ne $direct) {
-        return $direct.Source
-    }
-
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-    if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
-        throw "vswhere.exe was not found: $vswhere"
-    }
-    $found = @(
-        & $vswhere `
-            -latest `
-            -products "*" `
-            -requires Microsoft.Component.MSBuild `
-            -find "MSBuild\**\Bin\MSBuild.exe"
-    )
-    if ($LASTEXITCODE -ne 0 -or $found.Count -eq 0) {
-        throw "MSBuild.exe was not found."
-    }
-    return ([string]$found[0]).Trim()
+    return (Resolve-HairSystemMSBuild)
 }
 
 function Get-SignToolPath {
@@ -720,7 +702,7 @@ function Invoke-StaticContractChecks {
         Invoke-NativeChecked -FilePath $native -Arguments @('--self-test') -Label 'Approved native execution admission' -TimeoutSeconds 300
     } elseif ($ArtifactMode -eq 'LocalResearch') {
         $expectedSigner=''
-        & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo -Rebuild -EvidenceRoot $signLogs
+        & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo -Rebuild -FormalBuild -EvidenceRoot $signLogs
         # Ordinary CreateProcess admission is mandatory; a policy denial is fatal.
         $localIdentity=Get-FormalNativeIdentity -Native $native -ExpectedSigner ''
         Invoke-NativeChecked -FilePath $native -Arguments @('--self-test') -Label 'Local research native execution admission' -TimeoutSeconds 300
@@ -728,7 +710,7 @@ function Invoke-StaticContractChecks {
     } else {
     $signing = Assert-FormalSigningReady
     $expectedSigner=$signing.Certificate.Thumbprint
-    & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo -Rebuild -EvidenceRoot $signLogs
+    & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo -Rebuild -FormalBuild -EvidenceRoot $signLogs
     Invoke-NativeChecked -FilePath 'powershell.exe' -Arguments @('-NoProfile','-NonInteractive','-File',$signing.SignScript,'-BuildRoot',(Split-Path -Parent $native),'-Thumbprint',$signing.Certificate.Thumbprint,'-StoreScope',$SigningStoreScope,'-EvidenceRoot',$signLogs,'-SignOnly') -Label 'Sign native preparation tool' -TimeoutSeconds 900
     $signature = Get-AuthenticodeSignature -LiteralPath $native
     if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine $signing.Certificate.Thumbprint) { throw 'Native preparation signature mismatch.' }
