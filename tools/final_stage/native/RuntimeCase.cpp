@@ -54,12 +54,17 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
     auto manifestPath=asset/(formal?L"frozen_asset_manifest.json":L"development_asset_manifest.json");
     auto manifest=load(manifestPath);
     const auto branch=formal?"main":"cpp-experiment-migration";
+    const bool localResearch=formal&&identity.object.count("artifactMode")&&scalar(field(identity,"artifactMode"))=="LocalResearch";
     if(formal){
         eq(identity,"branch",Json::string("main"));
         eq(manifest,"freezeStatus",Json::string("FROZEN"));
         eq(manifest,"sourceCommitSha",Json::string(sha));
-        eq(identity,"viewerSigningRequired",Json::boolean(true));
-        eq(identity,"viewerSignatureStatus",Json::string("Valid"));
+        eq(identity,"viewerSigningRequired",Json::boolean(!localResearch));
+        eq(identity,"viewerSignatureStatus",Json::string(localResearch?"NotSigned":"Valid"));
+        if(localResearch){
+            eq(identity,"viewerSignatureThumbprint",Json::string(""));
+            eq(identity,"viewerExecutionPolicyProbe",Json::string("PASS"));
+        }
         need(revision=="70.29"||revision=="70.30"||revision=="70.31"||revision=="70.32","Unsupported formal revision");
         verifyFormalAsset(asset);
     }else{
@@ -78,7 +83,17 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         if(formal){
             auto sign=session/L"integrity/formal_signing.json";
             eq(preparation,"signingEvidenceSha256",Json::string(sha256File(sign)));
-            auto signedRecord=load(sign);eq(signedRecord,"status",Json::string("PASS"));eq(signedRecord,"signatureStatus",Json::string("Valid"));
+            auto signedRecord=load(sign);eq(signedRecord,"status",Json::string("PASS"));eq(signedRecord,"signatureStatus",Json::string(localResearch?"NotSigned":"Valid"));
+            if(localResearch){
+                eq(signedRecord,"artifactMode",Json::string("LocalResearch"));
+                eq(signedRecord,"signerThumbprint",Json::string(""));
+                eq(signedRecord,"hashRecordedAfterSigning",Json::boolean(false));
+                eq(signedRecord,"hashRecordedAfterExecutionProbe",Json::boolean(true));
+                eq(signedRecord,"nativeSelfTest",Json::string("PASS"));
+                eq(signedRecord,"shaderSelfTest",Json::string("PASS"));
+                eq(signedRecord,"applicationControlExecutionProbe",Json::string("PASS"));
+                eq(preparation,"nativeFormalToolSha256",Json::string(sha256File(repo/L"bin/Release/HairSystemExperiment/HairSystemExperiment.exe")));
+            }
             eq(signedRecord,"viewerSha256",field(preparation,"viewerSha256"));
         }else{
             eq(preparation,"viewerSignatureEvidenceSha256",Json::string(sha256File(session/L"viewer_signature.json")));
@@ -86,8 +101,10 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
             eq(signedRecord,"signatureStatus",Json::string("Valid"));eq(signedRecord,"viewerSha256",field(preparation,"viewerSha256"));eq(signedRecord,"thumbprint",field(preparation,"viewerSignatureThumbprint"));
             eq(preparation,"shaderBundleSha256",Json::string(shaderHash));eq(preparation,"contractSha256",Json::string(contractHash));eq(preparation,"templateSha256",Json::string(templateHash));eq(preparation,"frozenParametersSha256",Json::string(parametersHash));eq(preparation,"hardwareProfilesSha256",Json::string(hardwareHash));
         }
-        auto verified=verifyViewerSignature(viewer,scalar(field(preparation,"viewerSignatureThumbprint")));
-        eq(verified,"viewerSha256",field(preparation,"viewerSha256"));
+        if(!localResearch){
+            auto verified=verifyViewerSignature(viewer,scalar(field(preparation,"viewerSignatureThumbprint")));
+            eq(verified,"viewerSha256",field(preparation,"viewerSha256"));
+        }
         eq(preparation,"assetManifestSha256",Json::string(sha256File(manifestPath)));
         need(shaderTreeSha256(repo)==shaderHash&&sha256File(templatePath)==templateHash&&sha256File(paramsPath)==parametersHash&&sha256File(hardwarePath)==hardwareHash,"Source inputs changed");
         verifyMember(asset,manifest,"sourceAssetPath","sourceAssetSha256","asset/novelty01_100k.hairbin");

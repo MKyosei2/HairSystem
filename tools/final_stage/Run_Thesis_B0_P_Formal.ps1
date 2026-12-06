@@ -25,7 +25,7 @@ param(
     [ValidateSet("CurrentUser","LocalMachine")]
     [string]$SigningStoreScope = "CurrentUser",
     [string]$SigningThumbprint = "",
-    [ValidateSet('LocalBuild','ApprovedArtifact')][string]$ArtifactMode = 'LocalBuild',
+    [ValidateSet('LocalBuild','ApprovedArtifact','LocalResearch')][string]$ArtifactMode = 'LocalBuild',
     [string]$ApprovedManifest = "",
     [string]$ApprovedManifestSha256 = ""
 )
@@ -63,6 +63,7 @@ $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 if ($ArtifactMode -eq 'ApprovedArtifact') {
     if (-not $ApprovedManifest -or $ApprovedManifestSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $SigningThumbprint -notmatch '^[0-9a-fA-F]{40}$') { throw 'Explicit authorized manifest/hash/signer required.' }
 } elseif ($ApprovedManifest -or $ApprovedManifestSha256) { throw 'Manifest arguments require ApprovedArtifact mode.' }
+if ($ArtifactMode -eq 'LocalResearch' -and $SigningThumbprint) { throw 'LocalResearch requires no signing thumbprint.' }
 $SessionsRoot = Join-Path $OutputRoot "sessions"
 $CurrentSessionPointer = Join-Path $OutputRoot "CURRENT_SESSION.txt"
 $ExpectedRemotePattern = "MKyosei2/HairSystem"
@@ -474,6 +475,9 @@ function Assert-ViewerSignatureInvariant {
     )
 
     $signature = Get-AuthenticodeSignature -LiteralPath $Viewer
+    if ($ArtifactMode -eq 'LocalResearch') {
+        if ($Session.Value.viewerSigningRequired -ne $false -or $Session.Value.viewerSignatureStatus -ne 'NotSigned' -or $Session.Value.viewerSignatureThumbprint -ne '' -or $signature.Status -ne 'NotSigned') { throw 'LocalResearch Viewer identity mismatch.' }
+    } else {
     if ($signature.Status -ne "Valid") {
         throw "Viewer Authenticode signature is no longer Valid. Status=$($signature.Status)"
     }
@@ -487,6 +491,7 @@ function Assert-ViewerSignatureInvariant {
         throw "Viewer signer changed after Asset freeze. Expected=$expectedThumbprint Observed=$observedThumbprint"
     }
 
+    }
     $evidencePath = Join-Path $Session.Directory "integrity\formal_signing.json"
     if (-not (Test-Path -LiteralPath $evidencePath -PathType Leaf)) {
         throw "Formal signing evidence is missing: $evidencePath"
@@ -630,6 +635,8 @@ function Load-Session {
     $directory = Resolve-SessionDirectory
     $manifest = Join-Path $directory "formal_session.json"
     $value = Read-JsonFile -Path $manifest
+    $recordedMode=if ($value.PSObject.Properties['artifactMode']) { [string]$value.artifactMode } else { 'LocalBuild' }
+    if ($recordedMode -cne $ArtifactMode) { throw 'Cannot change artifact mode after Prepare.' }
     return [PSCustomObject]@{
         Directory = $directory
         ManifestPath = $manifest
@@ -682,6 +689,14 @@ function Get-CurrentApprovedArtifacts {
 # Freeze the actual tested native image, not a later rebuilt replacement.
 function Get-FormalNativeIdentity {
     param([string]$Native,[string]$ExpectedSigner,[string]$ExpectedSha256='')
+    if ($ArtifactMode -eq 'LocalResearch') {
+        if ($ExpectedSigner) { throw 'LocalResearch must not claim a signer.' }
+        $hash=(Get-FileHash -LiteralPath $Native -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($ExpectedSha256 -and ($ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $hash -ine $ExpectedSha256)) { throw 'Prepared native executable changed.' }
+        if ((Get-AuthenticodeSignature -LiteralPath $Native).Status -ne 'NotSigned') { throw 'LocalResearch requires a fresh unsigned native image.' }
+        if ((Get-FileHash -LiteralPath $Native -Algorithm SHA256).Hash -ine $hash) { throw 'Native changed during identity verification.' }
+        return [pscustomobject]@{sha256=$hash;signerThumbprint=''}
+    }
     if ($ExpectedSigner -notmatch '^[0-9a-fA-F]{40}$') { throw 'Expected native signer is required.' }
     $hash=(Get-FileHash -LiteralPath $Native -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($ExpectedSha256 -and ($ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $hash -ine $ExpectedSha256)) { throw 'Prepared native executable changed.' }
@@ -701,6 +716,13 @@ function Invoke-StaticContractChecks {
         $viewer=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
         Invoke-NativeChecked -FilePath $viewer -Arguments @('--native-self-test') -Label 'Approved Viewer execution admission' -TimeoutSeconds 60
         Invoke-NativeChecked -FilePath $native -Arguments @('--self-test') -Label 'Approved native execution admission' -TimeoutSeconds 300
+    } elseif ($ArtifactMode -eq 'LocalResearch') {
+        $expectedSigner=''
+        & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo -Rebuild -EvidenceRoot $signLogs
+        # Ordinary CreateProcess admission is mandatory; a policy denial is fatal.
+        $localIdentity=Get-FormalNativeIdentity -Native $native -ExpectedSigner ''
+        Invoke-NativeChecked -FilePath $native -Arguments @('--self-test') -Label 'Local research native execution admission' -TimeoutSeconds 300
+        $null=Get-FormalNativeIdentity -Native $native -ExpectedSigner '' -ExpectedSha256 $localIdentity.sha256
     } else {
     $signing = Assert-FormalSigningReady
     $expectedSigner=$signing.Certificate.Thumbprint
@@ -1025,7 +1047,9 @@ function Assert-NativeFormalTool {
     if (-not $Session.Value.PSObject.Properties["nativeFormalToolSha256"]) { throw "Session has no pinned native formal tool." }
     if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash.ToLowerInvariant() -cne [string]$Session.Value.nativeFormalToolSha256) { throw "Native formal tool changed after Asset." }
     $signature = Get-AuthenticodeSignature -LiteralPath $native
-    if ($signature.Status -ne "Valid" -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine [string]$Session.Value.viewerSignatureThumbprint) { throw "Native formal tool signature mismatch." }
+    if ($ArtifactMode -eq 'LocalResearch') {
+        if ($signature.Status -ne 'NotSigned' -or $Session.Value.viewerSignatureThumbprint -ne '') { throw 'LocalResearch native identity mismatch.' }
+    } elseif ($signature.Status -ne "Valid" -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine [string]$Session.Value.viewerSignatureThumbprint) { throw "Native formal tool signature mismatch." }
     return $native
 }
 
@@ -1039,7 +1063,7 @@ function Build-FormalRelease {
         if ($Session.Value.approvedManifestSha256 -ine $approved.manifestSha256) { throw 'Approved manifest changed after Prepare.' }
     }
     $signing=$null
-    if ($null -eq $approved) {
+    if ($null -eq $approved -and $ArtifactMode -ne 'LocalResearch') {
         if ($SigningThumbprint -and ($SigningThumbprint -replace '\s+','') -ine $Session.Value.prepareNativeSignerThumbprint) { throw 'Requested signer differs from prepared signer.' }
         $signing = Assert-FormalSigningReady -ExpectedThumbprint $Session.Value.prepareNativeSignerThumbprint
         if ($signing.Certificate.Thumbprint -ine $Session.Value.prepareNativeSignerThumbprint) { throw 'Signer changed after Prepare.' }
@@ -1111,7 +1135,7 @@ function Build-FormalRelease {
     }
     $signPhase = "SIGN_EXECUTION"
     try {
-    if ($null -eq $approved) {
+    if ($null -eq $approved -and $ArtifactMode -ne 'LocalResearch') {
     Invoke-NativeChecked `
         -FilePath "powershell.exe" `
         -Arguments @(
@@ -1128,6 +1152,10 @@ function Build-FormalRelease {
 
     $signPhase = "SIGNATURE_VALIDATION"
     $viewerSignature = Get-AuthenticodeSignature -LiteralPath $viewer
+    if ($ArtifactMode -eq 'LocalResearch') {
+        if ($viewerSignature.Status -ne 'NotSigned') { throw 'LocalResearch requires a fresh unsigned Viewer.' }
+        $observedThumbprint=''
+    } else {
     if ($viewerSignature.Status -ne "Valid") {
         throw "Formal Viewer signature is not Valid after signing. Status=$($viewerSignature.Status) Message=$($viewerSignature.StatusMessage)"
     }
@@ -1143,6 +1171,7 @@ function Build-FormalRelease {
         throw "Formal Viewer was signed by an unexpected certificate. Expected=$expectedThumbprint Observed=$observedThumbprint"
     }
 
+    }
     if ($observedThumbprint -ine $preparedNative.signerThumbprint) { throw 'Viewer and prepared native signer mismatch.' }
     $signedViewerHash=(Get-FileHash -LiteralPath $viewer -Algorithm SHA256).Hash.ToLowerInvariant()
     # These are real CreateProcess probes. A valid Authenticode signature alone
@@ -1191,7 +1220,7 @@ function Build-FormalRelease {
     $signingEvidence = [ordered]@{
         schema = "hairgpu-formal-signing-evidence-v1"
         status = "PASS"
-        signerSubject = [string]$viewerSignature.SignerCertificate.Subject
+        signerSubject = $(if ($ArtifactMode -eq 'LocalResearch') { '' } else { [string]$viewerSignature.SignerCertificate.Subject })
         signerThumbprint = $observedThumbprint
         signingStoreScope = $(if ($null -ne $approved) { 'ApprovedArtifact' } else { $SigningStoreScope })
         artifactMode = $ArtifactMode
@@ -1202,7 +1231,8 @@ function Build-FormalRelease {
         nativeSelfTest = "PASS"
         shaderSelfTest = "PASS"
         applicationControlExecutionProbe = "PASS"
-        hashRecordedAfterSigning = $true
+        hashRecordedAfterSigning = ($ArtifactMode -ne 'LocalResearch')
+        hashRecordedAfterExecutionProbe = $true
         capturedAtUtc = (Get-Date).ToUniversalTime().ToString("o")
     }
     $signingEvidencePath = Join-Path $Session.Directory "integrity\formal_signing.json"
@@ -1214,7 +1244,9 @@ function Build-FormalRelease {
     # Reuse the admitted native image; no second build or signature.
     $null=Get-FormalNativeIdentity -Native $nativeExe -ExpectedSigner $preparedNative.signerThumbprint -ExpectedSha256 $preparedNative.sha256
     $nativeSignature = Get-AuthenticodeSignature -LiteralPath $nativeExe
-    if ($nativeSignature.Status -ne "Valid" -or $null -eq $nativeSignature.SignerCertificate -or $nativeSignature.SignerCertificate.Thumbprint -ine $observedThumbprint) { throw "Native formal tool signature mismatch." }
+    if ($ArtifactMode -eq 'LocalResearch') {
+        if ($nativeSignature.Status -ne 'NotSigned') { throw 'LocalResearch native signature status changed.' }
+    } elseif ($nativeSignature.Status -ne "Valid" -or $null -eq $nativeSignature.SignerCertificate -or $nativeSignature.SignerCertificate.Thumbprint -ine $observedThumbprint) { throw "Native formal tool signature mismatch." }
     Invoke-NativeChecked -FilePath $nativeExe -Arguments @("--self-test") -Label "Signed native formal tool self-test" -TimeoutSeconds 300
     Invoke-NativeChecked -FilePath $nativeExe -Arguments @("--source-contract-tests", $Repo) -Label "Native source and shader safety regression tests" -TimeoutSeconds 300
     if ($null -ne $approved) {
@@ -1228,8 +1260,8 @@ function Build-FormalRelease {
     Set-ObjectProperty -Object $Session.Value -Name "viewerPath" -Value $viewer
     Set-ObjectProperty -Object $Session.Value -Name "viewerSha256" -Value $viewerHash
     Set-ObjectProperty -Object $Session.Value -Name "buildLogSha256" -Value $buildLogHash
-    Set-ObjectProperty -Object $Session.Value -Name "viewerSigningRequired" -Value $true
-    Set-ObjectProperty -Object $Session.Value -Name "viewerSignatureStatus" -Value "Valid"
+    Set-ObjectProperty -Object $Session.Value -Name "viewerSigningRequired" -Value ($ArtifactMode -ne 'LocalResearch')
+    Set-ObjectProperty -Object $Session.Value -Name "viewerSignatureStatus" -Value ([string]$viewerSignature.Status)
     Set-ObjectProperty -Object $Session.Value -Name "viewerSignatureThumbprint" -Value $observedThumbprint
     Set-ObjectProperty -Object $Session.Value -Name "viewerExecutionPolicyProbe" -Value "PASS"
     Set-ObjectProperty -Object $Session.Value -Name "signingEvidenceSha256" -Value $signingEvidenceHash

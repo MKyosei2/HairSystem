@@ -80,6 +80,17 @@ Require (@($producerErrors).Count -eq 0) 'Release producer parse failure'
 foreach ($token in @('CertificateStore','ExternalSignTool','/dlib','/dmdf','/tr','/td','/p:HairGpuFormalBuild=true','/p:HairGpuStep0ProfileEnabled=false','/p:HairGpuReusePreparedExperiment=true','/p:BuildProjectReferences=false','/p:HairGpuFormalSelfTest=false','Get-FormalApprovedArtifacts','SIGNED_RELEASE_READY_FOR_OWNER_REVIEW','The current formal contract requires both EXEs to have the same signer certificate.')) { Has $producer $token }
 foreach ($token in @('New-SelfSignedCertificate','Import-Certificate','Set-ExecutionPolicy','--self-test','--native-self-test','--shader-self-test','/S SCHEME_MIN')) { Lacks $producer $token }
 $legacy=Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Formal.ps1')
+foreach ($entry in @($legacy,$fixed)) { Has $entry "'LocalResearch'" }
+Has $legacy 'Local research native execution admission'
+Has $legacy 'hashRecordedAfterExecutionProbe = $true'
+Has $legacy 'LocalResearch requires a fresh unsigned Viewer.'
+Has $fixed 'Cannot change artifact mode for a prepared session.'
+$runtimeSource=Read-Source (Join-Path $tools 'native\RuntimeCase.cpp')
+$gateSource=Read-Source (Join-Path $tools 'native\FormalFinalGate.cpp')
+Has $runtimeSource 'if(!localResearch)'
+Has $runtimeSource 'applicationControlExecutionProbe'
+Has $gateSource 'E_LOCAL_RESEARCH_EVIDENCE'
+Has $gateSource 'E_LOCAL_RESEARCH_SIGNER'
 foreach ($marker in @('prepareNativeSha256','prepareNativeSignerThumbprint','Get-FormalNativeIdentity','HairSystem.vcxproj','-Repo $Repo -Rebuild','Viewer changed during post-sign execution probes.')) { Has $legacy $marker }
 $buildStart=$legacy.IndexOf('function Build-FormalRelease {')
 $buildEnd=$legacy.IndexOf('function Assert-FrozenInputs {',$buildStart)

@@ -73,15 +73,22 @@ int formalFinalGate(const fs::path& input,const std::string& revision){
         add(dumpJson(field(m,"comparisonLabels"))==R"({"B0":"PRE-NOVELTY BASELINE","P":"POST-NOVELTY SG-APT"})","E_METHOD_LABELS");
         auto viewer=fs::path(wide(str(m,"viewerPath")));add(!viewer.empty()&&fs::is_regular_file(viewer),"E_VIEWER_MISSING");
         if(!viewer.empty()&&fs::is_regular_file(viewer))add(sha256File(viewer)==lower(str(m,"viewerSha256")),"E_VIEWER_HASH");
+        const bool localResearch=eq(m,"artifactMode","LocalResearch");
+        result.object["artifactMode"]=Json::string(localResearch?"LocalResearch":(m.object.count("artifactMode")?str(m,"artifactMode"):"LocalBuild"));
         auto sign=session/L"integrity/formal_signing.json";add(fs::is_regular_file(sign),"E_SIGNING_EVIDENCE_MISSING");
         if(fs::is_regular_file(sign)){
-            auto j=read(sign);add(eq(j,"status","PASS"),"E_SIGNING_EVIDENCE_FAILED");add(eq(j,"signatureStatus","Valid"),"E_VIEWER_SIGNATURE_INVALID");
-            add(eq(j,"nativeSelfTest","PASS"),"E_SIGNED_VIEWER_NATIVE_SELFTEST");add(eq(j,"shaderSelfTest","PASS"),"E_SIGNED_VIEWER_SHADER_SELFTEST");add(eq(j,"applicationControlExecutionProbe","PASS"),"E_APP_CONTROL_EXECUTION_PROBE");add(yes(j,"hashRecordedAfterSigning"),"E_VIEWER_HASH_BEFORE_SIGNING");
+            auto j=read(sign);add(eq(j,"status","PASS"),"E_SIGNING_EVIDENCE_FAILED");add(eq(j,"signatureStatus",localResearch?"NotSigned":"Valid"),"E_VIEWER_SIGNATURE_INVALID");
+            add(eq(j,"nativeSelfTest","PASS"),"E_SIGNED_VIEWER_NATIVE_SELFTEST");add(eq(j,"shaderSelfTest","PASS"),"E_SIGNED_VIEWER_SHADER_SELFTEST");add(eq(j,"applicationControlExecutionProbe","PASS"),"E_APP_CONTROL_EXECUTION_PROBE");if(localResearch){
+                add(eq(j,"artifactMode","LocalResearch")&&field(j,"hashRecordedAfterSigning").kind==Json::Kind::Bool&&!yes(j,"hashRecordedAfterSigning")&&yes(j,"hashRecordedAfterExecutionProbe"),"E_LOCAL_RESEARCH_EVIDENCE");
+            }else add(yes(j,"hashRecordedAfterSigning"),"E_VIEWER_HASH_BEFORE_SIGNING");
             add(hex(str(j,"viewerSha256"),64)&&lower(str(j,"viewerSha256"))==lower(str(m,"viewerSha256")),"E_SIGNING_VIEWER_HASH");
-            add(hex(str(j,"signerThumbprint"),40)&&lower(str(j,"signerThumbprint"))==lower(str(m,"viewerSignatureThumbprint")),"E_SIGNING_THUMBPRINT");
+            if(localResearch)add(eq(j,"signerThumbprint","")&&eq(m,"viewerSignatureThumbprint",""),"E_LOCAL_RESEARCH_SIGNER");
+            else add(hex(str(j,"signerThumbprint"),40)&&lower(str(j,"signerThumbprint"))==lower(str(m,"viewerSignatureThumbprint")),"E_SIGNING_THUMBPRINT");
             add(sha256File(sign)==lower(str(m,"signingEvidenceSha256")),"E_SIGNING_EVIDENCE_HASH");
         }
-        add(yes(m,"viewerSigningRequired"),"E_VIEWER_SIGNING_NOT_REQUIRED");add(eq(m,"viewerSignatureStatus","Valid"),"E_SESSION_VIEWER_SIGNATURE");add(eq(m,"viewerExecutionPolicyProbe","PASS"),"E_SESSION_APP_CONTROL_PROBE");
+        if(localResearch)add(field(m,"viewerSigningRequired").kind==Json::Kind::Bool&&!yes(m,"viewerSigningRequired"),"E_LOCAL_RESEARCH_SIGNATURE_REQUIRED");
+        else add(yes(m,"viewerSigningRequired"),"E_VIEWER_SIGNING_NOT_REQUIRED");
+        add(eq(m,"viewerSignatureStatus",localResearch?"NotSigned":"Valid"),"E_SESSION_VIEWER_SIGNATURE");add(eq(m,"viewerExecutionPolicyProbe","PASS"),"E_SESSION_APP_CONTROL_PROBE");
         auto asset=session/L"asset/frozen_asset_manifest.json";add(fs::is_regular_file(asset),"E_ASSET_MANIFEST_MISSING");
         if(fs::is_regular_file(asset)){
             auto j=read(asset);add(eq(j,"freezeStatus","FROZEN"),"E_ASSET_NOT_FROZEN");

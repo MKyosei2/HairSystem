@@ -18,7 +18,7 @@ param(
     [switch]$SyncMain,
     [switch]$NativeDevelopment,
     [string]$SigningThumbprint,
-    [ValidateSet('LocalBuild','ApprovedArtifact')][string]$ArtifactMode = 'LocalBuild',
+    [ValidateSet('LocalBuild','ApprovedArtifact','LocalResearch')][string]$ArtifactMode = 'LocalBuild',
     [string]$ApprovedManifest = "",
     [string]$ApprovedManifestSha256 = ""
 )
@@ -372,6 +372,7 @@ function Invoke-FormalStage {
     )
     if ($SigningThumbprint) { $stageArguments += @('-SigningThumbprint',$SigningThumbprint) }
     if ($ArtifactMode -eq 'ApprovedArtifact') { $stageArguments += @('-ArtifactMode',$ArtifactMode,'-ApprovedManifest',$ApprovedManifest,'-ApprovedManifestSha256',$ApprovedManifestSha256) }
+    elseif ($ArtifactMode -eq 'LocalResearch') { $stageArguments += @('-ArtifactMode','LocalResearch') }
     Invoke-NativeChecked -FilePath $PowerShellExe -Label ("Formal stage " + $Stage) -Arguments $stageArguments
 
     $session = Read-JsonFile -Path (Join-Path $SessionDirectory "formal_session.json")
@@ -567,6 +568,8 @@ function Assert-PreparedReadiness {
     param([switch]$QualificationBoundaryOnly)
     $sessionPath = Join-Path $SessionDirectory "formal_session.json"
     $session = Read-JsonFile -Path $sessionPath
+    $recordedMode=if ($session.PSObject.Properties['artifactMode']) { [string]$session.artifactMode } else { 'LocalBuild' }
+    if ($recordedMode -cne $ArtifactMode) { throw 'Cannot change artifact mode for a prepared session.' }
     if ($session.PSObject.Properties['artifactMode'] -and $session.artifactMode -eq 'ApprovedArtifact') {
         . (Join-Path $Repo 'tools\final_stage\FormalApprovedArtifacts.ps1')
         if ($ArtifactMode -ne 'ApprovedArtifact' -or $ApprovedManifestSha256 -ine $session.approvedManifestSha256) { throw 'Resume requires original ApprovedArtifact identity.' }
@@ -663,6 +666,7 @@ if ($ArtifactMode -eq 'ApprovedArtifact') {
     if (-not $ApprovedManifest -or $ApprovedManifestSha256 -notmatch '^[0-9a-fA-F]{64}$' -or -not $SigningThumbprint) { throw 'ApprovedArtifact requires an independently pinned manifest and explicit signer.' }
     $ApprovedManifest=[IO.Path]::GetFullPath($ApprovedManifest)
 } elseif ($ApprovedManifest -or $ApprovedManifestSha256) { throw 'Manifest arguments require ApprovedArtifact mode.' }
+if ($ArtifactMode -eq 'LocalResearch' -and $SigningThumbprint) { throw 'LocalResearch requires no signing thumbprint.' }
 if ($SigningThumbprint) {
     $SigningThumbprint = ($SigningThumbprint -replace '\s+','').ToUpperInvariant()
     if ($SigningThumbprint -notmatch '^[0-9A-F]{40}$') { throw 'SigningThumbprint must contain exactly 40 hexadecimal characters.' }
@@ -696,6 +700,7 @@ if ($ValidateOnly) {
     $validateArguments = @('-NoProfile','-NonInteractive','-File',$StageRunner,'-Stage','Asset','-Repo',$Repo,'-OutputRoot',$OutputRoot,'-Operator',$Operator,'-Seeds',$Seeds,'-Repetitions',$Repetitions,'-SigningSubjectLike',$SigningSubjectLike,'-SigningStoreScope',$SigningStoreScope,'-ValidateTransformOnly')
     if ($SigningThumbprint) { $validateArguments += @('-SigningThumbprint',$SigningThumbprint) }
     if ($ArtifactMode -eq 'ApprovedArtifact') { $validateArguments += @('-ArtifactMode',$ArtifactMode,'-ApprovedManifest',$ApprovedManifest,'-ApprovedManifestSha256',$ApprovedManifestSha256) }
+    elseif ($ArtifactMode -eq 'LocalResearch') { $validateArguments += @('-ArtifactMode','LocalResearch') }
     & $PowerShellExe @validateArguments
     if ($LASTEXITCODE -ne 0) {
         throw "Formal 70.32 runtime transformation validation failed. ExitCode=$LASTEXITCODE"

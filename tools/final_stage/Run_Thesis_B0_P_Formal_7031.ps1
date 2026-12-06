@@ -25,7 +25,7 @@ param(
     [ValidateSet("CurrentUser","LocalMachine")]
     [string]$SigningStoreScope = "CurrentUser",
     [string]$SigningThumbprint = "",
-    [ValidateSet('LocalBuild','ApprovedArtifact')][string]$ArtifactMode = 'LocalBuild',
+    [ValidateSet('LocalBuild','ApprovedArtifact','LocalResearch')][string]$ArtifactMode = 'LocalBuild',
     [string]$ApprovedManifest = "",
     [string]$ApprovedManifestSha256 = "",
     [switch]$ValidateTransformOnly
