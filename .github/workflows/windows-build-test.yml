@@ -181,7 +181,9 @@ jobs:
       - name: Release x64 formal rebuild
         shell: pwsh
         run: |
-          msbuild HairSystem.sln `
+          $native = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $before=(Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash
+          msbuild HairSystem.vcxproj `
             /m `
             /t:Rebuild `
             /nologo `
@@ -190,8 +192,14 @@ jobs:
             /p:Platform=x64 `
             /p:HairGpuStep0ProfileEnabled=false `
             /p:HairGpuFormalBuild=true `
+            "/p:SolutionDir=$($PWD.Path)\" `
+            /p:HairGpuReusePreparedExperiment=true `
+            /p:BuildProjectReferences=false `
+            /p:HairGpuFormalSelfTest=false `
             /fl `
             "/flp:logfile=artifacts/release_x64_build.log;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { throw "Formal Viewer rebuild failed: $LASTEXITCODE" }
+          if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -cne $before) { throw 'Formal Viewer rebuild replaced the tested native executable.' }
 
       - name: Native self-test
         shell: pwsh

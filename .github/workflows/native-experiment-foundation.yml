@@ -19,32 +19,14 @@ jobs:
         run: |
           & msbuild.exe HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
           if ($LASTEXITCODE -ne 0) { throw "Native build failed: $LASTEXITCODE" }
-      - name: Run self-tests with system-only PATH
-        shell: powershell
-        run: |
-          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
-          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
-          & $exe --self-test
-          if ($LASTEXITCODE -ne 0) { throw "Foundation self-test failed: $LASTEXITCODE" }
-      - name: C++ execution admission regression (no policy changes)
-        shell: powershell
-        timeout-minutes: 5
-        run: |
-          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
-          $out = Join-Path $env:RUNNER_TEMP ('execution_admission_' + [guid]::NewGuid().ToString('N') + '.json')
-          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
-          & $exe --execution-admission-self-test $out
-          if ($LASTEXITCODE -ne 0) { throw 'Execution admission regression failed' }
-          $result = Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json
-          if ($result.status -ne 'PASS' -or $result.passed -ne 30 -or $result.failed -ne 0 -or $result.total -ne 30 -or $result.formalEvidence -ne $false -or $result.machinePolicyApprovalCertified -ne $false) { throw 'Invalid admission regression result' }
-          if (@($result.tests | Where-Object { $_.mode -eq 'LOCAL_INTEGRATION' }).Count -ne 12 -or @($result.tests | Where-Object { $_.mode -eq 'SIMULATED_UNIT' }).Count -ne 18) { throw 'Admission fixture coverage mismatch' }
       - name: Native preparation and migration entry contracts without interpreter
         shell: powershell
         run: |
           $git=(Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
           $env:Path="$env:SystemRoot\System32;$env:SystemRoot;"+(Split-Path $git)
           if(Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue){throw 'Unexpected interpreter in isolated PATH'}
-          & .\tools\final_stage\Test-NativePreparationContracts.ps1 -Repo "$PWD" -NoBuild
+          $evidence=Join-Path $env:RUNNER_TEMP 'hairsystem-native-preparation'
+          & .\tools\final_stage\Test-NativePreparationContracts.ps1 -Repo "$PWD" -NoBuild -EvidenceRoot $evidence
           foreach($script in @('Run_Thesis_B0_P_Native.ps1','Invoke-NativeMigrationEntry.ps1','Run_Thesis_B0_P_Formal_7032_FIXED.ps1','Run_Thesis_B0_P_Formal_7032_All.ps1')){
             $tokens=$null;$errors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD ('tools\final_stage\'+$script)),[ref]$tokens,[ref]$errors)
@@ -169,8 +151,12 @@ jobs:
         id: viewer_build
         shell: powershell
         run: |
-          & msbuild.exe HairSystem.sln /m /p:Configuration=Release /p:Platform=x64 /p:HairGpuFormalBuild=true /p:HairGpuStep0ProfileEnabled=false
+          $native = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $before=(Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash
+          $argsForBuild=@('HairSystem.vcxproj','/m','/p:Configuration=Release','/p:Platform=x64',"/p:SolutionDir=$($PWD.Path)\",'/p:HairGpuFormalBuild=true','/p:HairGpuStep0ProfileEnabled=false','/p:HairGpuReusePreparedExperiment=true','/p:BuildProjectReferences=false','/p:HairGpuFormalSelfTest=false')
+          & msbuild.exe @argsForBuild
           if ($LASTEXITCODE -ne 0) { throw "Viewer build failed" }
+          if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -cne $before) { throw 'Viewer build replaced the tested native executable.' }
           foreach ($file in @('bin/Release/HairSystem/HairSystem.exe','bin/Release/HairSystemExperiment/HairSystemExperiment.exe')) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
           }
@@ -227,3 +213,12 @@ jobs:
           }
           if($total -ne 906000 -or $index.rowCount -ne $total -or @($index.parts).Count -ne 37){throw 'Formal split worksheet aggregate mismatch'}
           Write-Host "SYNTHETIC_NOT_MEASURED: 90 runs, $total rows, 37 workbooks verified"
+
+      - name: Upload native preparation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-preparation-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 30
+          path: ${{ runner.temp }}/hairsystem-native-preparation/**

@@ -31,8 +31,8 @@ jobs:
         shell: powershell
         run: |
           & .\tools\final_stage\Build-NativeExperimentForTests.ps1 -Repo $PWD.Path
-          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --self-test
-          if ($LASTEXITCODE -ne 0) { throw 'Native regression failed' }
+          $evidence=Join-Path $env:RUNNER_TEMP 'hairsystem-actual-preparation'
+          & .\tools\final_stage\Test-NativePreparationContracts.ps1 -Repo $PWD.Path -NoBuild -EvidenceRoot $evidence
 
       - name: Native-only regression and formal plan audit
         shell: powershell
@@ -125,3 +125,12 @@ jobs:
             $tracked | ForEach-Object { Write-Host $_ }
             throw 'Tracked source changed during Formal 70.32 source gate.'
           }
+
+      - name: Upload actual preparation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: actual-preparation-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 30
+          path: ${{ runner.temp }}/hairsystem-actual-preparation/**

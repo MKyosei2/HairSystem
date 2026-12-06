@@ -42,7 +42,9 @@ jobs:
         run: |
           $targets = @(
             'tools/final_stage/Run_Thesis_B0_P_Formal_7032_All.ps1',
-            'tools/final_stage/Run_Thesis_B0_P_Formal_7031.ps1'
+            'tools/final_stage/Run_Thesis_B0_P_Formal_7031.ps1',
+            'tools/final_stage/Run_Thesis_B0_P_Formal_7032.ps1',
+            'tools/final_stage/Run_Thesis_B0_P_Formal_7032_FIXED.ps1'
           )
           foreach ($target in $targets) {
             $tokens = $null
@@ -70,6 +72,12 @@ jobs:
             -OutputRoot (Join-Path $env:RUNNER_TEMP 'HairSystem7032Validation') `
             -ValidateOnly
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Actual FIXED runner validation
+        shell: powershell
+        run: |
+          & .\tools\final_stage\Run_Thesis_B0_P_Formal_7032_FIXED.ps1 -Repo $PWD.Path -OutputRoot (Join-Path $env:RUNNER_TEMP 'HairSystem7032FixedValidation') -ValidateOnly
+          if ($LASTEXITCODE -ne 0) { throw 'FIXED runtime validation failed' }
 
       - name: Verify gate did not modify tracked source
         shell: pwsh

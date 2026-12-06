@@ -15,6 +15,7 @@ $admissionReport = Join-Path $EvidenceRoot ('execution_admission_'+[guid]::NewGu
 [void](Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--execution-admission-self-test',$admissionReport) -Label 'Native execution admission regression' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 120)
 $admission = Get-Content -LiteralPath $admissionReport -Raw -Encoding UTF8 | ConvertFrom-Json
 if($admission.status -ne 'PASS' -or $admission.total -ne 30 -or $admission.passed -ne 30 -or $admission.failed -ne 0 -or $admission.formalEvidence -ne $false -or $admission.machinePolicyApprovalCertified -ne $false){throw 'Native execution admission regression result mismatch.'}
+if(@($admission.tests | Where-Object {$_.mode -eq 'LOCAL_INTEGRATION'}).Count -ne 12 -or @($admission.tests | Where-Object {$_.mode -eq 'SIMULATED_UNIT'}).Count -ne 18){throw 'Native execution admission fixture coverage mismatch.'}
 # CI can use an unsigned local build. Formal preparation separately pins the
 # expected signer before entering this script; signed images get native trust verification.
 $signature = Get-AuthenticodeSignature -LiteralPath $exe
