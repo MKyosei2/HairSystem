@@ -701,7 +701,7 @@ function Invoke-StaticContractChecks {
     } else {
     $signing = Assert-FormalSigningReady
     $expectedSigner=$signing.Certificate.Thumbprint
-    & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo -Rebuild
+    & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo -Rebuild -EvidenceRoot $signLogs
     Invoke-NativeChecked -FilePath 'powershell.exe' -Arguments @('-NoProfile','-NonInteractive','-File',$signing.SignScript,'-BuildRoot',(Split-Path -Parent $native),'-Thumbprint',$signing.Certificate.Thumbprint,'-StoreScope',$SigningStoreScope,'-EvidenceRoot',$signLogs,'-SignOnly') -Label 'Sign native preparation tool' -TimeoutSeconds 900
     $signature = Get-AuthenticodeSignature -LiteralPath $native
     if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine $signing.Certificate.Thumbprint) { throw 'Native preparation signature mismatch.' }
@@ -1079,7 +1079,7 @@ function Build-FormalRelease {
             "/p:BuildProjectReferences=false",
             "/p:HairGpuFormalSelfTest=false",
             "/fl",
-            "/flp:logfile=$log;verbosity=diagnostic"
+            "/flp:logfile=$log;verbosity=diagnostic;encoding=UTF-8"
         ) `
         -Label "Release x64 formal rebuild"
 

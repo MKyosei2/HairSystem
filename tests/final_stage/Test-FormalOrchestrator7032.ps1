@@ -53,6 +53,12 @@ Require ($b -ge 0 -and $p -gt $b) 'Preparation boundary'
 Has ($fixed.Substring($b,$p-$b)) 'return'
 Has $fixed ('Assert-IdleMeasurementHost -Label "qualification"'+[char]10+'Invoke-FormalStage -Stage "Qualification"')
 Has $fixed ('Assert-IdleMeasurementHost -Label "formal"'+[char]10+'Invoke-FormalStage -Stage "Pilot"')
+foreach ($token in @('[switch]$QualificationOnly','[switch]$FinalizePreparation','qualification_complete.json','QUALIFICATION_COMPLETE','-QualificationBoundaryOnly:$QualificationOnly','Previously completed qualification is damaged')) { Has $fixed $token }
+$boundaryStart=$fixed.IndexOf('if ($QualificationBoundaryOnly) {')
+$storageStart=$fixed.IndexOf('Assert-FormalStorageCapacity',$boundaryStart)
+Require ($boundaryStart -ge 0 -and $storageStart -gt $boundaryStart) 'Qualification must stop before storage/readiness'
+Has ($fixed.Substring($boundaryStart,$storageStart-$boundaryStart)) 'return'
+Has $fixed ('if ($FinalizePreparation) {'+[char]10+'    # Revalidate existing qualification; never run Prepare, Asset, Qualification or Pilot here.'+[char]10+'    Assert-PreparedReadiness'+[char]10+'    return')
 Lacks $source ('[IO.File]::WriteAllText('+[char]10+'        $Driver')
 # Synthetic metadata only; real signature and OS checks remain mandatory.
 . (Join-Path $tools 'FormalApprovedArtifacts.ps1')
@@ -99,6 +105,28 @@ try {
     Write-JsonFile -Value @{status='FIRST'} -Path $jsonPath
     Write-JsonFile -Value @{status='SECOND'} -Path $jsonPath
     Require (((Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json).status) -eq 'SECOND') 'Atomic JSON replacement failed'
+    $tokens=$null;$errors=$null
+    $fixedAst=[System.Management.Automation.Language.Parser]::ParseInput($fixed,[ref]$tokens,[ref]$errors)
+    Require (@($errors).Count -eq 0) 'FIXED runner parse failure'
+    $checkpointFn=$fixedAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Save-OrVerifyQualificationBoundary'},$true)
+    Require ($null -ne $checkpointFn) 'Qualification checkpoint function missing'
+    . ([scriptblock]::Create($checkpointFn.Extent.Text))
+    $checkpointPath=Join-Path $temp 'synthetic_qualification_complete.json'
+    $identity=[ordered]@{schema='hairsystem-qualification-complete-v1';status='QUALIFICATION_COMPLETE';formalEvidence=$false;formalRunCountAtQualification=0;commit=('a'*40);sessionId='synthetic';sessionSha256=('b'*64);nativeSha256=('c'*64);qualificationSha256=('d'*64);qualificationGuardCount=32}
+    $rejected=$false
+    try { Save-OrVerifyQualificationBoundary -Identity $identity -Path $checkpointPath } catch { $rejected=$true }
+    Require $rejected 'Missing qualification checkpoint was accepted'
+    Save-OrVerifyQualificationBoundary -Identity $identity -Path $checkpointPath -Create
+    $original=(Get-FileHash -LiteralPath $checkpointPath -Algorithm SHA256).Hash
+    Save-OrVerifyQualificationBoundary -Identity $identity -Path $checkpointPath -Create
+    foreach ($field in @('commit','nativeSha256','qualificationSha256','qualificationGuardCount','formalEvidence','sessionSha256')) {
+        $old=$identity[$field];$identity[$field]='mismatch';$rejected=$false
+        try { Save-OrVerifyQualificationBoundary -Identity $identity -Path $checkpointPath -Create } catch { $rejected=$true }
+        $identity[$field]=$old
+        Require $rejected "Qualification checkpoint accepted mismatch: $field"
+    }
+    Require ((Get-FileHash -LiteralPath $checkpointPath -Algorithm SHA256).Hash -ceq $original) 'Qualification checkpoint overwritten'
+    Require (-not (Test-Path -LiteralPath (Join-Path $temp 'preparation_ready.json'))) 'Qualification checkpoint created readiness'
     $fixture = Join-Path $temp 'fake-nvidia.cmd'
     [IO.File]::WriteAllText($fixture,@'
 @echo off

@@ -1,6 +1,6 @@
 # Build the native dependency before legacy compatibility regression tests.
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$Repo,[switch]$VerifyOnly,[switch]$Rebuild,[string]$ExpectedSha256,[string]$ExpectedSigner)
+param([Parameter(Mandatory=$true)][string]$Repo,[switch]$VerifyOnly,[switch]$Rebuild,[string]$ExpectedSha256,[string]$ExpectedSigner,[string]$EvidenceRoot)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $Repo = (Resolve-Path -LiteralPath $Repo).ProviderPath
@@ -27,7 +27,12 @@ else {
 }
 $buildArgs=@($project,'/m','/p:Configuration=Release','/p:Platform=x64')
 if ($Rebuild) { $buildArgs += '/t:Rebuild' }
+if (-not $EvidenceRoot) { $EvidenceRoot=Join-Path $env:TEMP 'HairSystemNativeBuildLogs' }
+[void][IO.Directory]::CreateDirectory($EvidenceRoot)
+$buildLog=Join-Path $EvidenceRoot ('native_build_'+[guid]::NewGuid().ToString('N')+'.log')
+$buildArgs += @('/fl',"/flp:logfile=$buildLog;verbosity=normal;encoding=UTF-8")
+Write-Host "Native UTF-8 build log: $buildLog"
 & $msbuild @buildArgs | Out-Host
-if ($LASTEXITCODE -ne 0) { throw "Native dependency build failed: $LASTEXITCODE" }
+if ($LASTEXITCODE -ne 0) { throw "Native dependency build failed: $LASTEXITCODE. Log=$buildLog" }
 $exe = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
 if (-not [IO.File]::Exists($exe)) { throw 'Native dependency executable missing.' }

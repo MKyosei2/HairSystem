@@ -9,6 +9,8 @@ param(
     [string]$SigningStoreScope = "CurrentUser",
     [switch]$ValidateOnly,
     [switch]$PrepareOnly,
+    [switch]$QualificationOnly,
+    [switch]$FinalizePreparation,
     [switch]$ResumePrepared,
     [switch]$RetryQualification,
     [switch]$ResumeInterruptedStage,
@@ -28,6 +30,7 @@ $ProgressPreference = "SilentlyContinue"
 # Explicitly select the native path before the historical main-only orchestrator
 # performs host setup or any Git checkout. Never silently certify development data.
 if ($NativeDevelopment) {
+    if ($QualificationOnly -or $FinalizePreparation) { throw 'Qualification boundary modes are formal main only.' }
     if ($ArtifactMode -ne 'LocalBuild' -or $ApprovedManifest -or $ApprovedManifestSha256) { throw 'ApprovedArtifact is for formal main only.' }
     if ($ResumePostprocessing -or $ResumeInterruptedStage -or $RetryQualification -or $SyncMain) { throw 'Use the native migration launcher for development recovery; no main sync is performed.' }
     $nativeStage = if($ValidateOnly){'Validate'}elseif($PrepareOnly){'PrepareOnly'}elseif($ResumePrepared){'Matrix'}else{'RunAll'}
@@ -531,7 +534,36 @@ function Assert-FinalEvidence {
     Write-Host "Archive SHA256 : $actual"
 }
 
+# This record is diagnostic only. It is not permission to start formal measurements.
+function Save-OrVerifyQualificationBoundary {
+    param(
+        [Parameter(Mandatory=$true)][System.Collections.IDictionary]$Identity,
+        [Parameter(Mandatory=$true)][string]$Path,
+        [switch]$Create,
+        [switch]$AllowSessionAdvance
+    )
+    if ([IO.File]::Exists($Path)) {
+        $observed = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($key in $Identity.Keys) {
+            if ($AllowSessionAdvance -and $key -eq 'sessionSha256') { continue }
+            if (-not $observed.PSObject.Properties[$key] -or [string]$observed.$key -cne [string]$Identity[$key]) {
+                throw "Qualification checkpoint identity changed: $key"
+            }
+        }
+        return
+    }
+    if (-not $Create) { throw "Qualification checkpoint is missing: $Path" }
+    $temporary = "$Path.tmp.$PID.$([guid]::NewGuid().ToString('N'))"
+    try {
+        [IO.File]::WriteAllText($temporary,($Identity | ConvertTo-Json -Depth 20),(New-Object Text.UTF8Encoding($false)))
+        [IO.File]::Move($temporary,$Path)
+    } finally {
+        if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+    }
+}
+
 function Assert-PreparedReadiness {
+    param([switch]$QualificationBoundaryOnly)
     $sessionPath = Join-Path $SessionDirectory "formal_session.json"
     $session = Read-JsonFile -Path $sessionPath
     if ($session.PSObject.Properties['artifactMode'] -and $session.artifactMode -eq 'ApprovedArtifact') {
@@ -583,6 +615,27 @@ function Assert-PreparedReadiness {
     foreach ($key in @("viewerSha256","assetManifestSha256","hardwareProfileSha256")) {
         if ([string]$identity[$key] -ne [string]$session.$key) { throw "Prepared input hash mismatch: $key" }
     }
+    # All native qualification and frozen-input checks above must succeed first.
+    $checkpointPath = Join-Path $qualificationRoot 'qualification_complete.json'
+    $boundary = [ordered]@{
+        schema = 'hairsystem-qualification-complete-v1'
+        status = 'QUALIFICATION_COMPLETE'
+        formalEvidence = $false
+        formalRunCountAtQualification = 0
+        nativeSha256 = (Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    foreach ($key in $identity.Keys) {
+        if ($key -notin @('schema','status','formalEvidence')) { $boundary[$key] = $identity[$key] }
+    }
+    if ($QualificationBoundaryOnly) {
+        if (Test-Path -LiteralPath (Join-Path $qualificationRoot 'preparation_ready.json')) { throw 'Preparation is already finalized.' }
+        Save-OrVerifyQualificationBoundary -Identity $boundary -Path $checkpointPath -Create
+        Write-Host "QUALIFICATION_COMPLETE: $checkpointPath" -ForegroundColor Green
+        return
+    }
+    if ($FinalizePreparation -or [IO.File]::Exists($checkpointPath)) {
+        Save-OrVerifyQualificationBoundary -Identity $boundary -Path $checkpointPath -AllowSessionAdvance:($ResumeInterruptedStage -or $ResumePostprocessing)
+    }
     . (Join-Path $Repo 'tools\final_stage\FormalStorage.ps1')
     if (-not $ResumeInterruptedStage -and -not $ResumePostprocessing) {
         $estimate=Assert-FormalStorageCapacity -OutputRoot $OutputRoot -QualificationRoot $qualificationRoot
@@ -612,6 +665,12 @@ if ($ArtifactMode -eq 'ApprovedArtifact') {
 if ($SigningThumbprint) {
     $SigningThumbprint = ($SigningThumbprint -replace '\s+','').ToUpperInvariant()
     if ($SigningThumbprint -notmatch '^[0-9A-F]{40}$') { throw 'SigningThumbprint must contain exactly 40 hexadecimal characters.' }
+}
+if ($QualificationOnly -and (-not $PrepareOnly -or $ValidateOnly -or $ResumePrepared -or $ResumeInterruptedStage -or $ResumePostprocessing -or $FinalizePreparation)) {
+    throw 'QualificationOnly requires PrepareOnly and cannot enter any formal/resume mode.'
+}
+if ($FinalizePreparation -and ($PrepareOnly -or $QualificationOnly -or $ValidateOnly -or $ResumePrepared -or $ResumeInterruptedStage -or $ResumePostprocessing -or $RetryQualification -or $SyncMain -or [string]::IsNullOrWhiteSpace($SessionId))) {
+    throw 'FinalizePreparation requires the existing SessionId and exact commit; no other mode or source sync.'
 }
 if ($ResumePostprocessing -and ($PrepareOnly -or $ResumePrepared -or $ResumeInterruptedStage -or $RetryQualification -or $ValidateOnly -or $SyncMain -or [string]::IsNullOrWhiteSpace($SessionId))) { throw 'ResumePostprocessing requires the existing SessionId and exact commit; no other run mode.' }
 if (($PrepareOnly -and $ResumePrepared) -or ($ValidateOnly -and ($PrepareOnly -or $ResumePrepared))) {
@@ -677,6 +736,11 @@ try {
 try {
     $sessionLock = [IO.File]::Open((Join-Path $lockDirectory ($SessionId+'.lock')),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
 } catch { throw "Cannot acquire exclusive formal session lock: $SessionId. $($_.Exception.Message)" }
+if ($FinalizePreparation) {
+    # Revalidate existing qualification; never run Prepare, Asset, Qualification or Pilot here.
+    Assert-PreparedReadiness
+    return
+}
 if ($RetryQualification) {
     $existing = Read-JsonFile -Path (Join-Path $SessionDirectory "formal_session.json")
     if ([string]$existing.formalCommit -cne $ExpectedCommit -or [string]$existing.formalRevision -ne $FormalRevision -or [string]$existing.status -ne "ASSET_FROZEN" -or (@($existing.completedStages) -join ',') -ne 'Prepare,Asset') { throw "Retry requires an intact frozen session with no formal measurement." }
@@ -689,10 +753,11 @@ if ($RetryQualification) {
         if ($prior.status -eq 'PASS') {
             # A previous storage or final readiness check can fail after every
             # qualification run has passed. Revalidate, do not repeat captures.
-            Assert-PreparedReadiness
+            Assert-PreparedReadiness -QualificationBoundaryOnly:$QualificationOnly
             return
         }
     }
+    if (Test-Path -LiteralPath (Join-Path $qualificationRoot 'qualification_complete.json')) { throw 'Previously completed qualification is damaged; preserve its evidence and investigate.' }
     $retryRoot = Join-Path (Join-Path $OutputRoot 'qualification_attempts') $SessionId
     New-Item -ItemType Directory -Path $retryRoot -Force | Out-Null
     if (Test-Path -LiteralPath $qualificationRoot) {
@@ -702,7 +767,7 @@ if ($RetryQualification) {
     }
     Assert-IdleMeasurementHost -Label "qualification retry"
     Invoke-FormalStage -Stage "Qualification"
-    Assert-PreparedReadiness
+    Assert-PreparedReadiness -QualificationBoundaryOnly:$QualificationOnly
     return
 }
 elseif ($ResumePostprocessing) {
@@ -761,7 +826,7 @@ Invoke-FormalStage -Stage "Asset"
 Assert-WindowGuardCount -ExpectedCount 0
 Assert-IdleMeasurementHost -Label "qualification"
 Invoke-FormalStage -Stage "Qualification"
-Assert-PreparedReadiness
+Assert-PreparedReadiness -QualificationBoundaryOnly:$QualificationOnly
 if ($PrepareOnly) { return }
 }
 
