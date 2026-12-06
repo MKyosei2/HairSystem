@@ -201,6 +201,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Formal Viewer rebuild failed: $LASTEXITCODE" }
           if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -cne $before) { throw 'Formal Viewer rebuild replaced the tested native executable.' }
 
+      - name: Verify executable packaging and deployed shaders
+        shell: pwsh
+        run: |
+          & .\tests\final_stage\Test-WindowsExecutablePackaging.ps1 -Repo "$PWD" -Configuration Release
+
       - name: Native self-test
         shell: pwsh
         run: |

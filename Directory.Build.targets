@@ -62,6 +62,39 @@
     </HairGpuStep0Preset>
   </ItemGroup>
 
+  <!-- Deploy the same shader set with built-in MSBuild file tasks, not cmd.exe.
+       Build success is not an assertion that Windows permits application launch. -->
+  <Target Name="HairGpuDeployViewerShaders" AfterTargets="Build" Condition="'$(MSBuildProjectName)' == 'HairSystem'">
+    <ItemGroup>
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\DebugLine.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairBrickInstanced.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairCpuMesh.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairActiveSet.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairIndirectArgs.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairLine.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairParticle.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairRibbon.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairSegmentGroupRuntime.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairSegmentGroupAdaptivePayloadRuntime.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairNovelty01RenderDirtyCache.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairSim.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairStrandInstanced.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairThesisLocalEditInvalidate.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairTube.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\HairVoxel.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\ScalpMesh.hlsl" />
+      <HairGpuViewerShader Include="$(MSBuildThisFileDirectory)apps\dx11_viewer\shaders\ScalpSim.hlsl" />
+    </ItemGroup>
+    <Error Condition="!Exists('%(HairGpuViewerShader.Identity)')" Text="Missing required Viewer shader: %(HairGpuViewerShader.Identity)" />
+    <MakeDir Directories="$(TargetDir);$(TargetDir)shaders" />
+    <Copy SourceFiles="@(HairGpuViewerShader)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(HairGpuViewerShader)" DestinationFolder="$(TargetDir)shaders" SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <FileWrites Include="@(HairGpuViewerShader->'$(TargetDir)%(Filename)%(Extension)')" />
+      <FileWrites Include="@(HairGpuViewerShader->'$(TargetDir)shaders\%(Filename)%(Extension)')" />
+    </ItemGroup>
+  </Target>
+
   <!-- Validate the exact shader inputs before compiling a formal Viewer build. -->
   <Target Name="HairGpuValidateSgaptShaderInputs" BeforeTargets="ClCompile" Condition="'$(MSBuildProjectName)' == 'HairSystem' And '$(HairGpuFormalBuild)' == 'true'">
     <ItemGroup>

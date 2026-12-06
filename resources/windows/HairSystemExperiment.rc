@@ -1,0 +1,30 @@
+#include <winver.h>
+
+// Unversioned research build: the exact Git commit is tracked by the formal
+// experiment evidence. Version information does not confer publisher trust.
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,0,0,0
+ PRODUCTVERSION 0,0,0,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "HairSystem - research experiment and evidence tool\0"
+            VALUE "FileVersion", "0.0.0.0\0"
+            VALUE "InternalName", "HairSystemExperiment\0"
+            VALUE "OriginalFilename", "HairSystemExperiment.exe\0"
+            VALUE "ProductName", "HairSystem Research\0"
+            VALUE "ProductVersion", "0.0.0.0\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

@@ -60,32 +60,14 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
+      <EnableUAC>true</EnableUAC>
+      <UACExecutionLevel>AsInvoker</UACExecutionLevel>
+      <UACUIAccess>false</UACUIAccess>
+      <RandomizedBaseAddress>true</RandomizedBaseAddress>
+      <DataExecutionPrevention>true</DataExecutionPrevention>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalDependencies>d3d11.lib;dxgi.lib;d3dcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
-    <PostBuildEvent>
-      <Command>if not exist "$(OutDir)" mkdir "$(OutDir)"
-
-if not exist "$(OutDir)shaders" mkdir "$(OutDir)shaders"
-
-if not exist "$(ProjectDir)apps\dx11_viewer\shaders\HairSegmentGroupRuntime.hlsl" (
-
-  echo ERROR: required formal shader is missing: HairSegmentGroupRuntime.hlsl
-
-  exit /b 1
-
-)
-
-for %%F in (DebugLine.hlsl HairBrickInstanced.hlsl HairCpuMesh.hlsl HairActiveSet.hlsl HairIndirectArgs.hlsl HairLine.hlsl HairParticle.hlsl HairRibbon.hlsl HairSegmentGroupRuntime.hlsl HairSegmentGroupAdaptivePayloadRuntime.hlsl HairNovelty01RenderDirtyCache.hlsl HairSim.hlsl HairStrandInstanced.hlsl HairThesisLocalEditInvalidate.hlsl HairTube.hlsl HairVoxel.hlsl ScalpMesh.hlsl ScalpSim.hlsl) do (
-
-  if exist "$(ProjectDir)apps\dx11_viewer\shaders\%%F" copy /Y "$(ProjectDir)apps\dx11_viewer\shaders\%%F" "$(OutDir)%%F" || exit /b 1
-
-  if exist "$(ProjectDir)apps\dx11_viewer\shaders\%%F" copy /Y "$(ProjectDir)apps\dx11_viewer\shaders\%%F" "$(OutDir)shaders\%%F" || exit /b 1
-
-)
-
-exit /b 0</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
@@ -104,34 +86,16 @@ exit /b 0</Command>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
+      <EnableUAC>true</EnableUAC>
+      <UACExecutionLevel>AsInvoker</UACExecutionLevel>
+      <UACUIAccess>false</UACUIAccess>
+      <RandomizedBaseAddress>true</RandomizedBaseAddress>
+      <DataExecutionPrevention>true</DataExecutionPrevention>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <AdditionalDependencies>d3d11.lib;dxgi.lib;d3dcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
-    <PostBuildEvent>
-      <Command>if not exist "$(OutDir)" mkdir "$(OutDir)"
-
-if not exist "$(OutDir)shaders" mkdir "$(OutDir)shaders"
-
-if not exist "$(ProjectDir)apps\dx11_viewer\shaders\HairSegmentGroupRuntime.hlsl" (
-
-  echo ERROR: required formal shader is missing: HairSegmentGroupRuntime.hlsl
-
-  exit /b 1
-
-)
-
-for %%F in (DebugLine.hlsl HairBrickInstanced.hlsl HairCpuMesh.hlsl HairActiveSet.hlsl HairIndirectArgs.hlsl HairLine.hlsl HairParticle.hlsl HairRibbon.hlsl HairSegmentGroupRuntime.hlsl HairSegmentGroupAdaptivePayloadRuntime.hlsl HairNovelty01RenderDirtyCache.hlsl HairSim.hlsl HairStrandInstanced.hlsl HairThesisLocalEditInvalidate.hlsl HairTube.hlsl HairVoxel.hlsl ScalpMesh.hlsl ScalpSim.hlsl) do (
-
-  if exist "$(ProjectDir)apps\dx11_viewer\shaders\%%F" copy /Y "$(ProjectDir)apps\dx11_viewer\shaders\%%F" "$(OutDir)%%F" || exit /b 1
-
-  if exist "$(ProjectDir)apps\dx11_viewer\shaders\%%F" copy /Y "$(ProjectDir)apps\dx11_viewer\shaders\%%F" "$(OutDir)shaders\%%F" || exit /b 1
-
-)
-
-exit /b 0</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="apps\dx11_viewer\src\AppMain.cpp" />
@@ -232,6 +196,14 @@ exit /b 0</Command>
     <Exec Command="&quot;$(TargetPath)&quot; --native-self-test" />
     <Exec Command="&quot;$(TargetPath)&quot; --shader-self-test" />
   </Target>
+  <ItemDefinitionGroup>
+    <Manifest>
+      <AdditionalManifestFiles>$(MSBuildProjectDirectory)\resources\windows\HairSystem.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
+    </Manifest>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ResourceCompile Include="resources\windows\HairSystem.rc" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />
 </Project>
