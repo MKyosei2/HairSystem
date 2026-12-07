@@ -23,6 +23,37 @@ LocalBuild and LocalResearch also build once in Prepare; LocalResearch is
 only for hosts already authorized to run unsigned research programs. No
 mode changes or weakens policy.
 
+## Smart App Control and publisher signing
+
+The 2026-12-07 measurement host reported Smart App Control On and blocked a
+locally self-issued test-signed image with native error 4551. The project
+now refuses LocalBuild with a self-issued selected signer, and LocalResearch,
+when Smart App Control is On, before a formal rebuild. This is a conservative
+project preflight, not a claim that all unsigned Windows applications are
+blocked. Unknown policy state is not permission. No automatic fallback,
+re-signing, alternate loader, or policy modification is performed.
+
+ApprovedArtifact requires a non-self-issued publisher certificate, a valid
+Authenticode signature and a timestamp, plus the independently supplied
+manifest digest and signer. The release owner uses CertificateStore or an
+already installed authorized ExternalSignTool provider with its provider
+metadata and RFC3161 timestamp endpoint. The producer cannot obtain a
+publisher identity or OS approval by itself. New manifests include observed
+publisher subject/issuer, timestamp signer thumbprint, signing provider
+mode and pre-sign executable digest. If present, publisher and timestamp
+metadata are compared to the actual signed artifact. Current-time offline
+certificate-chain observations are diagnostic, not proof of OS admission
+or timestamp-time chain validation.
+
+MSBuild's .exe.build-info.txt is an observation of build output. A separate
+.exe.signing-info.json and the signing evidence directory record actual
+pre/post SHA-256, signer and timestamp chain metadata, and the exact build
+receipt digest. Matching local observations explain the byte transition;
+unexplained or stale records are not promoted to source or trust evidence.
+The signed release also writes formal_release_signing.json. The original
+build receipt is not overwritten by signing. Neither record proves OS
+execution permission.
+
 ## Current v2 manifest example
 
 The authorized owner must supply the full inventory, including every deployed

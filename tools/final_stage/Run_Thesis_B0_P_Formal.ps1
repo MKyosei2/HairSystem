@@ -62,6 +62,7 @@ $Repo = [IO.Path]::GetFullPath($Repo)
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 . (Join-Path $Repo "tools\final_stage\Invoke-HairSystemNativeProcess.ps1")
 . (Join-Path $Repo "tools\final_stage\FormalApprovedArtifacts.ps1")
+. (Join-Path $Repo "tools\final_stage\Read-CodeIntegrityEvidence.ps1")
 . (Join-Path $Repo "tools\final_stage\Resolve-HairSystemMSBuild.ps1")
 if ($ArtifactMode -eq 'ApprovedArtifact') {
     if (-not $ApprovedManifest -or $ApprovedManifestSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $SigningThumbprint -notmatch '^[0-9a-fA-F]{40}$') { throw 'Explicit authorized manifest/hash/signer required.' }
@@ -348,6 +349,7 @@ function Assert-FormalSigningReady {
 
     $signtool = Get-SignToolPath
     $cert = Get-FormalSigningCertificate -ExpectedThumbprint $ExpectedThumbprint
+    Assert-HairSystemFormalPolicyAssessment (Get-HairSystemFormalPolicyAssessment -ArtifactMode LocalBuild -SmartAppControlState (Get-HairSystemSmartAppControlState) -SignerKnown $true -SelfIssued ($cert.Subject -eq $cert.Issuer))
 
     Write-Host ""
     Write-Host "============================================================"
@@ -703,6 +705,7 @@ function Invoke-StaticContractChecks {
         $viewer=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
         Invoke-NativeChecked -FilePath $viewer -Arguments @('--native-self-test') -Label 'Approved Viewer execution admission' -TimeoutSeconds 60
     } elseif ($ArtifactMode -eq 'LocalResearch') {
+        Assert-HairSystemFormalPolicyAssessment (Get-HairSystemFormalPolicyAssessment -ArtifactMode LocalResearch -SmartAppControlState (Get-HairSystemSmartAppControlState))
         $expectedSigner=''
         & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo -Rebuild -FormalBuild -EvidenceRoot $signLogs -BuildLogPath $prepareLog
         # The first test in Test-NativePreparationContracts is the mandatory
@@ -1175,6 +1178,15 @@ function Build-FormalRelease {
         hashRecordedAfterExecutionProbe = $true
         capturedAtUtc = (Get-Date).ToUniversalTime().ToString("o")
     }
+    # Preserve signature and build observations inside the hashed formal
+    # signing record. They do not replace the actual admission probes above.
+    . (Join-Path $Repo 'tools\final_stage\Read-HairSystemBuildReceipt.ps1')
+    if($null -ne $approved){$signingEvidence['publisherEvidence']=$approved.signatureEvidence}
+    elseif($ArtifactMode -eq 'LocalBuild'){
+        $signingEvidence['publisherEvidence']=[ordered]@{signer=(Get-HairSystemCertificateObservation -Certificate $viewerSignature.SignerCertificate);timestampSigner=(Get-HairSystemCertificateObservation -Certificate $viewerSignature.TimeStamperCertificate -Purpose Timestamp);authenticodeStatus=[string]$viewerSignature.Status;executionPermissionVerified=$false}
+    }
+    $signingEvidence['buildAndSigningObservation']=Read-HairSystemBuildReceipt -Executable $viewer -ExpectedProject HairSystem -ExpectedConfiguration Release
+    if((Get-FileHash -LiteralPath $viewer -Algorithm SHA256).Hash -ine $viewerHash){throw 'Viewer changed while collecting signing observations.'}
     $signingEvidencePath = Join-Path $Session.Directory "integrity\formal_signing.json"
     Write-JsonFile -Value $signingEvidence -Path $signingEvidencePath
     $signingEvidenceHash = (

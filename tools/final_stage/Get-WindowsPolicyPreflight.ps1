@@ -34,8 +34,14 @@ try{
         try{$ErrorActionPreference='Continue';$raw=@(& $ci -lp -json 2>&1);$policy.exitCode=$LASTEXITCODE}finally{$ErrorActionPreference=$prev}
         $policy.output=($raw | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
         if($policy.exitCode -eq 0){
-            try{$policy.parsed=$policy.output | ConvertFrom-Json;$policy.status='LIST_READ'}catch{$policy.status='OUTPUT_NOT_JSON'}
-        }else{$policy.status='LIST_FAILED';$issues.Add("CiTool exit: $($policy.exitCode)")}
+            try{
+                $policy.parsed=$policy.output | ConvertFrom-Json
+                $op=$policy.parsed.PSObject.Properties['OperationResult']
+                if($null -ne $op -and [long]$op.Value -in @(-2147024891,2147942405)){$policy.status='ACCESS_DENIED';$issues.Add('CiTool: 0x80070005')}
+                elseif($null -ne $op -and [long]$op.Value -ne 0){$policy.status='LIST_FAILED';$issues.Add("CiTool operation result: $($op.Value)")}
+                else{$policy.status='LIST_READ'}
+            }catch{$policy.status='OUTPUT_NOT_JSON'}
+        }else{ $policy.status=if($policy.exitCode -in @(5,-2147024891,2147942405) -or $policy.output -match '-2147024891|0x80070005'){'ACCESS_DENIED'}else{'LIST_FAILED'};$issues.Add("CiTool exit: $($policy.exitCode)")}
     }
 }catch{$issues.Add("CiTool: $($_.Exception.Message)")}
 Save-Record $policy 'active_policies.json'
@@ -72,7 +78,7 @@ Write-Host '[3/4] Existing images and public certificate metadata recorded'
 $events=@()
 $readStatus='READ_FAILED'
 try{
-    $rawEvents=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational';Id=@(3033,3076,3077,3089);StartTime=(Get-Date).AddDays(-$Days)} -MaxEvents $MaxEvents -ErrorAction Stop)
+    $rawEvents=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational';Id=@(3033,3076,3077,3089,3118);StartTime=(Get-Date).AddDays(-$Days)} -MaxEvents $MaxEvents -ErrorAction Stop)
     $readStatus=if($rawEvents.Count -ge $MaxEvents){'LIMIT_REACHED'}else{'READ'}
     foreach($ev in $rawEvents){
         try{$events+=ConvertFrom-HairSystemCodeIntegrityXml -RawXml ($ev.ToXml())}catch{$issues.Add("Event $($ev.RecordId): $($_.Exception.Message)")}
@@ -98,7 +104,8 @@ $fields=@(foreach($ev in $matched){
 Save-Record $matched 'correlated_events.json'
 Save-Record $fields 'signing_fields.json'
 $fields | Export-Csv -LiteralPath (Join-Path $root 'signing_fields.csv') -NoTypeInformation -Encoding UTF8
-$denials=@($matched | Where-Object {$_.match -eq 'IMAGE_NAME_CANDIDATE' -and $_.id -in @(3033,3077)})
+$denials=@($matched | Where-Object {$_.match -eq 'IMAGE_NAME_CANDIDATE' -and $_.id -in @(3033,3077,3118)})
+Save-Record @(Get-HairSystemCodeIntegritySummary -Events $events) 'denial_classification.json'
 # Prior local captures remain evidence when the rolling event log loses entries.
 $prior=@()
 $priorReadErrors=@()

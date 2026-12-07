@@ -1,6 +1,7 @@
 # Shared Windows PowerShell 5.1 native process runner.
 # Do not pipe native stderr through the PowerShell error stream.
 # Keep original output bytes and explicit process exit codes.
+. (Join-Path $PSScriptRoot 'Read-CodeIntegrityEvidence.ps1')
 function ConvertTo-HairSystemNativeArgument {
     param([AllowEmptyString()][string]$Value)
     # Windows CRT quoting: escape backslashes before quotes and at the end.
@@ -130,7 +131,7 @@ function Invoke-HairSystemNativeProcess {
                     $since = [DateTime]::Parse($record.startedAtUtc).ToLocalTime().AddSeconds(-10)
                     $matched=@()
                     for ($attempt=0;$attempt -lt 4;$attempt++) {
-                        $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3033,3077,3089; StartTime=$since} -MaxEvents 100 -ErrorAction SilentlyContinue)
+                        $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3033,3077,3089,3118; StartTime=$since} -MaxEvents 100 -ErrorAction SilentlyContinue)
                         $matched=@($events | Where-Object {
                             $body=''
                             try { $body=$_.ToXml() } catch {}
@@ -140,6 +141,15 @@ function Invoke-HairSystemNativeProcess {
                         if ($matched.Count) { break }
                         if ($attempt -lt 3) { Start-Sleep -Milliseconds 300 }
                     }
+                    # Include signature-detail events linked by ActivityID, even without a filename.
+                    $activities=@($matched | ForEach-Object {
+                        try{[xml]$x=$_.ToXml();$c=$x.SelectSingleNode("//*[local-name()='System']/*[local-name()='Correlation']");if($c){$c.GetAttribute('ActivityID')}}catch{}
+                    } | Where-Object {$_ -and $_ -ne '{00000000-0000-0000-0000-000000000000}'} | Sort-Object -Unique)
+                    $matched=@($events | Where-Object {
+                        if($matched -contains $_){$true}else{
+                            try{[xml]$x=$_.ToXml();$c=$x.SelectSingleNode("//*[local-name()='System']/*[local-name()='Correlation']");$null -ne $c -and $activities -contains $c.GetAttribute('ActivityID')}catch{$false}
+                        }
+                    })
                     $record.codeIntegrityEvents = @($matched | ForEach-Object {
                         $ev=$_
                         $ids=@(); $rawXml=$null; $activityId=$null; $eventData=@()
@@ -157,7 +167,11 @@ function Invoke-HairSystemNativeProcess {
                     })
                     $record.policyIds=@($record.codeIntegrityEvents | ForEach-Object { $_.policyIds } | Sort-Object -Unique)
                     $record.codeIntegrityReadStatus = if ($matched.Count) { 'MATCHING_EVENTS' } else { 'UNAVAILABLE_OR_EMPTY' }
-                    $record.codeIntegrityCorrelation = 'RECENT_BASENAME_MATCH_NOT_POLICY_CERTIFICATION'
+                    $record.codeIntegrityCorrelation = 'RECENT_BASENAME_AND_ACTIVITY_MATCH_NOT_POLICY_CERTIFICATION'
+                    $parsed=@(foreach($entry in $record.codeIntegrityEvents){if($entry.rawXml){try{ConvertFrom-HairSystemCodeIntegrityXml -RawXml $entry.rawXml}catch{}}})
+                    $record['denialClassification']=@(Get-HairSystemCodeIntegritySummary -Events $parsed -Sha256 ([string]$record.executableSha256))
+                    $record['smartAppControlRelated']=(@($record.codeIntegrityEvents | Where-Object {$_.id -eq 3118 -or $_.policyIds -contains '{0283ac0f-fff1-49ae-ada1-8a933130cad6}' -or @($_.eventData | Where-Object {$_.name -eq 'PolicyName' -and $_.value -eq 'VerifiedAndReputableDesktop'}).Count -gt 0}).Count -gt 0)
+                    if($record.smartAppControlRelated){Write-Host 'SMART_APP_CONTROL_RELATED_DENIAL: Code Integrity correlation found; inspect process.json. This is not execution permission.'}
                 } catch { $record.codeIntegrityReadStatus = 'UNAVAILABLE_OR_EMPTY'; $record['codeIntegrityReadError'] = $_.Exception.Message }
             }
         }

@@ -137,6 +137,10 @@ if ($PfxPassword) {
 }
 
 $info = [ordered]@{
+    purpose = 'INTERNAL_DEVELOPMENT_TEST_ONLY'
+    executionPermissionVerified = $false
+    publisherTrustCertified = $false
+    issuer = $cert.Issuer
     subject = $cert.Subject
     thumbprint = $cert.Thumbprint
     notBefore = $cert.NotBefore.ToString('o')
@@ -159,6 +163,7 @@ $info |
     Set-Content -LiteralPath $jsonPath -Encoding UTF8
 
 Write-Host ''
+Write-Warning 'Internal test certificate only. A locally valid signature does not authorize execution or satisfy Smart App Control publisher trust.'
 Write-Host 'Created / selected certificate:' -ForegroundColor Green
 Write-Host "  Subject    : $($cert.Subject)"
 Write-Host "  Thumbprint : $($cert.Thumbprint)"

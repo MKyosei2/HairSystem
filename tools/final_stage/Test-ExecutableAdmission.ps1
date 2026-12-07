@@ -21,6 +21,7 @@ $Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
 . (Join-Path $PSScriptRoot 'Read-HistoricalAdmissionEvidence.ps1')
 . (Join-Path $PSScriptRoot 'Resolve-HairSystemMSBuild.ps1')
 . (Join-Path $PSScriptRoot 'Read-HairSystemBuildReceipt.ps1')
+. (Join-Path $PSScriptRoot 'Read-CodeIntegrityEvidence.ps1')
 if($HistoricalArchive -and $HistoricalSessionDirectory){throw 'Specify either a historical ZIP or directory, not both.'}
 function GitText([string[]]$Arguments){
     $value=@(& git.exe -C $Repo @Arguments)
@@ -104,6 +105,14 @@ foreach($name in $names){
             $row.historicalSignerComparison=if($row.signerThumbprint -and $row.signerThumbprint -ieq $history.comparison.recordedSignerThumbprint){'MATCH'}elseif($row.signerThumbprint){'DIFFERENT'}else{'CURRENT_SIGNER_ABSENT'}
             $row.historicalViewerHashComparison=if($row.sha256 -ieq $history.comparison.recordedViewerSha256){'MATCH'}else{'DIFFERENT'}
         }
+        $row['historicalDenials']=@()
+        $row['historicalDenialReadStatus']='NOT_READ'
+        $row['executionPermissionVerified']=$false
+        try{
+            $ciEvents=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational';Id=@(3033,3077,3089,3118);StartTime=(Get-Date).AddDays(-7)} -MaxEvents 2000 -ErrorAction Stop | ForEach-Object {ConvertFrom-HairSystemCodeIntegrityXml -RawXml ($_.ToXml())})
+            $row.historicalDenials=@(Get-HairSystemCodeIntegritySummary -Events $ciEvents -Sha256 $row.sha256)
+            $row.historicalDenialReadStatus='READ'
+        }catch{$row.historicalDenialReadStatus='UNAVAILABLE_OR_EMPTY'}
         $row.packagingStatus='FAILED'
         & (Join-Path $Repo 'tests\final_stage\Test-WindowsExecutablePackaging.ps1') -Repo $Repo -Configuration $Configuration -Target $selection
         $row.packagingStatus='PASS'
@@ -130,6 +139,7 @@ foreach($name in $names){
                 }
             }
             $row.probeStatus='PASS'
+            $row.executionPermissionVerified=$true
         }
     }catch{$row.error=$_.Exception.Message;Write-Warning "$selection : $($row.error)"}
     # Existing binaries and incremental builds are not independently pinned

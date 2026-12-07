@@ -26,6 +26,7 @@ if ($EvidenceDirectory.StartsWith($Repo+'\',[StringComparison]::OrdinalIgnoreCas
 if (Test-Path -LiteralPath $EvidenceDirectory) { throw 'Use a new release evidence directory; never overwrite an existing release.' }
 . (Join-Path $Repo 'tools\final_stage\Invoke-HairSystemNativeProcess.ps1')
 . (Join-Path $Repo 'tools\final_stage\FormalApprovedArtifacts.ps1')
+. (Join-Path $Repo 'tools\final_stage\Read-HairSystemBuildReceipt.ps1')
 . (Join-Path $Repo 'tools\final_stage\Resolve-HairSystemMSBuild.ps1')
 function Get-ReleaseGitText {
     param([string[]]$Arguments)
@@ -112,6 +113,8 @@ Assert-ReleaseSource
 foreach ($exe in @($viewer)) {
     if ((Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'NotSigned') { throw "Unexpected pre-existing signature: $exe" }
 }
+$preHash=(Get-FileHash -LiteralPath $viewer -Algorithm SHA256).Hash
+$receiptHash=(Get-FileHash -LiteralPath ($viewer+'.build-info.txt') -Algorithm SHA256).Hash
 [void](Invoke-HairSystemNativeProcess -FilePath $signtool -Arguments ($signArgs+@($viewer)) -WorkingDirectory $Repo -EvidenceRoot $processRoot -Label 'Authorized publisher signing' -TimeoutSeconds 900)
 $observedSigners=@()
 foreach ($exe in @($viewer)) {
@@ -120,6 +123,8 @@ foreach ($exe in @($viewer)) {
     if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate -or $null -eq $sig.TimeStamperCertificate -or $sig.SignerCertificate.Subject -eq $sig.SignerCertificate.Issuer) { throw "Invalid release publisher signature or timestamp: $exe" }
     $observedSigners+=([string]$sig.SignerCertificate.Thumbprint).ToUpperInvariant()
 }
+$observation=Write-HairSystemSigningObservation -Executable $viewer -BeforeSha256 $preHash -BeforeSignatureStatus NotSigned -BuildReceiptSha256 $receiptHash
+[IO.File]::WriteAllText((Join-Path $EvidenceDirectory 'formal_release_signing.json'),($observation|ConvertTo-Json -Depth 10),(New-Object Text.UTF8Encoding($false)))
 $signer=$observedSigners[0]
 if ($SigningMode -eq 'CertificateStore' -and $signer -ine $SigningThumbprint) { throw 'Unexpected release signing certificate.' }
 Assert-ReleaseSource
@@ -136,6 +141,11 @@ $manifest=[ordered]@{
     formalBuild=$true
     step0ProfileEnabled=$false
     signerThumbprint=$signer
+    signingProviderMode=$SigningMode
+    publisherSubject=$observation.signer.subject
+    publisherIssuer=$observation.signer.issuer
+    timestampSignerThumbprint=$observation.timestampSigner.thumbprint
+    unsignedExecutableSha256=$observation.beforeSha256
     approvalReference=$ApprovalReference
     buildLogSha256=(Get-FileHash -LiteralPath $buildLog -Algorithm SHA256).Hash.ToLowerInvariant()
     files=$inventory

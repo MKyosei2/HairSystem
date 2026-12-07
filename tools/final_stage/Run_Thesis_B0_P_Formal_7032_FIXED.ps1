@@ -741,6 +741,10 @@ if ($SyncMain) {
 }
 $repoState = Assert-RepositoryState
 Write-Host "Formal commit: $($repoState.Head)" -ForegroundColor Green
+. (Join-Path $Repo 'tools\final_stage\Read-CodeIntegrityEvidence.ps1')
+# The base runner checks the actual selected certificate before building.
+# This early check records the host state without launching the image.
+Assert-HairSystemFormalPolicyAssessment (Get-HairSystemFormalPolicyAssessment -ArtifactMode $ArtifactMode -SmartAppControlState (Get-HairSystemSmartAppControlState))
 
 Assert-FormalHost
 

@@ -20,6 +20,18 @@ signing. Do not execute every script in order.
 | Practical evaluation (not formal 70.32) | ../Run-ThesisPracticalEvaluation.ps1 |
 | Signing (authorized release owner only; local test certificates are not OS approval) | signing/New-FormalSignedRelease.ps1, Sign-HairSystemBuild.ps1, Sign-BuildOutputIfPossible.ps1, Create-HairSystemTestBundle.ps1, Create-InternalTestCodeSigningCert.ps1, Install-InternalTestCodeSigningCert.ps1 |
 
+## Execution trust and signing diagnostics
+
+Get-WindowsPolicyPreflight.ps1 is read-only. It records event 3118 alongside
+3033, 3077 and 3089, candidate activity correlations, exact flat-hash denial
+matches where available, and explicit CiTool access denial. A missing event
+does not imply permission. Test-ExecutableAdmission.ps1 distinguishes
+historical denials, packaging checks and actual optional execution probes.
+The signing observation records separate pre/post hashes; it is not a
+publisher authorization. Internal test certificates are not approved
+release signing credentials. The formal launcher refuses known unsuitable
+self-issued/unsigned modes under Smart App Control On without rebuilding.
+
 ## Standard single executable (current main)
 
 The solution builds only HairSystem.exe. The same executable provides the GUI,

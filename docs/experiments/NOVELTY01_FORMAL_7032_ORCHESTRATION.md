@@ -7,6 +7,18 @@ The supported public formal entry point is
 The former 7032_All runner has been removed. Its implementation remains in
 Git history. Use the FIXED runner for both validation and preparation.
 
+## Read-only execution preflight
+
+The orchestrator records Smart App Control state; Prepare checks the actual
+selected LocalBuild signer before compiling. When Smart App Control is On,
+self-issued LocalBuild signing and unsigned LocalResearch are rejected by
+project policy before a rebuild. ApprovedArtifact requires a valid publisher
+signature and timestamp and independently pinned artifacts. Passing any
+preflight is not Windows execution permission; ordinary admission still
+must succeed. Error 4551 remains fatal. Do not repeat a known blocked build
+unless authorized execution prerequisites have changed. No host security
+settings are changed.
+
 ## Preparation only
 
 Use Windows PowerShell 5.1 on an already authorized execution host.

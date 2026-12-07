@@ -22,3 +22,17 @@ $match=@(Get-HairSystemFlatHashDenials -Events @(ConvertFrom-HairSystemCodeInteg
 if($match.Count -ne 1 -or $match[0].recordId -ne '4'){throw 'Flat hash identity fixture failed.'}
 $nonflat=$fixture.Replace('SHA256 Flat Hash','SHA256 Hash')
 if(@(Get-HairSystemFlatHashDenials -Events @(ConvertFrom-HairSystemCodeIntegrityXml -RawXml $nonflat) -Images $im).Count -ne 0){throw 'PE hash must not be treated as flat hash.'}
+
+$xml4='<Event><System><EventID>3118</EventID><EventRecordID>5</EventRecordID><Correlation ActivityID="{12345678-1234-1234-1234-123456789abc}"/></System><EventData><Data Name="PolicyName">VerifiedAndReputableDesktop</Data></EventData></Event>'
+$linked=@($events)+@(ConvertFrom-HairSystemCodeIntegrityXml -RawXml $xml4)
+$summary=@(Get-HairSystemCodeIntegritySummary -Events $linked)
+if(-not @($summary | Where-Object {$_.classification -eq 'SMART_APP_CONTROL_RELATED_DENIAL' -and $_.eventIds -contains 3089 -and $_.eventIds -contains 3118}).Count){throw 'SAC activity correlation fixture failed.'}
+$a=Get-HairSystemFormalPolicyAssessment -ArtifactMode LocalBuild -SmartAppControlState On -SelfIssued $true -SignerKnown $true
+if($a.status -ne 'PROJECT_PREFLIGHT_BLOCKED' -or $a.executionPermissionVerified){throw 'Self-issued SAC preflight failed.'}
+foreach($mode in @('LocalBuild','ApprovedArtifact')){
+    $a=Get-HairSystemFormalPolicyAssessment -ArtifactMode $mode -SmartAppControlState On -SignerKnown $true
+    if($a.status -ne 'OS_ADMISSION_NOT_VERIFIED' -or $a.executionPermissionVerified){throw 'Preflight falsely certified or rejected a publisher.'}
+}
+if((Get-HairSystemFormalPolicyAssessment -ArtifactMode LocalResearch -SmartAppControlState On).status -ne 'PROJECT_PREFLIGHT_BLOCKED'){throw 'Unsigned SAC preflight failed.'}
+if((Get-HairSystemFormalPolicyAssessment -ArtifactMode LocalBuild -SmartAppControlState Unknown -SelfIssued $true -SignerKnown $true).executionPermissionVerified){throw 'Unknown SAC state falsely certified.'}
+Write-Host 'SAC evidence and conservative project preflight fixtures PASS'

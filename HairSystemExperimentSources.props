@@ -62,6 +62,7 @@
   </ItemGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'HairSystem'">
     <ClCompile Update="$(MSBuildThisFileDirectory)tools\final_stage\native\*.cpp">
+      <!-- Preserve inherited project preprocessor definitions; native fallbacks are guarded. -->
       <FloatingPointModel>Strict</FloatingPointModel>
       <ExceptionHandling>Sync</ExceptionHandling>
       <WarningLevel>Level4</WarningLevel>

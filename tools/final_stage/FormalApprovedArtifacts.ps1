@@ -54,11 +54,18 @@ function Get-FormalApprovedArtifacts {
         }
     }
     if ($actualFiles.Count -ne $expected.Count) { throw 'Approved runtime inventory incomplete.' }
+    . (Join-Path $root 'tools\final_stage\Read-HairSystemBuildReceipt.ps1')
+    $signatureEvidence=$null
     foreach ($relative in @($viewerRel)) {
         $signature=Get-AuthenticodeSignature -LiteralPath (Join-Path $root $relative)
         if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine $Signer) { throw "Approved signer mismatch or invalid signature: $relative" }
+        if($signature.SignerCertificate.Subject -eq $signature.SignerCertificate.Issuer -or $null -eq $signature.TimeStamperCertificate){throw 'ApprovedArtifact requires non-self-issued publisher signing and an Authenticode timestamp.'}
+        $signatureEvidence=[pscustomobject]@{signer=(Get-HairSystemCertificateObservation -Certificate $signature.SignerCertificate);timestampSigner=(Get-HairSystemCertificateObservation -Certificate $signature.TimeStamperCertificate -Purpose Timestamp);authenticodeStatus=[string]$signature.Status;executionPermissionVerified=$false}
+        if($manifest.PSObject.Properties['publisherSubject'] -and $manifest.publisherSubject -cne $signatureEvidence.signer.subject){throw 'Approved publisher subject mismatch.'}
+        if($manifest.PSObject.Properties['publisherIssuer'] -and $manifest.publisherIssuer -cne $signatureEvidence.signer.issuer){throw 'Approved publisher issuer mismatch.'}
+        if($manifest.PSObject.Properties['timestampSignerThumbprint'] -and $manifest.timestampSignerThumbprint -ine $signatureEvidence.timestampSigner.thumbprint){throw 'Approved timestamp signer mismatch.'}
         if ((Get-FileHash -LiteralPath (Join-Path $root $relative) -Algorithm SHA256).Hash -ine $expected[$relative]) { throw "Approved executable changed during signature verification: $relative" }
     }
     if ((Get-FileHash -LiteralPath $manifestFile -Algorithm SHA256).Hash -ine $actual -or (Get-FileHash -LiteralPath $BuildLogPath -Algorithm SHA256).Hash -ine $manifest.buildLogSha256) { throw 'Approved provenance changed during verification.' }
-    return [pscustomobject]@{manifest=$manifest;manifestSha256=$actual;manifestBytes=$bytes;buildLogPath=$BuildLogPath;viewerSha256=$expected[$viewerRel];nativeSha256=$expected[$viewerRel];signerThumbprint=$Signer.ToUpperInvariant()}
+    return [pscustomobject]@{manifest=$manifest;manifestSha256=$actual;manifestBytes=$bytes;signatureEvidence=$signatureEvidence;buildLogPath=$BuildLogPath;viewerSha256=$expected[$viewerRel];nativeSha256=$expected[$viewerRel];signerThumbprint=$Signer.ToUpperInvariant()}
 }

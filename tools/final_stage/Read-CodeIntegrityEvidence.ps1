@@ -49,3 +49,38 @@ function Get-HairSystemFlatHashDenials {
         }
     }
 }
+
+# Evidence classification is deliberately distinct from OS admission.
+function Get-HairSystemCodeIntegritySummary {
+    param([AllowEmptyCollection()][object[]]$Events,[string]$Sha256='')
+    $rows=@(Select-HairSystemCodeIntegrityEvents -Events $Events)
+    $result=@(foreach($denial in @($rows | Where-Object {$_.id -in @(3033,3077,3118)})){
+        $related=@($rows | Where-Object {$_ -eq $denial -or ($denial.activityId -and $_.activityId -eq $denial.activityId)})
+        $fields=@($related | ForEach-Object {$_.eventData})
+        $policies=@($fields | Where-Object {($_.name -replace '\s','') -match '^(PolicyName|PolicyID|PolicyGUID)$'} | ForEach-Object {$_.value} | Sort-Object -Unique)
+        $flat=@($related | Where-Object {$_.id -eq 3077} | ForEach-Object {$_.eventData} | Where-Object {($_.name -replace '\s','') -ieq 'SHA256FlatHash'} | ForEach-Object {$_.value} | Where-Object {$_ -match '^[0-9a-fA-F]{64}$'} | Sort-Object -Unique)
+        $sac=($policies -contains 'VerifiedAndReputableDesktop' -or $policies -contains '{0283ac0f-fff1-49ae-ada1-8a933130cad6}' -or $policies -contains '0283ac0f-fff1-49ae-ada1-8a933130cad6' -or @($related | Where-Object {$_.id -eq 3118}).Count -gt 0)
+        [pscustomobject]@{recordId=$denial.recordId;activityId=$denial.activityId;eventIds=@($related | ForEach-Object {$_.id} | Sort-Object -Unique);policyNamesOrIds=$policies;classification=if($sac){'SMART_APP_CONTROL_RELATED_DENIAL'}else{'CODE_INTEGRITY_DENIAL_CANDIDATE'};exactFlatHashMatch=($Sha256 -match '^[0-9a-fA-F]{64}$' -and $flat.Count -eq 1 -and $flat[0] -ieq $Sha256);signingFields=@($fields | Where-Object {$_.name -match '(?i)sign|verif|publisher|issuer|root|status'});executionPermissionVerified=$false}
+    })
+    return $result
+}
+function Get-HairSystemSmartAppControlState {
+    try {
+        $state=(Get-MpComputerStatus -ErrorAction Stop).SmartAppControlState
+        if ($null -eq $state) { return 'Unknown' }
+        return [string]$state
+    } catch { return 'Unknown' }
+}
+# Conservative project preflight, not a replacement for the Windows decision.
+function Get-HairSystemFormalPolicyAssessment {
+    param([ValidateSet('LocalBuild','LocalResearch','ApprovedArtifact')][string]$ArtifactMode,[string]$SmartAppControlState,[bool]$SelfIssued=$false,[bool]$SignerKnown=$false)
+    $blocked=$SmartAppControlState -ieq 'On' -and (($ArtifactMode -eq 'LocalBuild' -and $SignerKnown -and $SelfIssued) -or $ArtifactMode -eq 'LocalResearch')
+    [pscustomobject]@{artifactMode=$ArtifactMode;smartAppControlState=$SmartAppControlState;signerKnown=$SignerKnown;selfIssued=$SelfIssued;status=if($blocked){'PROJECT_PREFLIGHT_BLOCKED'}else{'OS_ADMISSION_NOT_VERIFIED'};executionPermissionVerified=$false}
+}
+function Assert-HairSystemFormalPolicyAssessment {
+    param($Assessment)
+    Write-Host "Execution preflight: $($Assessment.status); SAC=$($Assessment.smartAppControlState); mode=$($Assessment.artifactMode)"
+    if($Assessment.status -eq 'PROJECT_PREFLIGHT_BLOCKED'){
+        throw 'FORMAL_POLICY_PREFLIGHT_BLOCKED: Smart App Control is On. This project refuses unsigned research or self-issued local formal signing on this host. No rebuild or execution retry. Obtain authorized publisher-signed artifacts or use an independently permitted measurement host. No Windows settings changed.'
+    }
+}

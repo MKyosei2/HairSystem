@@ -53,6 +53,12 @@ jobs:
           }
           Write-Host "POWERSHELL_PARSE_PASS: $($scripts.Count) scripts"
 
+      - name: Read-only policy and signing evidence regression tests
+        shell: powershell
+        run: |
+          & .\tests\final_stage\Test-CodeIntegrityEvidence.ps1
+          & .\tests\final_stage\Test-SigningObservation.ps1
+
       - name: Add MSBuild
         uses: microsoft/setup-msbuild@v2
 

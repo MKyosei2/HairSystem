@@ -16,6 +16,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\final_stage\Invoke-HairSystemNativeProcess.ps1')
+. (Join-Path $PSScriptRoot '..\final_stage\Read-HairSystemBuildReceipt.ps1')
 
 function Find-SignTool {
     $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
@@ -364,6 +365,9 @@ foreach ($file in $files) {
         continue
     }
 
+    $preHash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+    $receiptHash=''
+    if(Test-Path -LiteralPath ($file.FullName+'.build-info.txt') -PathType Leaf){$receiptHash=(Get-FileHash -LiteralPath ($file.FullName+'.build-info.txt') -Algorithm SHA256).Hash}
     $signingPhase = "SIGN_EXECUTION:$($file.FullName)"
     Write-Host "Signing $($file.FullName)" -ForegroundColor Cyan
     [void](Invoke-HairSystemNativeProcess -FilePath $signtool -Arguments $args `
@@ -373,6 +377,11 @@ foreach ($file in $files) {
     $signingPhase = "SIGNATURE_VALIDATION:$($file.FullName)"
     $verified = Assert-SignatureValid -Path $file.FullName -ExpectedThumbprint $cert.Thumbprint
     Write-Host "SIGNATURE_VALIDATED: Status=$($verified.Status) Signer=$($verified.SignerCertificate.Thumbprint)"
+    if($file.Name -ieq 'HairSystem.exe'){
+        $observation=Write-HairSystemSigningObservation -Executable $file.FullName -BeforeSha256 $preHash -BeforeSignatureStatus ([string]$existing.Status) -BuildReceiptSha256 $receiptHash
+        [void][IO.Directory]::CreateDirectory($EvidenceRoot)
+        [IO.File]::WriteAllText((Join-Path $EvidenceRoot ('signing_observation_'+[guid]::NewGuid().ToString('N')+'.json')),($observation|ConvertTo-Json -Depth 10),(New-Object Text.UTF8Encoding($false)))
+    }
 }
 
 if ($IncludePowershellScripts) {

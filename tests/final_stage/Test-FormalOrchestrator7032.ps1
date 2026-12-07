@@ -353,3 +353,11 @@ exit 1
 } finally {
     Remove-Item -LiteralPath $temp -Recurse -Force
 }
+
+# Trust checks must remain before the build; the fixture tests are read-only.
+$policyBase=Read-Source (Join-Path $tools 'Run_Thesis_B0_P_Formal.ps1')
+Has $fixed 'Get-HairSystemFormalPolicyAssessment'
+Has $policyBase 'Assert-HairSystemFormalPolicyAssessment'
+Has $policyBase '($cert.Subject -eq $cert.Issuer)'
+Has $buildReceipt 'SIGNING_OBSERVATION_MATCH'
+Has $buildReceipt 'INVALID_OR_STALE'

@@ -13,10 +13,11 @@ jobs:
         with:
           fetch-depth: 0
       - uses: microsoft/setup-msbuild@v2
-      - name: Read-only Code Integrity parser fixtures
+      - name: Read-only Code Integrity, SAC policy and signing receipt fixtures
         shell: powershell
         run: |
           & .\tests\final_stage\Test-CodeIntegrityEvidence.ps1
+          & .\tests\final_stage\Test-SigningObservation.ps1
       - name: Build native foundation
         id: native_build
         shell: powershell

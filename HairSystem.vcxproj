@@ -117,6 +117,7 @@
       <PreprocessorDefinitions>HAIRGPU_FORMAL_SINGLE_IMAGE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
+  <!-- NOMINMAX is defined once per configuration above; native sources guard their fallback definition. -->
   <Import Project="$(MSBuildThisFileDirectory)HairSystemExperimentSources.props" />
   <Target Name="HairGpuSingleImageBuildContract" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(HairGpuIntegratedExperiment)' == 'false'" Text="HairSystem now has one standard executable; the separate tool is retired." />

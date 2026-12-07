@@ -122,6 +122,7 @@
       <HairGpuReceiptLine Include="formalSelfTest=$(HairGpuFormalSelfTest)" />
       <HairGpuReceiptLine Include="sha256=%(HairGpuReceiptArtifact.FileHash)" />
       <HairGpuReceiptLine Include="formalEvidence=false" />
+      <HairGpuReceiptLine Include="observationKind=MSBUILD_OUTPUT_NOT_SIGNING_OR_ADMISSION" />
     </ItemGroup>
     <WriteLinesToFile File="$(TargetPath).build-info.txt" Lines="@(HairGpuReceiptLine)" Overwrite="true" Encoding="UTF-8" />
     <ItemGroup><FileWrites Include="$(TargetPath).build-info.txt" /></ItemGroup>

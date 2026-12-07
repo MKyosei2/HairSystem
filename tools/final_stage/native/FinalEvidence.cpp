@@ -10,7 +10,9 @@
 #include <tuple>
 #include <limits>
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 namespace experiment {
 namespace final_evidence {
