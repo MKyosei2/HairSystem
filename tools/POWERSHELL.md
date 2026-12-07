@@ -34,6 +34,18 @@ image in this variant. The supported validation entry is:
 & .\tools\final_stage\Test-IntegratedExperimentHost.ps1 -Repo $PWD.Path
 ```
 
+For packaging inspection without launching either research executable, use
+`-NoBuild -PackagingOnly` on an existing integrated build. On an authorized
+development/build host, `-PackagingOnly` without `-NoBuild` builds the isolated
+integrated image and checks its PE subsystem, ASLR/DEP, version resource and
+deployed shaders. It writes `INTEGRATED_PACKAGING_VALIDATED`, never a formal
+readiness record. Do not use a new build to retry a known policy denial;
+the integrated image has its own execution admission and signing requirements.
+
+The ordinary Viewer and standalone experiment paths keep their existing packaging
+checks. The integrated linker overlay explicitly retains the same security
+properties as Debug and Release; it is not an allow rule.
+
 This builds and launches the integrated image through ordinary Windows execution
 checks, validates native regressions and the unchanged 90-run plan, and verifies
 that formal commands are rejected. It neither changes Windows policy nor claims

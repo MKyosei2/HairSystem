@@ -83,7 +83,13 @@ Require (@($diagnosticErrors).Count -eq 0) 'Independent executable diagnostic pa
 foreach($token in @('HistoricalSessionDirectory','21e206250d902912fc429c0c024dcc992f522466','10.0.26200','formalEvidence=$false','sourceIdentityVerified=$false','/t:Build','/p:BuildProjectReferences=false','--native-self-test','--self-test','OS_EXECUTION_BLOCKED')){Has $admissionDiagnostic $token}
 foreach($token in @('/t:Rebuild','Set-ExecutionPolicy','New-SelfSignedCertificate','Unblock-File','-ResumePrepared')){Lacks $admissionDiagnostic $token}
 $packaging=Read-Source (Join-Path $root 'tests\final_stage\Test-WindowsExecutablePackaging.ps1')
-Has $packaging "[ValidateSet('Both','Viewer','Experiment')]"
+Has $packaging "[ValidateSet('Both','Viewer','Experiment','IntegratedViewer')]"
+Has $packaging 'HairSystemIntegrated'
+Has $packaging 'unexpected PE subsystem'
+$integratedCheck=Read-Source (Join-Path $tools 'Test-IntegratedExperimentHost.ps1')
+Has $integratedCheck '-Target IntegratedViewer'
+Has $integratedCheck 'INTEGRATED_PACKAGING_VALIDATED'
+Has $integratedCheck '[switch]$PackagingOnly'
 $historicalAdmission=Read-Source (Join-Path $tools 'Read-HistoricalAdmissionEvidence.ps1')
 $historyTokens=$null;$historyErrors=$null
 $null=[System.Management.Automation.Language.Parser]::ParseInput($historicalAdmission,[ref]$historyTokens,[ref]$historyErrors)

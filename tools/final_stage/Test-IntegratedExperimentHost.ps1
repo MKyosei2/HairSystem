@@ -3,7 +3,8 @@
 param(
     [string]$Repo = (Join-Path $PSScriptRoot '..\..'),
     [string]$EvidenceRoot = (Join-Path $env:TEMP ('HairSystemIntegrated_' + [guid]::NewGuid().ToString('N'))),
-    [switch]$NoBuild
+    [switch]$NoBuild,
+    [switch]$PackagingOnly
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -31,6 +32,23 @@ if (-not $NoBuild) {
 }
 if (-not [IO.File]::Exists($exe)) { throw 'Integrated host executable missing.' }
 $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+& (Join-Path $Repo 'tests\final_stage\Test-WindowsExecutablePackaging.ps1') -Repo $Repo -Configuration Release -Target IntegratedViewer
+if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $hash) { throw 'Integrated executable changed during packaging inspection.' }
+if ($PackagingOnly) {
+    $result = [ordered]@{
+        schema='hairsystem-integrated-development-validation-v1'
+        status='INTEGRATED_PACKAGING_VALIDATED'
+        formalEvidence=$false
+        readyForFormal=$false
+        executableLaunched=$false
+        formalMeasurementsExecuted=0
+        executable=$exe
+        sha256=$hash
+    }
+    $result | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $EvidenceRoot 'integrated_validation.json') -Encoding UTF8
+    Write-Host "INTEGRATED_PACKAGING_VALIDATED (NO EXECUTION OR FORMAL ADMISSION): $EvidenceRoot"
+    return
+}
 & (Join-Path $PSScriptRoot 'Test-NativePreparationContracts.ps1') -Repo $Repo -NoBuild -IntegratedViewer -ExpectedSha256 $hash -EvidenceRoot (Join-Path $EvidenceRoot 'contracts')
 $planRecord = Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--experiment-tool','--matrix-plan',$Repo,'formal') -Label 'Integrated plan (not measured)' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 120
 $plan = Get-Content -LiteralPath $planRecord.stdout -Raw -Encoding UTF8 | ConvertFrom-Json

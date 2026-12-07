@@ -109,6 +109,11 @@
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
+      <EnableUAC>true</EnableUAC>
+      <UACExecutionLevel>AsInvoker</UACExecutionLevel>
+      <UACUIAccess>false</UACUIAccess>
+      <RandomizedBaseAddress>true</RandomizedBaseAddress>
+      <DataExecutionPrevention>true</DataExecutionPrevention>
       <AdditionalDependencies>bcrypt.lib;ole32.lib;powrprof.lib;psapi.lib;pdh.lib;user32.lib;wintrust.lib;crypt32.lib;wevtapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>

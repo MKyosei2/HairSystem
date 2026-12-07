@@ -1,11 +1,11 @@
-# Checks ordinary packaging without launching either research executable.
+# Checks ordinary and integrated packaging without launching a research executable.
 [CmdletBinding()]
-param([string]$Repo=(Join-Path $PSScriptRoot '..\..'),[ValidateSet('Debug','Release')][string]$Configuration='Release',[ValidateSet('Both','Viewer','Experiment')][string]$Target='Both')
+param([string]$Repo=(Join-Path $PSScriptRoot '..\..'),[ValidateSet('Debug','Release')][string]$Configuration='Release',[ValidateSet('Both','Viewer','Experiment','IntegratedViewer')][string]$Target='Both')
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
 function Require([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
-$names=switch($Target){'Viewer'{'HairSystem'} 'Experiment'{'HairSystemExperiment'} default{'HairSystem';'HairSystemExperiment'}}
+$names=switch($Target){'Viewer'{'HairSystem'} 'IntegratedViewer'{'HairSystem'} 'Experiment'{'HairSystemExperiment'} default{'HairSystem';'HairSystemExperiment'}}
 foreach($name in $names){
     $project=Join-Path $Repo ($name+'.vcxproj')
     [xml]$xml=[IO.File]::ReadAllText($project)
@@ -21,7 +21,9 @@ foreach($name in $names){
     }
     $resources=@($xml.SelectNodes('//m:ResourceCompile[@Include]',$ns))
     Require (@($resources | Where-Object {$_.Include -ceq ('resources\windows\'+$name+'.rc')}).Count -eq 1) "$name resource missing"
-    $exe=Join-Path $Repo ("bin\$Configuration\$name\$name.exe")
+    $outputName=if($Target -eq 'IntegratedViewer'){'HairSystemIntegrated'}else{$name}
+    $expectedSubsystem=if($name -eq 'HairSystem' -and $Target -ne 'IntegratedViewer'){2}else{3}
+    $exe=Join-Path $Repo ("bin\$Configuration\$outputName\$name.exe")
     Require (Test-Path -LiteralPath $exe -PathType Leaf) "$name executable missing"
     $version=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
     Require ($version.OriginalFilename -ceq ($name+'.exe') -and $version.ProductName -ceq 'HairSystem Research' -and -not [string]::IsNullOrWhiteSpace($version.FileDescription)) "$name version resource mismatch"
@@ -36,13 +38,15 @@ foreach($name in $names){
         Require ($reader.ReadUInt16() -eq 0x8664) "$name not x64"
         $stream.Position=$pe+24
         Require ($reader.ReadUInt16() -eq 0x20b) "$name not PE32+"
-        $stream.Position=$pe+24+70
+        $stream.Position=$pe+24+68
+        Require ($reader.ReadUInt16() -eq $expectedSubsystem) "$name unexpected PE subsystem for $Target"
         $flags=$reader.ReadUInt16()
         Require (($flags -band 0x140) -eq 0x140) "$name missing ASLR or DEP"
     }finally{$reader.Dispose();$stream.Dispose()}
     Write-Host "PACKAGING_CHECKED: $name SHA256=$((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)"
 }
 if($Target -ne 'Experiment'){
+$viewerOutputName=if($Target -eq 'IntegratedViewer'){'HairSystemIntegrated'}else{'HairSystem'}
 [xml]$targets=[IO.File]::ReadAllText((Join-Path $Repo 'Directory.Build.targets'))
 $ns=New-Object System.Xml.XmlNamespaceManager($targets.NameTable)
 $ns.AddNamespace('m','http://schemas.microsoft.com/developer/msbuild/2003')
@@ -53,7 +57,7 @@ foreach($shader in $shaders){
     $original=Join-Path $Repo ("apps\dx11_viewer\shaders\"+$name)
     $expected=(Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash
     foreach($relative in @($name,("shaders\"+$name))){
-        $deployed=Join-Path $Repo ("bin\$Configuration\HairSystem\"+$relative)
+        $deployed=Join-Path $Repo ("bin\$Configuration\$viewerOutputName\"+$relative)
         Require ((Get-FileHash -LiteralPath $deployed -Algorithm SHA256).Hash -ceq $expected) "Deployed shader mismatch: $relative"
     }
 }
