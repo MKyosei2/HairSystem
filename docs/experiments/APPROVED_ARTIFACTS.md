@@ -23,6 +23,36 @@ LocalBuild and LocalResearch also build once in Prepare; LocalResearch is
 only for hosts already authorized to run unsigned research programs. No
 mode changes or weakens policy.
 
+## Current v2 manifest example
+
+The authorized owner must supply the full inventory, including every deployed
+shader and runtime library. The following is a schema illustration, not a
+usable manifest or an authorization.
+
+```json
+{
+  "schema": "hairsystem-approved-artifacts-v2",
+  "executableTopology": "single-image-v1",
+  "commit": "<40 hex>",
+  "sourceTreeSha": "<40 hex>",
+  "formalRevision": "70.32",
+  "configuration": "Release",
+  "platform": "x64",
+  "formalBuild": true,
+  "step0ProfileEnabled": false,
+  "signerThumbprint": "<40 hex>",
+  "approvalReference": "<authorized release record>",
+  "buildLogSha256": "<64 hex>",
+  "files": [
+    {"path": "bin/Release/HairSystem/HairSystem.exe", "sha256": "<64 hex>"}
+  ]
+}
+```
+
+The release producer also checks the solution, PE packaging and shader
+inventory before signing; it does not launch the research executable or
+assert that Windows has admitted it.
+
 ## Historical two-executable documentation (not current instructions)
 
 The following prior documentation is retained for interpretation of old logs
@@ -125,7 +155,7 @@ Optional `-RecalculatePerformanceCsv` reads the 36 recorded Performance case CSV
 
 ## Normal Visual Studio executable packaging
 
-The two x64 projects now compile their own truthful VERSIONINFO resources and merge a Windows 10/11 compatibility manifest with the standard linker-generated asInvoker UAC manifest. ASLR and DEP are explicitly enabled. These are ordinary executable packaging and security settings, not code signing, an allow rule, or a claim that the operating system will trust the binaries. The version resource deliberately uses 0.0.0.0 for unversioned research builds; the exact commit and SHA-256 remain the formal identity. No publisher, signature, or external approval is invented.
+Historical builds: the two x64 projects compiled their own truthful VERSIONINFO resources and merge a Windows 10/11 compatibility manifest with the standard linker-generated asInvoker UAC manifest. ASLR and DEP are explicitly enabled. These are ordinary executable packaging and security settings, not code signing, an allow rule, or a claim that the operating system will trust the binaries. The version resource deliberately uses 0.0.0.0 for unversioned research builds; the exact commit and SHA-256 remain the formal identity. No publisher, signature, or external approval is invented.
 
 The Viewer deploys its original 18 shaders to the output root and shaders subdirectory with MSBuild Copy tasks instead of a cmd post-build event. Missing required files fail the build rather than silently copying only available files. The ordinary Debug/Release builds and the formal build share this packaging. Neither project launches its own EXE during these deployment tasks. No operating system settings are modified.
 
@@ -134,7 +164,7 @@ Windows Application Control previously denied both unsigned and locally self-sig
 
 ## Independent executable admission diagnostics (not formal preparation)
 
-The September 19, 2026 reference session (commit 21e206250d902912fc429c0c024dcc992f522466, revision 70.31) ran on OS build 10.0.26200. Its source did not contain HairSystemExperiment.vcxproj; the current C++ runner is a separate native executable. The December 6 failure occurred on 10.0.26300 before process creation. The OS change and project change are confirmed differences, not proof of the policy's exact decision. The old signer has not been independently established.
+The September 19, 2026 reference session (commit 21e206250d902912fc429c0c024dcc992f522466, revision 70.31) ran on OS build 10.0.26200. Its source did not contain HairSystemExperiment.vcxproj; the December 6 C++ runner was a separate native executable (now retired). The December 6 failure occurred on 10.0.26300 before process creation. The OS change and project change are confirmed differences, not proof of the policy's exact decision. The old signer has not been independently established.
 
 Use tools/final_stage/Test-ExecutableAdmission.ps1 in a PowerShell environment where scripts are already permitted. Default is inspection without build or launch. Select -Target Viewer or -Target Experiment to inspect one independently, -Build for an explicitly requested incremental build, and -Probe for one normal self-test of each selected executable. The Viewer diagnostic can build without the non-linking native project reference; this does not remove the formal runner's native dependency. A failed diagnostic for one target does not prevent checking the other. The diagnostic never changes security settings, signs files, performs measurements, or certifies formal readiness. Do not repeat a known failed probe on unchanged bytes and policy. The formal runner still performs its own source and artifact verification; diagnostic artifacts are not formal evidence.
 
@@ -158,4 +188,4 @@ Both of the previously inspected HairSystem images have recorded execution denia
 
 ### Build and test ownership
 
-LocalBuild and LocalResearch still require one fresh native build in Prepare and one fresh Viewer build in Asset. Arbitrary IDE binaries and mutable build receipts cannot replace formal source provenance. ApprovedArtifact is the existing no-rebuild/no-resign mode, requiring independent owner-provided manifest hash, signer, matching clean commit/tree, runtime inventory, and actual local execution probes. No new approval or signing mechanism is introduced. The native preparation suite owns the three repeated self-tests during Prepare; the subsequent native-only audit still checks all dependencies, per-revision paired plans and method flags. Asset retains its post-build verification boundary. Formal signing is first-party-only and SignOnly; the formal runner owns Viewer execution probes and will not silently replace invalid existing signatures. Native builds use the bounded process runner. Fresh Viewer cleanup fails on errors instead of silently mixing old and new outputs. Existing formal conditions, OS admission and frozen-input checks are unchanged.
+Historical split builds required one fresh native build in Prepare and one fresh Viewer build in Asset. Current main builds once in Prepare and Asset verifies the same image. Arbitrary IDE binaries and mutable build receipts cannot replace formal source provenance. ApprovedArtifact is the existing no-rebuild/no-resign mode, requiring independent owner-provided manifest hash, signer, matching clean commit/tree, runtime inventory, and actual local execution probes. No new approval or signing mechanism is introduced. The native preparation suite owns the three repeated self-tests during Prepare; the subsequent native-only audit still checks all dependencies, per-revision paired plans and method flags. Asset retains its post-build verification boundary. Formal signing is first-party-only and SignOnly; the formal runner owns Viewer execution probes and will not silently replace invalid existing signatures. Native builds use the bounded process runner. Fresh Viewer cleanup fails on errors instead of silently mixing old and new outputs. Existing formal conditions, OS admission and frozen-input checks are unchanged.

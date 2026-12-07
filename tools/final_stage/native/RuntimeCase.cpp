@@ -8,6 +8,9 @@
 #include <tuple>
 #include <cmath>
 #include <iostream>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 namespace experiment {
 namespace {
 void need(bool ok,const std::string& why){if(!ok)throw std::runtime_error(why);}
@@ -16,6 +19,17 @@ std::string scalar(const Json& j){need(j.kind==Json::Kind::String||j.kind==Json:
 std::string envValue(const Json& j){return j.kind==Json::Kind::Bool?(j.scalar=="true"?"1":"0"):scalar(j);}
 void eq(const Json& j,const char* k,const Json& v){if(dumpJson(field(j,k))!=dumpJson(v))throw std::runtime_error(std::string("Runtime mismatch: ")+k);}
 Json load(const fs::path& p){return parseJson(readFile(p));}
+void requireRunningFormalImage(const fs::path& repo,const Json& identity){
+    std::wstring module(32768,L'\0');
+    const DWORD n=GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));
+    need(n!=0&&n<module.size(),"Cannot identify running native experiment image");
+    module.resize(n);
+    const auto expected=repo/L"bin/Release/HairSystem/HairSystem.exe";
+    need(fs::equivalent(fs::path(module),expected),"Running native experiment is not the deployed HairSystem image");
+    eq(identity,"executableTopology",Json::string("single-image-v1"));
+    eq(identity,"nativeFormalToolSha256",field(identity,"viewerSha256"));
+    eq(identity,"viewerSha256",Json::string(sha256File(expected)));
+}
 std::string strip(std::string s){while(!s.empty()&&(s.back()=='\r'||s.back()=='\n'))s.pop_back();return s;}
 std::string pathText(const fs::path& p){return utf8(p.wstring());}
 Json pathJson(const fs::path& p){return Json::string(pathText(p));}
@@ -386,6 +400,7 @@ int runNativeFormalMatrix(const fs::path& repoInput,const fs::path& sessionInput
     eq(manifest,"nativeFormalToolSha256",field(manifest,"viewerSha256"));
     eq(manifest,"nativeFormalToolSha256",Json::string(sha256File(repo/L"bin/Release/HairSystem/HairSystem.exe")));
     eq(manifest,"viewerSha256",Json::string(sha256File(repo/L"bin/Release/HairSystem/HairSystem.exe")));
+    requireRunningFormalImage(repo,manifest);
     auto plan=nativeFormalMatrixPlan(repo,profile,scenarios,seeds,repetitions,revision);
     auto rel=out.lexically_normal().lexically_relative(session.lexically_normal());
     const bool counted=!rel.empty()&&!rel.is_absolute()&&*rel.begin()!=L"..";
@@ -436,6 +451,8 @@ int runNativePracticalMatrix(const fs::path& repoInput,const fs::path& sessionIn
     need(repetitions>=1&&repetitions<=10,"Invalid practical repetition count");
     auto m=load(session/L"formal_session.json"),g=load(session/L"integrity/final_gate.json");
     eq(m,"status",Json::string("FORMAL_COMPLETE_VALID"));eq(m,"executableTopology",Json::string("single-image-v1"));
+    requireRunningFormalImage(repo,m);
+    eq(g,"executableTopology",Json::string("single-image-v1"));
     eq(g,"status",Json::string("PASS"));eq(g,"formalCommit",field(m,"formalCommit"));eq(g,"sessionId",field(m,"sessionId"));
     for(const auto& stage:{"Pilot","Quality","Performance","Determinism","Soak"})verifyCompletedNativeStage(repo,session,stage);
     auto preflight=nativePreflight(repo,true,true);writeNewJson(out/L"novelty01_preflight.json",preflight);eq(preflight,"passed",Json::boolean(true));
@@ -539,6 +556,7 @@ Json verifyCompletedNativeStage(const fs::path& repoInput,const fs::path& sessio
     eq(m,"executableTopology",Json::string("single-image-v1"));
     eq(m,"nativeFormalToolSha256",field(m,"viewerSha256"));
     eq(m,"nativeFormalToolSha256",Json::string(sha256File(repo/L"bin/Release/HairSystem/HairSystem.exe")));
+    requireRunningFormalImage(repo,m);
     eq(m,"assetManifestSha256",Json::string(sha256File(session/L"asset/frozen_asset_manifest.json")));
     verifyFormalAsset(session/L"asset");
     struct Expected{const char* folder;const char* profile;const char* scenarios;unsigned repetitions;};
@@ -553,6 +571,7 @@ Json verifyNativeQualification(const fs::path& repo,const fs::path& session,cons
     auto identity=load(session/L"formal_session.json");
     eq(identity,"measurementEngine",Json::string("native-cpp"));eq(identity,"formalRevision",Json::string("70.32"));
     eq(identity,"executableTopology",Json::string("single-image-v1"));eq(identity,"nativeFormalToolSha256",field(identity,"viewerSha256"));
+    requireRunningFormalImage(repo,identity);
     auto q=load(root/L"qualification_result.json");eq(q,"status",Json::string("PASS"));eq(q,"formalEvidence",Json::boolean(false));eq(q,"formalCommit",field(identity,"formalCommit"));eq(q,"sessionId",field(identity,"sessionId"));
     struct Expected{std::string dir,profile,scenarios;unsigned reps;};
     std::vector<Expected> expected={{"performance_s01_repeat3","performance","S01",3},{"performance_representative","performance","S01,S07,S13,S16,S17,S18",1},{"determinism_s01_repeat3","determinism","S01",3},{"ground_truth_repair_stress","formal","S13",1},{"soak_full_prequalification","soak","S01,S13",1}};

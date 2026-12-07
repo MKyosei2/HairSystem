@@ -1,4 +1,15 @@
 # Dot-source only. No I/O except the explicitly invoked archive operation.
+function Assert-FormalRecoveryImageIdentity {
+    param([Parameter(Mandatory=$true)]$State)
+    if (-not $State.PSObject.Properties['executableTopology'] -or
+        -not $State.PSObject.Properties['viewerSha256'] -or
+        -not $State.PSObject.Properties['nativeFormalToolSha256'] -or
+        $State.executableTopology -cne 'single-image-v1' -or
+        [string]$State.viewerSha256 -notmatch '^[0-9a-fA-F]{64}$' -or
+        $State.viewerSha256 -ine $State.nativeFormalToolSha256) {
+        throw 'Recovery requires an intact single-image identity; historical or mismatched sessions are not resumable.'
+    }
+}
 function Get-InterruptedFormalStage {
     param([Parameter(Mandatory=$true)][string[]]$Completed)
     $order=@('Prepare','Asset','Pilot','Quality','Performance','Determinism','Soak')
@@ -17,6 +28,9 @@ function Get-FormalCompletedRunCount {
 function Move-InterruptedFormalStage {
     param([string]$SessionDirectory,[string]$OutputRoot,[string]$SessionId,[string]$Stage)
     if($Stage -notin @('Pilot','Quality','Performance','Determinism','Soak')){throw 'Invalid interrupted stage.'}
+    $state=Get-Content -LiteralPath (Join-Path $SessionDirectory 'formal_session.json') -Raw -Encoding UTF8|ConvertFrom-Json
+    Assert-FormalRecoveryImageIdentity -State $state
+    if ((Get-InterruptedFormalStage -Completed @($state.completedStages)) -cne $Stage) { throw 'Recovery stage does not match the recorded prefix.' }
     $matrix=Join-Path $SessionDirectory ($Stage.ToLowerInvariant()+'\B0_vs_P')
     $conditioning=Join-Path (Join-Path $OutputRoot 'pre_soak_conditioning') $SessionId
     $candidates=@($matrix)
@@ -51,6 +65,8 @@ function Reset-InterruptedFormalPostprocessing {
     param([string]$SessionDirectory,[string]$OutputRoot,[string]$SessionId)
     $manifest=Join-Path $SessionDirectory 'formal_session.json'
     $state=Get-Content -LiteralPath $manifest -Raw -Encoding UTF8|ConvertFrom-Json
+    Assert-FormalRecoveryImageIdentity -State $state
+    if(Get-Process -Name HairSystem -ErrorAction SilentlyContinue){throw 'Viewer/native experiment still running.'}
     $order=@('Prepare','Asset','Pilot','Quality','Performance','Determinism','Soak','Report','VerifyBranches','FinalGate','Archive')
     $completed=@($state.completedStages)
     if($completed.Count -lt 7 -or $completed.Count -ge $order.Count -or $state.status -notin @('ASSET_FROZEN','FORMAL_COMPLETE_VALID')){throw 'Postprocessing recovery requires a valid incomplete session with all 90 measurements.'}

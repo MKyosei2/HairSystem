@@ -281,6 +281,12 @@ void verifyFormalAsset(const fs::path& bundleInput,const fs::path& viewer){
 void freezeFormalAsset(const fs::path& model,const fs::path& destination,const fs::path& viewerInput,const fs::path& repoInput,const fs::path& gitInput,const std::string& operatorName,bool refreeze,const std::vector<fs::path>& manual){
     need(!trim(operatorName).empty()&&(manual.empty()||manual.size()==3),"Invalid frozen source inputs");
     auto repo=fs::canonical(repoInput),gitExe=fs::canonical(gitInput),viewer=fs::canonical(viewerInput),bundle=fs::weakly_canonical(fs::absolute(destination));
+    const auto expectedViewer=repo/L"bin/Release/HairSystem/HairSystem.exe";
+    std::wstring module(32768,L'\0');
+    const DWORD moduleSize=GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));
+    need(moduleSize!=0&&moduleSize<module.size(),"Cannot identify running formal freeze image");
+    module.resize(moduleSize);
+    need(fs::equivalent(viewer,expectedViewer)&&fs::equivalent(fs::path(module),expectedViewer),"Formal freeze requires the same deployed HairSystem image for both roles");
     need(bundle.has_filename()&&!bundle.parent_path().empty()&&bundle!=repo,"Invalid destination");
     auto logs=scratch(L"HairFormalAssetFreeze_");auto invokeGit=[&](const wchar_t* label,std::vector<std::wstring> a){return trim(execute(gitExe,repo,logs/label,std::move(a),30000));};
     need(invokeGit(L"branch",{L"branch",L"--show-current"})==formalBranch,"Formal freeze requires main");

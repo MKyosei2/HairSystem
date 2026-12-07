@@ -572,7 +572,8 @@ function Assert-PreparedReadiness {
     param([switch]$QualificationBoundaryOnly)
     $sessionPath = Join-Path $SessionDirectory "formal_session.json"
     $session = Read-JsonFile -Path $sessionPath
-    if (-not $session.PSObject.Properties['executableTopology'] -or $session.executableTopology -cne 'single-image-v1' -or $session.viewerSha256 -ine $session.nativeFormalToolSha256) { throw 'Single-image session identity required; start a new session.' }
+    . (Join-Path $Repo 'tools\final_stage\FormalRecovery.ps1')
+    Assert-FormalRecoveryImageIdentity -State $session
     $recordedMode=if ($session.PSObject.Properties['artifactMode']) { [string]$session.artifactMode } else { 'LocalBuild' }
     if ($recordedMode -cne $ArtifactMode) { throw 'Cannot change artifact mode for a prepared session.' }
     if ($session.PSObject.Properties['artifactMode'] -and $session.artifactMode -eq 'ApprovedArtifact') {

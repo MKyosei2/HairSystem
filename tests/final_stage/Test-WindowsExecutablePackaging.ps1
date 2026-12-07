@@ -6,6 +6,9 @@ Set-StrictMode -Version Latest
 $Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
 function Require([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
 # Compatibility target labels refer to the same standard image.
+Require (-not (Test-Path -LiteralPath (Join-Path $Repo 'HairSystemExperiment.vcxproj'))) 'Retired standalone project present'
+$solution=[IO.File]::ReadAllText((Join-Path $Repo 'HairSystem.sln'))
+Require (@([regex]::Matches($solution,'(?m)^Project\(')).Count -eq 1) 'Solution must contain exactly one project'
 $names=@('HairSystem')
 foreach($name in $names){
     $project=Join-Path $Repo ($name+'.vcxproj')
@@ -26,6 +29,8 @@ foreach($name in $names){
     $expectedSubsystem=3
     $exe=Join-Path $Repo ("bin\$Configuration\$outputName\$name.exe")
     Require (Test-Path -LiteralPath $exe -PathType Leaf) "$name executable missing"
+    $images=@(Get-ChildItem -LiteralPath (Split-Path -Parent $exe) -Recurse -File -Filter '*.exe' -Force)
+    Require ($images.Count -eq 1 -and $images[0].FullName -ieq $exe) 'Runtime directory must contain exactly one HairSystem.exe'
     $version=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
     Require ($version.OriginalFilename -ceq ($name+'.exe') -and $version.ProductName -ceq 'HairSystem Research' -and -not [string]::IsNullOrWhiteSpace($version.FileDescription)) "$name version resource mismatch"
     $stream=[IO.File]::OpenRead($exe)

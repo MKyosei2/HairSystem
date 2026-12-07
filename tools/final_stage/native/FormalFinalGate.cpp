@@ -70,7 +70,7 @@ int formalFinalGate(const fs::path& input,const std::string& revision){
         add(stages.empty(),"E_STAGES_MISSING");add(hex(str(m,"formalCommit"),40),"E_COMMIT_INVALID");add(eq(m,"branch","main"),"E_BRANCH");if(!old)add(eq(m,"formalRevision",revision.c_str()),"E_REVISION");
         add(yes(m,"sameBinary")&&yes(m,"sameCommit"),"E_COMPARISON_IDENTITY");
         const bool singleImage=eq(m,"executableTopology","single-image-v1");
-        if(m.object.count("executableTopology")) {
+        if(revision=="70.32"||m.object.count("executableTopology")) {
             add(singleImage,"E_EXECUTABLE_TOPOLOGY");
             add(hex(str(m,"nativeFormalToolSha256"),64)&&lower(str(m,"nativeFormalToolSha256"))==lower(str(m,"viewerSha256")),"E_SINGLE_IMAGE_ROLE_HASH");
         }
@@ -164,6 +164,7 @@ void formalEvidenceSelfTest(){
         auto viewer=session/L"fixture-viewer.bin";writeNewFile(viewer,"synthetic test, not an executable");
         auto viewerHash=sha256File(viewer),commit=std::string(40,'a'),thumb=std::string(40,'b');
         auto sign=parseJson(R"({"status":"PASS","signatureStatus":"Valid","nativeSelfTest":"PASS","shaderSelfTest":"PASS","applicationControlExecutionProbe":"PASS","hashRecordedAfterSigning":true})");
+        sign.object["executableTopology"]=Json::string("single-image-v1");sign.object["nativeFormalToolSha256"]=Json::string(viewerHash);
         sign.object["viewerSha256"]=Json::string(viewerHash);sign.object["signerThumbprint"]=Json::string(thumb);
         writeNewJson(session/L"integrity/formal_signing.json",sign);
         writeNewJson(session/L"integrity/branch_integrity_result.json",parseJson(R"({"status":"PASS","branchesUnchanged":true})"));
@@ -171,6 +172,7 @@ void formalEvidenceSelfTest(){
         writeNewJson(session/L"asset/frozen_asset_manifest.json",parseJson(R"({"freezeStatus":"FROZEN","generation":{"displayStrandCount":100000,"primaryGuideStrandCount":4000,"followersPerGuide":24,"particlesPerGuide":128,"solverIterations":6,"groupsPerBlock":32}})"));
         auto manifest=parseJson(R"({"sessionId":"SYNTHETIC_CI_ONLY","branch":"main","formalRevision":"70.32","sameBinary":true,"sameCommit":true,"seedAlgorithm":"sha256-scenario-physical-input-v2","seeds":[1],"repetitions":1,"samplingPolicy":"paired-thesis-90-v1","comparisonLabels":{"B0":"PRE-NOVELTY BASELINE","P":"POST-NOVELTY SG-APT"},"viewerSigningRequired":true,"viewerSignatureStatus":"Valid","viewerExecutionPolicyProbe":"PASS","completedStages":["Prepare","Asset","Pilot","Quality","Performance","Determinism","Soak","Report","VerifyBranches"]})");
         for(auto kv:std::map<std::string,std::string>{{"formalCommit",commit},{"viewerPath",utf8(viewer.wstring())},{"viewerSha256",viewerHash},{"viewerSignatureThumbprint",thumb},{"signingEvidenceSha256",sha256File(session/L"integrity/formal_signing.json")},{"assetManifestSha256",sha256File(session/L"asset/frozen_asset_manifest.json")},{"hardwareProfileSha256",sha256File(session/L"environment/hardware_profile.json")}})manifest.object[kv.first]=Json::string(kv.second);
+        manifest.object["executableTopology"]=Json::string("single-image-v1");manifest.object["nativeFormalToolSha256"]=Json::string(viewerHash);
         writeNewJson(session/L"formal_session.json",manifest);
         auto goodGuard=parseJson(R"({"status":"PASS","formalRevision":"70.32","guardRevision":"fixed-client-window-guard-v2","viewerExitCode":0,"violations":[]})");
         unsigned run=0;
@@ -196,6 +198,9 @@ void formalEvidenceSelfTest(){
         need(formalFinalGate(session,"70.32")==0);
         need(eq(read(session/L"integrity/final_gate.json"),"status","PASS"));
         fs::remove(session/L"integrity/final_gate.json");
+        manifest.object.erase("executableTopology");fs::remove(session/L"formal_session.json");writeNewJson(session/L"formal_session.json",manifest);
+        need(formalFinalGate(session,"70.32")!=0&&eq(read(session/L"integrity/final_gate.json"),"status","FAIL"));
+        fs::remove(session/L"integrity/final_gate.json");manifest.object["executableTopology"]=Json::string("single-image-v1");fs::remove(session/L"formal_session.json");writeNewJson(session/L"formal_session.json",manifest);
         fs::remove(viewer);writeNewFile(viewer,"tampered");
         need(formalFinalGate(session,"70.32")!=0&&eq(read(session/L"integrity/final_gate.json"),"status","FAIL"));
     }catch(...){std::error_code ec;fs::remove_all(root,ec);throw;}fs::remove_all(root);

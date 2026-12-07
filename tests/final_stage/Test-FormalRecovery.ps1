@@ -11,15 +11,25 @@ $session=Join-Path $root 'sessions\fixture'
 $matrix=Join-Path $session 'quality\B0_vs_P'
 try{
     New-Item -ItemType Directory -Path $matrix -Force|Out-Null
+    $manifest=Join-Path $session 'formal_session.json'
+    $hash='a'*64
+    $state=@{status='ASSET_FROZEN';completedStages=@('Prepare','Asset','Pilot');executableTopology='single-image-v1';viewerSha256=$hash;nativeFormalToolSha256=$hash}
+    [IO.File]::WriteAllText($manifest,($state|ConvertTo-Json -Depth 4))
     [IO.File]::WriteAllText((Join-Path $matrix 'partial.txt'),'interrupted fixture')
+    $state.nativeFormalToolSha256='b'*64
+    [IO.File]::WriteAllText($manifest,($state|ConvertTo-Json -Depth 4))
+    $rejected=$false;try{Move-InterruptedFormalStage -SessionDirectory $session -OutputRoot $root -SessionId fixture -Stage Quality|Out-Null}catch{$rejected=$true}
+    if(-not $rejected -or -not (Test-Path -LiteralPath $matrix)){throw 'Mismatched image recovery accepted'}
+    $state.nativeFormalToolSha256=$hash
+    [IO.File]::WriteAllText($manifest,($state|ConvertTo-Json -Depth 4))
     [IO.File]::WriteAllText((Join-Path $matrix 'run_result.json'),'{"status":"FAIL"}')
     $rejected=$false;try{Move-InterruptedFormalStage -SessionDirectory $session -OutputRoot $root -SessionId fixture -Stage Quality|Out-Null}catch{$rejected=$true}
     if(-not $rejected -or -not (Test-Path -LiteralPath $matrix)){throw 'Failed evidence was discarded'}
     Remove-Item -LiteralPath (Join-Path $matrix 'run_result.json')
     $archive=Move-InterruptedFormalStage -SessionDirectory $session -OutputRoot $root -SessionId fixture -Stage Quality
     if((Test-Path -LiteralPath $matrix) -or -not (Test-Path -LiteralPath (Join-Path $archive 'matrix\partial.txt')) -or -not (Test-Path -LiteralPath (Join-Path $archive 'recovery.json'))){throw 'Interrupted evidence was not preserved'}
-    $manifest=Join-Path $session 'formal_session.json'
-    [IO.File]::WriteAllText($manifest,'{"status":"ASSET_FROZEN","completedStages":["Prepare","Asset","Pilot","Quality","Performance","Determinism","Soak"]}')
+    $state.completedStages=@('Prepare','Asset','Pilot','Quality','Performance','Determinism','Soak')
+    [IO.File]::WriteAllText($manifest,($state|ConvertTo-Json -Depth 4))
     New-Item -ItemType Directory -Path (Join-Path $session 'report') -Force|Out-Null
     [IO.File]::WriteAllText((Join-Path $session 'report\partial.txt'),'partial report')
     [IO.File]::WriteAllText((Join-Path $session 'measurement.txt'),'preserve measurement')

@@ -31,7 +31,7 @@ screening are not formal measurements. The 70.32 Window Guard is
 fixed-client-window-guard-v2; Viewer exit 92 remains fatal. Completion
 requires FORMAL_COMPLETE_VALID, FinalGate PASS, all 90 guard records,
 and the archived evidence hash. Resume and recovery remain explicit
-modes of the same runner. No source synchronization during recovery.
+modes of the same runner. No source synchronization during recovery. Recovery independently rejects a missing topology or unequal/malformed role hashes before moving any evidence. The native matrix and qualification/stage verification commands also require the running executable to identify the deployed standard image. A current 70.32 FinalGate rejects a missing topology; inspect historical sessions using the historical review tooling instead of rerunning the current gate.
 
 The high-performance power scheme is checked by GUID
 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c, not localized display name, and

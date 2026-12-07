@@ -1,4 +1,6 @@
-# Native experiment migration: foundation (development only)
+# Native experiment migration: foundation (development history)
+
+**Current main:** GUI, experiment commands and reporting now run from the same `HairSystem.exe`. The following migration chronology describes earlier implementations and is not the formal execution contract. For formal runs use [70.32 orchestration](NOVELTY01_FORMAL_7032_ORCHESTRATION.md).
 
 This is an additive C++17 foundation for the migration branch. It is not an
 implementation of the 70.32 formal run. Existing Python and PowerShell entry
@@ -9,11 +11,11 @@ connected and equivalence-tested.
 
 From a VS 2022 Developer PowerShell:
 ```powershell
-msbuild HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
-.\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --self-test
+msbuild HairSystem.vcxproj /m /p:Configuration=Release /p:Platform=x64
+.\bin\Release\HairSystem\HairSystem.exe --self-test
 ```
 
-The independent MSBuild target uses Windows SDK BCrypt and Win32 APIs, no
+The integrated MSBuild target uses Windows SDK BCrypt and Win32 APIs, no
 Python, pip, third-party download, or runtime package manager. It uses a
 static MSVC runtime. Windows application control and signature requirements
 still apply; no security policy changes are performed. The existing Viewer
@@ -173,7 +175,7 @@ verification on the target host.
 The decision-audit Python implementation and its Python unit-test file are
 removed. Their six core regression behaviors are covered by native self-tests,
 and the old matrix's optional --decision-audit mode invokes the native
-Release executable (build HairSystemExperiment.vcxproj first). This removes
+Release executable (build HairSystem.vcxproj first). This removes
 one real runtime implementation rather than leaving two active copies.
 The prior decision oracle passed on commit 936c927; the remaining native
 tests include the observed, missing, overlapping and invalid cases.
@@ -291,7 +293,7 @@ The legacy owner-fix package checks the historical `oldOwnerStillClaimsTarget` r
 
 ## Native local debugger reporting
 
-Viewer F5 postprocessing and the detached watcher now use the matching Debug/Release HairSystemExperiment.exe. The Viewer MSBuild project builds the native reporter as a non-linking project dependency. The native report preserves the diagnostic-only label, complete and recovered streams, measurement-phase statistics, per-second data, SVG graphs, hash list, and explicit path-scoped Git delivery. Recovery refuses ambiguous competing streams and uses a named mutex. Missing Git no longer prevents report generation. Automatic Git push is still opt-in. New derived files use atomic replacement; generated per-second buckets split at phase boundaries and unavailable delta counters are blank rather than fabricated zero. The native report is not a formal data validator.
+Viewer F5 postprocessing and the detached watcher now use the matching Debug/Release HairSystem.exe. Current main links the native reporter into the standard executable; earlier migration builds used a separate project. The native report preserves the diagnostic-only label, complete and recovered streams, measurement-phase statistics, per-second data, SVG graphs, hash list, and explicit path-scoped Git delivery. Recovery refuses ambiguous competing streams and uses a named mutex. Missing Git no longer prevents report generation. Automatic Git push is still opt-in. New derived files use atomic replacement; generated per-second buckets split at phase boundaries and unavailable delta counters are blank rather than fabricated zero. The native report is not a formal data validator.
 
 ## Native proxy bookkeeping (Phase 1–7)
 

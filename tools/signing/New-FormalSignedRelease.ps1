@@ -106,6 +106,8 @@ $viewer=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
 $common=@('/m','/t:Rebuild','/p:Configuration=Release','/p:Platform=x64','/p:HairGpuFormalBuild=true','/p:HairGpuStep0ProfileEnabled=false','/p:HairGpuFormalSelfTest=false','/fl')
 [void](Invoke-HairSystemNativeProcess -FilePath $msbuild -Arguments (@((Join-Path $Repo 'HairSystem.vcxproj'))+$common+@("/p:SolutionDir=$Repo\",'/p:BuildProjectReferences=false',"/flp:logfile=$buildLog;verbosity=normal;encoding=UTF-8")) -WorkingDirectory $Repo -EvidenceRoot $processRoot -Label 'Authorized single-image release build' -TimeoutSeconds 1800)
 Assert-ReleaseSource
+# Inspect the exact standard image and deployed shaders without launching it.
+& (Join-Path $Repo 'tests\final_stage\Test-WindowsExecutablePackaging.ps1') -Repo $Repo -Configuration Release -Target Both
 # Only sign the single first-party EXE. Never re-sign third-party dependencies.
 foreach ($exe in @($viewer)) {
     if ((Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'NotSigned') { throw "Unexpected pre-existing signature: $exe" }

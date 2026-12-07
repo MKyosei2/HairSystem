@@ -270,6 +270,9 @@
     "topology": "single-image-v1",
     "runtimePath": "bin/Release/HairSystem/HairSystem.exe",
     "sameViewerAndNativeToolSha256": true,
+    "runningImageMustMatchDeployedImage": true,
+    "recoveryRequiresMatchingRoleHashes": true,
+    "finalGateRequiresExplicitTopology": true,
     "approvedArtifactSchema": "hairsystem-approved-artifacts-v2",
     "freshSessionRequired": true
   }

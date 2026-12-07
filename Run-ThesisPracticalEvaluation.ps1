@@ -41,7 +41,11 @@ if ($PlanOnly) {
 if (-not $FormalSession) { throw 'A completed single-image formal session is required for practical capture.' }
 $FormalSession=(Resolve-Path -LiteralPath $FormalSession).ProviderPath
 $manifest=Get-Content -LiteralPath (Join-Path $FormalSession 'formal_session.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($manifest.status -ne 'FORMAL_COMPLETE_VALID' -or $manifest.executableTopology -ne 'single-image-v1') { throw 'Completed single-image formal session required.' }
+ . (Join-Path $RepoRoot 'tools\final_stage\FormalRecovery.ps1')
+Assert-FormalRecoveryImageIdentity -State $manifest
+if ($manifest.status -ne 'FORMAL_COMPLETE_VALID') { throw 'Completed single-image formal session required.' }
+$gate=Get-Content -LiteralPath (Join-Path $FormalSession 'integrity\final_gate.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($gate.status -cne 'PASS' -or $gate.executableTopology -cne 'single-image-v1' -or $gate.sessionId -cne $manifest.sessionId -or $gate.formalCommit -ine $manifest.formalCommit) { throw 'Matching single-image FinalGate PASS required.' }
 if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -ine $manifest.viewerSha256 -or $manifest.viewerSha256 -ine $manifest.nativeFormalToolSha256) { throw 'Practical image differs from formal measurement.' }
 $git=(Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $nvidia=(Get-Command nvidia-smi.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
