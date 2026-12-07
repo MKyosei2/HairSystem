@@ -56,6 +56,14 @@ execution permission.
 
 ## SignPath Foundation release route (optional, enrollment required)
 
+Repository-side release policy: [release-contract.json](../../.github/signpath/release-contract.json).
+This is a project-owned, versioned CI contract, **not** an importable SignPath
+portal configuration or proof of enrollment. See
+[portal setup and review checklist](../../.github/signpath/README.md).
+The independent production policy must be configured by the accepted project
+owner. The CI source job checks the repository's policy files and signing
+contract before a release request may proceed.
+
 The owner must review repository and full Git history for secrets, personal
 information, unpublished thesis data and redistribution rights, choose an
 authorized open-source license, and publish only if appropriate. Public

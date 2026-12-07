@@ -1,0 +1,39 @@
+{
+  "schema": "hairsystem-signpath-release-contract-v1",
+  "repository": "MKyosei2/HairSystem",
+  "branch": "main",
+  "formalRevision": "70.32",
+  "configuration": "Release",
+  "platform": "x64",
+  "executableTopology": "single-image-v1",
+  "githubEnvironment": "signpath-release",
+  "action": "SignPath/github-action-submit-signing-request@ced31329c0317e779dad2eec2a7c3bb46ea1343e",
+  "workflow": ".github/workflows/windows-build-test.yml",
+  "dispatchInput": "run_signpath_release",
+  "requiredSecret": "SIGNPATH_API_TOKEN",
+  "requiredVariables": [
+    "SIGNPATH_ORGANIZATION_ID",
+    "SIGNPATH_PROJECT_SLUG",
+    "SIGNPATH_SIGNING_POLICY_SLUG",
+    "SIGNPATH_ARTIFACT_CONFIGURATION_SLUG",
+    "SIGNPATH_SIGNER_THUMBPRINT",
+    "SIGNPATH_FREE_PROGRAM_APPROVED"
+  ],
+  "signingInput": {
+    "archiveType": "zip",
+    "files": [
+      "HairSystem.exe"
+    ],
+    "uploadPath": "HairSystemSignPath/signpath_input/HairSystem.exe"
+  },
+  "signedOutput": {
+    "file": "HairSystem.exe",
+    "returnPath": "signed_return\\HairSystem.exe",
+    "timestampRequired": true,
+    "nonSelfIssuedRequired": true
+  },
+  "artifactMode": "ApprovedArtifact",
+  "paidFallbackAllowed": false,
+  "independentOwnerReviewRequired": true,
+  "windowsExecutionAdmissionRequired": true
+}

@@ -1,0 +1,15 @@
+# Maintainer review ownership (requires separate branch/ruleset configuration to enforce).
+* @MKyosei2
+/.github/ @MKyosei2
+/LICENSE @MKyosei2
+/LICENSE-SCOPE.md @MKyosei2
+/SECURITY.md @MKyosei2
+/CONTRIBUTING.md @MKyosei2
+/tools/signing/ @MKyosei2
+/tools/final_stage/ @MKyosei2
+/tests/final_stage/ @MKyosei2
+/docs/experiments/ @MKyosei2
+/HairSystem.vcxproj @MKyosei2
+/HairSystemExperimentSources.props @MKyosei2
+/Directory.Build.* @MKyosei2
+/benchmarks/ @MKyosei2

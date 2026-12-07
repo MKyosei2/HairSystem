@@ -9,11 +9,52 @@ Guide/Follower方式を対象とするSG-APTの設計・実装・評価
   
 大学・学部・学科：東京国際工科専門職大学・ 工科学部・デジタルエンタテイメント学科
   
-学籍番号：TK230348　　氏名：松野恭成
+氏名：松野恭成
 
 ---
 
 > **GitHub閲覧用案内**：このREADMEは論文本編です。実装・数式・全シナリオ・限界と改良計画の詳細は[技術補足資料（Appendix A～H）](appendix/README.md)を参照してください。
+
+## HairSystem — project overview / open-source release
+
+HairSystem is a C++17 / Direct3D 11 research implementation for dense hair
+simulation. It studies Guide/Follower separation, segment-group adaptive
+updates (SG-APT), state reuse and GPU scheduling. The formal protocol uses
+100,000 displayed strands, 4,000 guides, 24 followers per guide, 128 guide
+particles and paired B0/P comparisons. The 60 FPS target is evaluated using
+p95 frame time, not inferred from a successful build or signing operation.
+
+| 項目 | 内容 |
+|---|---|
+| 開発環境 | Windows x64、Visual Studio 2022 (v143)、Windows SDK、C++17、Direct3D 11 |
+| ソリューション | [HairSystem.sln](HairSystem.sln) |
+| 正式評価 | 70.32、単一 HairSystem.exe、B0/P 各45回 |
+| ソフトウェアライセンス | [MIT](LICENSE)（[適用範囲](LICENSE-SCOPE.md)を参照） |
+| 開発への貢献 | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| セキュリティー報告 | [SECURITY.md](SECURITY.md) |
+| コード署名と正式配布 | [Approved artifacts](docs/experiments/APPROVED_ARTIFACTS.md) |
+
+### Build / release status
+
+Open HairSystem.sln in Visual Studio 2022 and select Release / x64.
+For formal builds, the existing approved release workflow owns the exact
+build flags, provenance, signatures and runtime inventory. The ordinary
+build is not a formal measurement. See
+[the build workflow](.github/workflows/windows-build-test.yml) and
+[the formal release guide](docs/experiments/APPROVED_ARTIFACTS.md).
+
+The SignPath Foundation integration is optional and pending actual
+enrollment. The repository does not claim Foundation sponsorship, a
+production signing certificate or Windows execution permission. Only
+reviewed artifacts from the configured production signing policy may be
+used as approved inputs. No automatic paid fallback, self-signed production
+release, or Windows security-policy change is performed. Formal results
+must pass the actual execution, qualification and final evidence gates.
+
+The original software is licensed under MIT. The thesis, appendix, figures,
+research measurements, spreadsheets and third-party material are not
+automatically relicensed by that grant. See [license scope](LICENSE-SCOPE.md).
+The public README omits the student identification number.
 
 ## 目次
 

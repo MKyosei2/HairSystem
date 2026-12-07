@@ -64,3 +64,33 @@ benchmarks/novelty01/frozen_asset_bundle/*
 # failed or partial captures therefore cannot be staged accidentally.
 results/committed/local_debug/
 
+
+# Signing credentials and machine-local enrollment material (never commit)
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.pvk
+*.snk
+*.key
+*.pem
+*.jks
+*.keystore
+*.secret
+*.secrets
+secrets.json
+credentials.json
+signpath_credentials.json
+signpath_api_token.txt
+signpath.local.json
+signpath.local.*
+.signpath-local/
+.signing-local/
+*.signing-info.json
+*.build-info.txt
+signpath_input/
+signed_return/
+release_candidate/
+owner_review_candidate.json
+# Ignore rules do not remove already tracked files or historical commits.

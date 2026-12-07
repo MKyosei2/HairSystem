@@ -58,6 +58,27 @@ jobs:
           }
           Write-Host "POWERSHELL_PARSE_PASS: $($scripts.Count) scripts"
 
+      - name: Validate public project and signing policy contract
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach ($path in @('LICENSE','LICENSE-SCOPE.md','README.md','SECURITY.md','CONTRIBUTING.md','.github/CODEOWNERS','.github/signpath/release-contract.json')) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing public release policy file: $path" }
+          }
+          $p=Get-Content -LiteralPath '.github/signpath/release-contract.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($p.schema -cne 'hairsystem-signpath-release-contract-v1' -or $p.repository -cne 'MKyosei2/HairSystem' -or $p.branch -cne 'main' -or $p.formalRevision -cne '70.32' -or $p.configuration -cne 'Release' -or $p.platform -cne 'x64' -or $p.executableTopology -cne 'single-image-v1' -or @($p.signingInput.files).Count -ne 1 -or $p.signingInput.files[0] -cne 'HairSystem.exe' -or $p.signingInput.archiveType -cne 'zip' -or $p.signedOutput.file -cne 'HairSystem.exe' -or $p.signedOutput.timestampRequired -ne $true -or $p.signedOutput.nonSelfIssuedRequired -ne $true -or $p.paidFallbackAllowed -ne $false -or $p.independentOwnerReviewRequired -ne $true -or $p.windowsExecutionAdmissionRequired -ne $true) { throw 'Invalid SignPath release policy contract.' }
+          $workflow=[IO.File]::ReadAllText((Join-Path $PWD.Path '.github/workflows/windows-build-test.yml'))
+          foreach ($literal in @($p.action,$p.githubEnvironment,$p.signingInput.uploadPath,$p.signedOutput.returnPath,$p.artifactMode)) {
+            if ($literal -eq $p.artifactMode) {
+              $runner=[IO.File]::ReadAllText((Join-Path $PWD.Path 'tools/final_stage/Run_Thesis_B0_P_Formal_7032_FIXED.ps1'))
+              if (-not $runner.Contains($literal)) { throw "Runner contract missing: $literal" }
+            } elseif (-not $workflow.Contains($literal)) { throw "Workflow contract missing: $literal" }
+          }
+          foreach ($name in @($p.requiredVariables)+@($p.requiredSecret)) {
+            if (-not $workflow.Contains([string]$name)) { throw "Missing workflow setting: $name" }
+          }
+          Write-Host 'PUBLIC_RELEASE_POLICY_CONTRACT_PASS (not enrollment, signing or Windows admission)'
+
       - name: Read-only policy and signing evidence regression tests
         shell: powershell
         run: |
@@ -316,9 +337,11 @@ jobs:
           SIGNPATH_ARTIFACT_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
           SIGNPATH_EXPECTED_SIGNER: ${{ vars.SIGNPATH_SIGNER_THUMBPRINT }}
           SIGNPATH_FREE_APPROVAL: ${{ vars.SIGNPATH_FREE_PROGRAM_APPROVED }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
         run: |
           $ErrorActionPreference='Stop'
           if ($env:REPO_PRIVATE -ne 'false' -or $env:SIGNPATH_FREE_APPROVAL -cne 'true') { throw 'A public, accepted, free-program project is required. No signing request was sent.' }
+          if ([string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN)) { throw 'Missing enrolled SignPath API credential. No signing request was sent.' }
           foreach ($name in @('SIGNPATH_ORGANIZATION_ID','SIGNPATH_PROJECT_SLUG','SIGNPATH_POLICY_SLUG','SIGNPATH_ARTIFACT_SLUG')) {
             if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing enrolled SignPath setting: $name" }
           }
