@@ -9,6 +9,11 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      run_signpath_release:
+        description: Build and sign with an already approved free SignPath project
+        required: false
+        default: false
+        type: boolean
       run_formal_smoke:
         description: Run the P/S01 100k readiness smoke on the self-hosted GPU runner
         required: false
@@ -58,6 +63,40 @@ jobs:
         run: |
           & .\tests\final_stage\Test-CodeIntegrityEvidence.ps1
           & .\tests\final_stage\Test-SigningObservation.ps1
+
+      - name: SignPath payload comparison regression (synthetic; no signing or launch)
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          . .\tools\final_stage\FormalApprovedArtifacts.ps1
+          $root=Join-Path $env:RUNNER_TEMP ('SignPathFixture_'+[guid]::NewGuid().ToString('N'))
+          [void][IO.Directory]::CreateDirectory($root)
+          try {
+            $u=New-Object byte[] 512
+            [Array]::Copy([BitConverter]::GetBytes([uint16]0x5A4D),0,$u,0,2)
+            [Array]::Copy([BitConverter]::GetBytes([uint32]64),0,$u,60,4)
+            [Array]::Copy([BitConverter]::GetBytes([uint32]0x4550),0,$u,64,4)
+            [Array]::Copy([BitConverter]::GetBytes([uint16]240),0,$u,84,2)
+            [Array]::Copy([BitConverter]::GetBytes([uint16]0x20B),0,$u,88,2)
+            [Array]::Copy([BitConverter]::GetBytes([uint32]16),0,$u,196,4)
+            $u[400]=123
+            $v=New-Object byte[] 520
+            [Array]::Copy($u,0,$v,0,$u.Length)
+            [Array]::Copy([BitConverter]::GetBytes([uint32]512),0,$v,232,4)
+            [Array]::Copy([BitConverter]::GetBytes([uint32]8),0,$v,236,4)
+            $v[152]=1
+            $a=Join-Path $root 'unsigned.bin'
+            $b=Join-Path $root 'signed-layout.bin'
+            [IO.File]::WriteAllBytes($a,$u)
+            [IO.File]::WriteAllBytes($b,$v)
+            Assert-HairSystemSignedPeMatchesUnsigned -Unsigned $a -Signed $b
+            $v[400]=124
+            [IO.File]::WriteAllBytes($b,$v)
+            $rejected=$false
+            try { Assert-HairSystemSignedPeMatchesUnsigned -Unsigned $a -Signed $b } catch { $rejected=$true }
+            if (-not $rejected) { throw 'Altered PE payload was accepted.' }
+            Write-Host 'SIGNPATH_PE_LAYOUT_FIXTURE_PASS (not an actual signature)'
+          } finally { Remove-Item -LiteralPath $root -Recurse -Force }
 
       - name: Add MSBuild
         uses: microsoft/setup-msbuild@v2
@@ -255,6 +294,88 @@ jobs:
             artifacts/shader_self_test.log
             bin/Release/HairSystem/*.log
             bin-int/Release/HairSystem/*.log
+
+
+  signpath-formal-release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_signpath_release
+    needs: source-build-test
+    runs-on: windows-2022
+    timeout-minutes: 120
+    environment: signpath-release
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check enrollment prerequisites
+        shell: powershell
+        env:
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_ARTIFACT_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          SIGNPATH_EXPECTED_SIGNER: ${{ vars.SIGNPATH_SIGNER_THUMBPRINT }}
+          SIGNPATH_FREE_APPROVAL: ${{ vars.SIGNPATH_FREE_PROGRAM_APPROVED }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:REPO_PRIVATE -ne 'false' -or $env:SIGNPATH_FREE_APPROVAL -cne 'true') { throw 'A public, accepted, free-program project is required. No signing request was sent.' }
+          foreach ($name in @('SIGNPATH_ORGANIZATION_ID','SIGNPATH_PROJECT_SLUG','SIGNPATH_POLICY_SLUG','SIGNPATH_ARTIFACT_SLUG')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing enrolled SignPath setting: $name" }
+          }
+          if ($env:SIGNPATH_EXPECTED_SIGNER -notmatch '^[0-9a-fA-F]{40}$') { throw 'Supply the independently confirmed production publisher certificate thumbprint.' }
+      - name: Checkout exact main
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          clean: true
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build unsigned formal image and record provenance
+        shell: powershell
+        env:
+          EXPECTED_SIGNER: ${{ vars.SIGNPATH_SIGNER_THUMBPRINT }}
+        run: |
+          $ErrorActionPreference='Stop'
+          & .\tools\signing\New-FormalSignedRelease.ps1 -Repo $PWD.Path -ExpectedCommit $env:GITHUB_SHA -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'HairSystemSignPath') -SigningMode SignPathPrepare -SigningThumbprint $env:EXPECTED_SIGNER
+      - name: Upload only the first-party executable for signing
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: hairsystem-signpath-input-${{ github.sha }}
+          path: ${{ runner.temp }}/HairSystemSignPath/signpath_input/HairSystem.exe
+          if-no-files-found: error
+          retention-days: 7
+      - name: Submit approved production signing request
+        id: signpath
+        uses: SignPath/github-action-submit-signing-request@ced31329c0317e779dad2eec2a7c3bb46ea1343e
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/HairSystemSignPath/signed_return
+      - name: Verify returned executable and create formal release candidate
+        shell: powershell
+        env:
+          EXPECTED_SIGNER: ${{ vars.SIGNPATH_SIGNER_THUMBPRINT }}
+          SIGNING_REQUEST_ID: ${{ steps.signpath.outputs.signing-request-id }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'HairSystemSignPath'
+          if ([string]::IsNullOrWhiteSpace($env:SIGNING_REQUEST_ID)) { throw 'No completed signing request identity.' }
+          & .\tools\signing\New-FormalSignedRelease.ps1 -Repo $PWD.Path -ExpectedCommit $env:GITHUB_SHA -EvidenceDirectory $root -SigningMode SignPathFinalize -SigningThumbprint $env:EXPECTED_SIGNER -SignedExecutable (Join-Path $root 'signed_return\HairSystem.exe') -ApprovalReference ('signpath:'+ $env:SIGNING_REQUEST_ID)
+      - name: Upload signed release candidate for independent owner review
+        uses: actions/upload-artifact@v4
+        with:
+          name: hairsystem-formal-signed-${{ github.sha }}
+          path: ${{ runner.temp }}/HairSystemSignPath/release_candidate/
+          if-no-files-found: error
+          retention-days: 30
 
   formal-gpu-smoke:
     if: github.event_name == 'workflow_dispatch' && inputs.run_formal_smoke

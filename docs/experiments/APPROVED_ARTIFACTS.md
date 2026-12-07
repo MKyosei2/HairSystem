@@ -54,6 +54,62 @@ The signed release also writes formal_release_signing.json. The original
 build receipt is not overwritten by signing. Neither record proves OS
 execution permission.
 
+## SignPath Foundation release route (optional, enrollment required)
+
+The owner must review repository and full Git history for secrets, personal
+information, unpublished thesis data and redistribution rights, choose an
+authorized open-source license, and publish only if appropriate. Public
+visibility alone is not open-source eligibility. Apply at https://signpath.org/
+and obtain acceptance and confirmation that production signing costs zero.
+No paid fallback is used. Service terms may change.
+
+Configure the approved SignPath organization, project and production signing
+policy. The artifact configuration must accept the GitHub Actions artifact
+archive containing exactly HairSystem.exe at its root, sign that PE with an
+Authenticode timestamp, and return HairSystem.exe at the root of the signed
+output. Apply provider trusted build/origin restrictions and approvals.
+Configure GitHub environment signpath-release with appropriate owner/reviewer
+and main-branch restrictions, then set:
+
+- Secret SIGNPATH_API_TOKEN: authorized submission credential.
+- Variables SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG,
+  SIGNPATH_SIGNING_POLICY_SLUG, SIGNPATH_ARTIFACT_CONFIGURATION_SLUG.
+- Variable SIGNPATH_SIGNER_THUMBPRINT: independently confirmed production
+  certificate thumbprint (40 hex characters); do not derive from a download.
+- Variable SIGNPATH_FREE_PROGRAM_APPROVED: true only after actual acceptance
+  and zero-cost production terms.
+
+Never commit credentials or include them in command-line logs or manifests.
+Service review may be required separately; local formal PowerShell is noninteractive.
+
+In Actions > Windows Build and Test > Run workflow, select main and enable
+run_signpath_release. The signing job requires source-build-test success,
+public visibility and the explicit free-program flag. It checks out exact
+dispatch SHA, builds a fresh single Release x64 image, records unsigned
+runtime hashes and build log, uploads only the first-party EXE, and uses
+the pinned SignPath action. It checks the returned signature, timestamp,
+independent signer and PE payload. It never launches the signed image in CI.
+
+Download hairsystem-formal-signed-<commit> from the verified workflow.
+It contains bin/Release/HairSystem runtime files, approved_artifacts.json,
+formal_release_build.log, formal_release_signing.json, signpath_unsigned.json
+and owner_review_candidate.json. Review the SignPath request, build and
+signature through trusted independent channels. The candidate digest is
+not by itself authorization. The authorized owner independently communicates
+the approved manifest digest, signer and exact commit. Do not use test
+signing or change a manifest to fit mismatching binaries.
+
+Deploy the runtime files into the standard Release directory of a clean
+matching main checkout. Preserve old output separately; do not overwrite
+frozen sessions or mix inventories. Keep manifest and original build log
+together outside the source worktree. Use the normal ApprovedArtifact
+arguments below. The FIXED runner verifies the deployment before host
+qualification; Prepare runs ordinary Windows admission and native tests.
+Qualification and the 90-run experiment proceed only on success.
+Neither signing nor this workflow grants OS execution permission. No Windows
+policy setting changes. Enrollment, working Actions runners and genuine
+project credentials are still required.
+
 ## Current v2 manifest example
 
 The authorized owner must supply the full inventory, including every deployed
@@ -170,7 +226,7 @@ Prepare checks the new session identity before invoking the native build. The si
 
 `tools/signing/New-FormalSignedRelease.ps1` provides a producer for the existing ApprovedArtifact consumer. Run it only as the authorized release owner, using a fresh clean main checkout at the exact origin/main SHA, outside-worktree new evidence directory, genuine release authorization reference and the actual RFC3161 timestamp endpoint. `CertificateStore` accepts a real non-self-issued store-backed code-signing certificate (including a compatible hardware/provider-backed key). `ExternalSignTool` accepts a previously installed, publisher-signed SignTool `/dlib` provider and its `/dmdf` metadata, for example a configured remote publisher signing service. The provider and account must be legitimately provisioned; the script does not enroll, download, log in, create a certificate or change Windows trust. Metadata/credentials are not committed. Provider compatibility and availability must be confirmed by the release owner.
 
-Both Release x64 EXEs are built without executing them, with Viewer reference isolation and formal flags, then signed in one SignTool batch and verified with `/pa` and Authenticode plus timestamp checks. The existing formal identity requires identical signer thumbprints for both images; if a service issues different certificates, no manifest is issued. The producer inventories actual runtime files, writes both build logs and the combined formal build log, and validates the manifest using the existing consumer before publishing it. The authorization reference is supplied by the release owner, not invented by the script. The owner reviews and conveys the manifest digest/signer through a trusted independent channel; deployment uses the two normal Release output directories. No actual experiment launch or qualification happens in the producer. Continue with the existing FIXED `-ArtifactMode ApprovedArtifact -PrepareOnly -QualificationOnly` on the permitted measurement host. A valid signature is not a promise of Windows Application Control acceptance. This route does not alter the research workload, the formal tests or the target host settings.
+Both Release x64 EXEs are built without executing them, with Viewer reference isolation and formal flags, then signed in one SignTool batch and verified with `/pa` and Authenticode plus timestamp checks. The existing formal identity requires identical signer thumbprints for both images; if a service issues different certificates, no manifest is issued. The producer inventories actual runtime files, writes both build logs and the combined formal build log, and validates the manifest using the existing consumer before publishing it. The authorization reference is supplied by the release owner, not invented by the script. The owner reviews and conveys the manifest digest/signer through a trusted independent channel; deployment uses the single standard Release output directory. No actual experiment launch or qualification happens in the producer. Continue with the existing FIXED `-ArtifactMode ApprovedArtifact -PrepareOnly -QualificationOnly` on the permitted measurement host. A valid signature is not a promise of Windows Application Control acceptance. This route does not alter the research workload, the formal tests or the target host settings.
 
 ## LocalResearch (explicit unsigned local study mode)
 

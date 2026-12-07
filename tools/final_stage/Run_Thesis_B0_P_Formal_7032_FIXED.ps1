@@ -746,6 +746,14 @@ Write-Host "Formal commit: $($repoState.Head)" -ForegroundColor Green
 # This early check records the host state without launching the image.
 Assert-HairSystemFormalPolicyAssessment (Get-HairSystemFormalPolicyAssessment -ArtifactMode $ArtifactMode -SmartAppControlState (Get-HairSystemSmartAppControlState))
 
+# Verify publisher artifact before host qualification for a fresh deployment.
+if ($ArtifactMode -eq 'ApprovedArtifact' -and -not ($ResumePrepared -or $ResumeInterruptedStage -or $ResumePostprocessing -or $RetryQualification -or $FinalizePreparation -or $ScreeningFollowup)) {
+    . (Join-Path $Repo 'tools\final_stage\FormalApprovedArtifacts.ps1')
+    $treeLines=@(& git.exe -C $Repo rev-parse 'HEAD^{tree}')
+    if ($LASTEXITCODE -ne 0 -or $treeLines.Count -ne 1) { throw 'Cannot verify source tree for approved release.' }
+    $approvedInput=Get-FormalApprovedArtifacts -Repo $Repo -ManifestPath $ApprovedManifest -ManifestSha256 $ApprovedManifestSha256 -Commit $ExpectedCommit -Tree ($treeLines[0].Trim()) -Revision $FormalRevision -Signer $SigningThumbprint
+    Write-Host "APPROVED_ARTIFACT_PRECHECK: SHA256=$($approvedInput.viewerSha256); execution permission not yet verified."
+}
 Assert-FormalHost
 
 if ([string]::IsNullOrWhiteSpace($SessionId)) {

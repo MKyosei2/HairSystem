@@ -701,6 +701,9 @@ function Invoke-StaticContractChecks {
         $approved=Get-CurrentApprovedArtifacts
         $prepareLog=$approved.buildLogPath
         $expectedSigner=$approved.signerThumbprint
+        if ($approved.manifest.PSObject.Properties['signingProviderMode'] -and $approved.manifest.signingProviderMode -ceq 'SignPath') {
+            Write-Host "SIGNPATH_APPROVED_INPUT_VERIFIED: request=$($approved.manifest.signingRequestId); no local build or signing; OS admission still required."
+        }
         & (Join-Path $Repo 'tools\final_stage\Build-NativeExperimentForTests.ps1') -Repo $Repo -VerifyOnly -ExpectedSha256 $approved.nativeSha256 -ExpectedSigner $SigningThumbprint
         $viewer=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
         Invoke-NativeChecked -FilePath $viewer -Arguments @('--native-self-test') -Label 'Approved Viewer execution admission' -TimeoutSeconds 60
@@ -1076,6 +1079,12 @@ function Build-FormalRelease {
         $manifestCopy=Join-Path $Session.Directory 'integrity\approved_artifacts.json'
         if ([IO.File]::Exists($manifestCopy)) { throw 'Approved provenance already exists.' }
         [IO.File]::WriteAllBytes($manifestCopy,$approved.manifestBytes)
+        if ($null -ne $approved.signPathPreparationBytes) {
+            $prepCopy=Join-Path $Session.Directory 'integrity\signpath_unsigned.json'
+            if ([IO.File]::Exists($prepCopy)) { throw 'SignPath preparation provenance already exists.' }
+            [IO.File]::WriteAllBytes($prepCopy,$approved.signPathPreparationBytes)
+            if ((Get-FileHash -LiteralPath $prepCopy -Algorithm SHA256).Hash -ine $approved.manifest.unsignedPreparationSha256) { throw 'SignPath preparation provenance copy mismatch.' }
+        }
         if ((Get-FileHash -LiteralPath $log -Algorithm SHA256).Hash -ine $approved.manifest.buildLogSha256) { throw 'Approved build log changed during copy.' }
     }
     Write-JsonFile -Path (Join-Path $Session.Directory "integrity\build_checkpoint.json") -Value ([ordered]@{
