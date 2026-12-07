@@ -97,7 +97,7 @@
 
   <!-- Record the actual on-disk build output for IDE/CLI comparison.
        Not source attestation, runtime approval, or formal evidence. -->
-  <Target Name="HairGpuRecordBuildOutput" AfterTargets="Build" DependsOnTargets="HairGpuDeployViewerShaders" Condition="'$(MSBuildProjectName)' == 'HairSystem' Or '$(MSBuildProjectName)' == 'HairSystemExperiment'">
+  <Target Name="HairGpuRecordBuildOutput" AfterTargets="Build" DependsOnTargets="HairGpuDeployViewerShaders" Condition="'$(MSBuildProjectName)' == 'HairSystem'">
     <Error Condition="!Exists('$(TargetPath)')" Text="Build output missing: $(TargetPath)" />
     <GetFileHash Files="$(TargetPath)" Algorithm="SHA256">
       <Output TaskParameter="Items" ItemName="HairGpuReceiptArtifact" />

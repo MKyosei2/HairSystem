@@ -5,7 +5,8 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
 function Require([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
-$names=switch($Target){'Viewer'{'HairSystem'} 'IntegratedViewer'{'HairSystem'} 'Experiment'{'HairSystemExperiment'} default{'HairSystem';'HairSystemExperiment'}}
+# Compatibility target labels refer to the same standard image.
+$names=@('HairSystem')
 foreach($name in $names){
     $project=Join-Path $Repo ($name+'.vcxproj')
     [xml]$xml=[IO.File]::ReadAllText($project)
@@ -21,8 +22,8 @@ foreach($name in $names){
     }
     $resources=@($xml.SelectNodes('//m:ResourceCompile[@Include]',$ns))
     Require (@($resources | Where-Object {$_.Include -ceq ('resources\windows\'+$name+'.rc')}).Count -eq 1) "$name resource missing"
-    $outputName=if($Target -eq 'IntegratedViewer'){'HairSystemIntegrated'}else{$name}
-    $expectedSubsystem=if($name -eq 'HairSystem' -and $Target -ne 'IntegratedViewer'){2}else{3}
+    $outputName=$name
+    $expectedSubsystem=3
     $exe=Join-Path $Repo ("bin\$Configuration\$outputName\$name.exe")
     Require (Test-Path -LiteralPath $exe -PathType Leaf) "$name executable missing"
     $version=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
@@ -45,8 +46,9 @@ foreach($name in $names){
     }finally{$reader.Dispose();$stream.Dispose()}
     Write-Host "PACKAGING_CHECKED: $name SHA256=$((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)"
 }
-if($Target -ne 'Experiment'){
-$viewerOutputName=if($Target -eq 'IntegratedViewer'){'HairSystemIntegrated'}else{'HairSystem'}
+# Shaders belong to the same executable regardless of requested logical role.
+if($true){
+$viewerOutputName='HairSystem'
 [xml]$targets=[IO.File]::ReadAllText((Join-Path $Repo 'Directory.Build.targets'))
 $ns=New-Object System.Xml.XmlNamespaceManager($targets.NameTable)
 $ns.AddNamespace('m','http://schemas.microsoft.com/developer/msbuild/2003')

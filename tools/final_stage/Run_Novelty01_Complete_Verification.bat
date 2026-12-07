@@ -28,35 +28,30 @@ if not errorlevel 1 (
   exit /b 6
 )
 
-msbuild HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
+msbuild HairSystem.vcxproj /m /t:Rebuild /p:Configuration=Release /p:Platform=x64 /p:HairGpuFormalBuild=true /p:HairGpuStep0ProfileEnabled=false /p:HairGpuFormalSelfTest=false /fl /flp:logfile=artifacts\release_x64_build.log;verbosity=normal
 if errorlevel 1 exit /b 11
-bin\Release\HairSystemExperiment\HairSystemExperiment.exe --preflight . artifacts\novelty01_preflight.json required allow
+bin\Release\HairSystem\HairSystem.exe --preflight . artifacts\novelty01_preflight.json required allow
 if errorlevel 1 exit /b 10
 rem Fresh output only: preserve the previous estimate if it exists.
 if exist artifacts\novelty01_resource_audit.json (
   echo ERROR: Move previous resource audit JSON before generating a new estimate.
   exit /b 11
 )
-bin\Release\HairSystemExperiment\HairSystemExperiment.exe --resource-audit . artifacts\novelty01_resource_audit.json --strict
+bin\Release\HairSystem\HairSystem.exe --resource-audit . artifacts\novelty01_resource_audit.json --strict
 if errorlevel 1 exit /b 11
-bin\Release\HairSystemExperiment\HairSystemExperiment.exe --source-contract-tests .
+bin\Release\HairSystem\HairSystem.exe --source-contract-tests .
 if errorlevel 1 exit /b 11
 
-bin\Release\HairSystemExperiment\HairSystemExperiment.exe --self-test
+bin\Release\HairSystem\HairSystem.exe --self-test
 if errorlevel 1 exit /b 12
 
-msbuild HairSystem.vcxproj /m /t:Rebuild ^
-  /p:Configuration=Release /p:Platform=x64 /p:HairGpuFormalSelfTest=true ^
-  /fl /flp:logfile=artifacts\release_x64_build.log;verbosity=normal
-if errorlevel 1 exit /b 13
 
 if not exist bin\Release\HairSystem\HairSystem.exe (
   echo ERROR: Release x64 viewer executable was not produced.
   exit /b 14
 )
 
-set HAIRGPU_SHADER_SELF_TEST=1
-bin\Release\HairSystem\HairSystem.exe --self-test ^
+bin\Release\HairSystem\HairSystem.exe --native-self-test ^
   > artifacts\native_self_test.log 2>&1
 set SELF_TEST_RESULT=!ERRORLEVEL!
 type artifacts\native_self_test.log

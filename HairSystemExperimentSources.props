@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <!-- Shared source inventory for console and embedded hosts. -->
+  <!-- C++ experiment source inventory of the standard HairSystem image. -->
   <ItemGroup>
     <ClInclude Include="$(MSBuildThisFileDirectory)tools\final_stage\native\Foundation.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)tools\final_stage\native\ExperimentEntry.h" />

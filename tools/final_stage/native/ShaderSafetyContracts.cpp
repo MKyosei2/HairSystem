@@ -84,9 +84,10 @@ void shaderSafetyContracts(const fs::path& repo){
     all(cpp,{"1502u","1504u","1505u","1506u","1507u","1508u","1509u","1510u","1511u","1512u","1513u"});
     // Formal execution must not edit host power or WER settings.
     none(runner,{"Enable-HairSystemCrashDumpCapture","Restore-HairSystemCrashDumpCapture","New-ItemProperty","Remove-ItemProperty","/S SCHEME_MIN"});
-    all(runner,{"Assert-FormalHighPerformancePowerScheme","/p:HairGpuReusePreparedExperiment=true","/p:BuildProjectReferences=false","/p:HairGpuFormalSelfTest=false"});
+    all(runner,{"Assert-FormalHighPerformancePowerScheme","prepareBuildLogSha256","single-image-v1","-ExpectedSha256 $preparedNative.sha256"});
     auto project=read(repo/L"HairSystem.vcxproj");
-    has(project,"<ProjectReference Include=\"HairSystemExperiment.vcxproj\" Condition=\"'$(HairGpuReusePreparedExperiment)' != 'true'\">");
+    all(project,{"HAIRGPU_EMBEDDED_EXPERIMENT","HAIRGPU_FORMAL_SINGLE_IMAGE","HairSystemExperimentSources.props"});
+    none(project,{"<ProjectReference Include=\"HairSystemExperiment.vcxproj\""});
     std::cout<<"novelty01_performance_readback_stability: PASS\n";
 }
 }

@@ -3,7 +3,7 @@ param([string]$EvidenceRoot)
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).ProviderPath
 if (-not $EvidenceRoot) { throw 'Provide -EvidenceRoot for existing legacy evidence; for a new experiment use Run_Thesis_B0_P_Formal_7032_FIXED.ps1.' }
-$exe = Join-Path $repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+$exe = Join-Path $repo 'bin\Release\HairSystem\HairSystem.exe'
 $out = (Resolve-Path -LiteralPath $EvidenceRoot).ProviderPath
 $configPath = Join-Path $env:TEMP ('native_novelty_'+[guid]::NewGuid().ToString('N')+'.json')
 $config = @{repo=$repo;output=$out;report_only=$true}

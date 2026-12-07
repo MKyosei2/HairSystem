@@ -5,8 +5,8 @@ param([Parameter(Mandatory=$true)][string]$Phase,[Parameter(Mandatory=$true)][st
       [switch]$Exploratory,[switch]$Quality,[switch]$PlanOnly,[switch]$DryRun,[switch]$ContinueOnError,[switch]$Resume)
 $ErrorActionPreference='Stop'
 $Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
-$exe=Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
-if (-not [IO.File]::Exists($exe)) { throw 'Build HairSystemExperiment Release x64 first.' }
+$exe=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
+if (-not [IO.File]::Exists($exe)) { throw 'Build HairSystem Release x64 first.' }
 if ($PlanOnly) {
     if ($Exploratory) { & $exe --exploratory-plan $Phase } else { & $exe --diagnostic-plan $Phase $Arm }
     if ($LASTEXITCODE -ne 0) { throw 'Plan generation failed.' }; return

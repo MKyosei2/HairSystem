@@ -30,7 +30,7 @@ jobs:
       - name: Build and test native window monitor
         shell: powershell
         run: |
-          & .\tools\final_stage\Build-NativeExperimentForTests.ps1 -Repo $PWD.Path
+          & .\tools\final_stage\Build-NativeExperimentForTests.ps1 -Repo $PWD.Path -FormalBuild
           $evidence=Join-Path $env:RUNNER_TEMP 'hairsystem-actual-preparation'
           & .\tools\final_stage\Test-NativePreparationContracts.ps1 -Repo $PWD.Path -NoBuild -EvidenceRoot $evidence
 

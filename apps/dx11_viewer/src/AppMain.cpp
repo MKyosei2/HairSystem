@@ -857,13 +857,8 @@ namespace
         wchar_t module[MAX_PATH] = {};
         const DWORD length = GetModuleFileNameW(nullptr, module, MAX_PATH);
         if (!length || length >= MAX_PATH) return {};
-#ifdef HAIRGPU_EMBEDDED_EXPERIMENT
         (void)repo;
         const auto reporter = std::filesystem::path(module);
-#else
-        const auto configuration = std::filesystem::path(module).parent_path().parent_path().filename();
-        const auto reporter = repo / L"bin" / configuration / L"HairSystemExperiment" / L"HairSystemExperiment.exe";
-#endif
         if (std::filesystem::is_regular_file(reporter)) return reporter;
         return {};
     }
@@ -877,15 +872,11 @@ namespace
         if (reporter.empty())
         {
             std::ofstream error(options.runDirectory / L"POSTPROCESS_LAUNCH_ERROR.txt");
-            error << "Native HairSystemExperiment.exe missing for Viewer configuration.\n";
+            error << "HairSystem executable missing for local debug reporting.\n";
             return ERROR_FILE_NOT_FOUND;
         }
         std::wstring arguments =
-#ifdef HAIRGPU_EMBEDDED_EXPERIMENT
             L" --experiment-tool --local-debug-report" +
-#else
-            L" --local-debug-report" +
-#endif
             std::wstring(L" --repo-root ") + QuoteCommandLineArgument(options.repositoryRoot.wstring()) +
             L" --run-dir " + QuoteCommandLineArgument(options.runDirectory.wstring()) +
             L" --run-name " + QuoteCommandLineArgument(options.runName) +
@@ -963,15 +954,11 @@ namespace
         if (reporter.empty())
         {
             std::ofstream error(options.runDirectory / L"WATCHER_LAUNCH_ERROR.txt");
-            error << "Native HairSystemExperiment.exe missing for Viewer configuration.\n";
+            error << "HairSystem executable missing for local debug reporting.\n";
             return false;
         }
         std::wstring arguments =
-#ifdef HAIRGPU_EMBEDDED_EXPERIMENT
             L" --experiment-tool --local-debug-report" +
-#else
-            L" --local-debug-report" +
-#endif
             std::wstring(L" --repo-root ") + QuoteCommandLineArgument(options.repositoryRoot.wstring()) +
             L" --run-dir " + QuoteCommandLineArgument(options.runDirectory.wstring()) +
             L" --run-name " + QuoteCommandLineArgument(options.runName) +
@@ -1340,32 +1327,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 }
 
 #ifdef HAIRGPU_EMBEDDED_EXPERIMENT
-// The optional development host uses the console CRT for reliable redirected
-// stdout/stderr. The ordinary Windows-subsystem Viewer remains unchanged.
+// Standard single-image entry: console streams for tools, Win32 GUI for Viewer.
 int wmain(int argc, wchar_t** argv)
 {
     const std::wstring_view command = argc > 1 ? std::wstring_view(argv[1]) : std::wstring_view();
-    // Existing foundation fixtures use ordinary child-process admission.
-    if (command == L"--test-child-echo" || command == L"--test-child-fail" ||
-        command == L"--test-child-sleep" || command == L"--test-child-environment" ||
-        command == L"--test-child-process")
-    {
+    // Native commands retain their exit codes and stdout/stderr. Every
+    // measurement still launches a normal, separately admitted Viewer process.
+    if (experiment::isExperimentCommand(command))
         return experiment::runCommandLine(argc, argv);
-    }
     if (command == L"--experiment-tool")
     {
-        if (argc < 3) { std::cerr << "Missing embedded experiment command\n"; return 64; }
-        const std::wstring_view tool = argv[2];
-        // Until single-image formal provenance is ported, only nonformal
-        // validation/planning and local debug processing are enabled.
-        if (tool != L"--self-test" && tool != L"--source-contract-tests" &&
-            tool != L"--native-formal-plan-self-test" && tool != L"--execution-admission-self-test" &&
-            tool != L"--execution-admission-check-signature" && tool != L"--matrix-plan" &&
-            tool != L"--qualification-plan" && tool != L"--sha256" && tool != L"--validate-json" &&
-            tool != L"--method-settings" && tool != L"--shader-tree-sha256" && tool != L"--local-debug-report")
-        {
-            std::cerr << "INTEGRATED_FORMAL_NOT_ENABLED: command not enabled in development host\n";
-            return 64;
+        if (argc < 3 || !experiment::isExperimentCommand(argv[2])) {
+            std::cerr << "Unknown experiment command\n"; return 64;
         }
         std::vector<wchar_t*> nativeArgs;
         nativeArgs.reserve(static_cast<size_t>(argc));

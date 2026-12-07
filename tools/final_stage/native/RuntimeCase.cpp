@@ -57,6 +57,8 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
     const bool localResearch=formal&&identity.object.count("artifactMode")&&scalar(field(identity,"artifactMode"))=="LocalResearch";
     if(formal){
         eq(identity,"branch",Json::string("main"));
+        eq(identity,"executableTopology",Json::string("single-image-v1"));
+        eq(identity,"nativeFormalToolSha256",field(identity,"viewerSha256"));
         eq(manifest,"freezeStatus",Json::string("FROZEN"));
         eq(manifest,"sourceCommitSha",Json::string(sha));
         eq(identity,"viewerSigningRequired",Json::boolean(!localResearch));
@@ -92,8 +94,10 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
                 eq(signedRecord,"nativeSelfTest",Json::string("PASS"));
                 eq(signedRecord,"shaderSelfTest",Json::string("PASS"));
                 eq(signedRecord,"applicationControlExecutionProbe",Json::string("PASS"));
-                eq(preparation,"nativeFormalToolSha256",Json::string(sha256File(repo/L"bin/Release/HairSystemExperiment/HairSystemExperiment.exe")));
+                eq(preparation,"nativeFormalToolSha256",Json::string(sha256File(repo/L"bin/Release/HairSystem/HairSystem.exe")));
             }
+            eq(signedRecord,"executableTopology",Json::string("single-image-v1"));
+            eq(signedRecord,"nativeFormalToolSha256",field(preparation,"viewerSha256"));
             eq(signedRecord,"viewerSha256",field(preparation,"viewerSha256"));
         }else{
             eq(preparation,"viewerSignatureEvidenceSha256",Json::string(sha256File(session/L"viewer_signature.json")));
@@ -176,6 +180,11 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         std::map<std::string,Json> runtime;
         for(auto k:{"width","height","fixed_timestep_seconds","warmup_frames","measurement_frames","guide_strand_count","followers_per_guide","display_strand_count","particles_per_guide","solver_iterations"})runtime[k]=field(config,k);
         c["settings_hash"]=Json::string(sha256Bytes(dumpJson(Json::record({{"method",c["method"]},{"method_settings",c["method_settings"]},{"scenario",c["scenario"]},{"seed",c["seed"]},{"repetition_index",c["repetition_index"]},{"timelineSha256",c["scenario_input_sha256"]},{"assetManifestSha256",field(preparation,"assetManifestSha256")},{"runtime",Json::record(runtime)}}))));
+        if(run.object.count("practicalCase")){
+            need(formal&&scenario=="S11","Practical capture must use the frozen S11 path");
+            c["thesis_practical_case"]=field(run,"practicalCase");
+            c["settings_hash"]=Json::string(sha256Bytes(scalar(c["settings_hash"])+dumpJson(c["thesis_practical_case"])));
+        }
         auto file=[&](const wchar_t* suffix){return base/(wide(id)+suffix);};
         auto casePath=file(L"_case.json"),frames=file(L"_frames.csv"),jsonl=file(L"_telemetry.jsonl");
         writeNewJson(casePath,config);
@@ -189,6 +198,14 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         }
         auto set=[&](const std::string& name,const std::string& val){spec.environment[wide(name)]=wide(val);};
         for(const auto& kv:controls)set(kv.first,scalar(kv.second));
+        if(run.object.count("practicalCase")){
+            const auto& pc=field(run,"practicalCase");
+            set("HAIRGPU_THESIS_EDIT_EVAL","1");
+            set("HAIRGPU_THESIS_CASE",scalar(field(pc,"id")));
+            set("HAIRGPU_THESIS_EDIT_GUIDE_COUNT",scalar(field(pc,"guideCount")));
+            set("HAIRGPU_THESIS_EDIT_TIP_MM",scalar(field(pc,"tipOffsetMm")));
+            set("HAIRGPU_THESIS_FORCE_FULL_FALLBACK",envValue(field(pc,"forceFallback")));
+        }
         for(auto k:{"EXPERIMENT_MODE","AUTO_EXIT_AFTER_CAPTURE","STRICT_VALIDATION","REAL_MEASUREMENT","AUTO_TELEMETRY","ASSET_FROZEN"})set(std::string("HAIRGPU_")+k,"1");
         for(auto kv:std::map<std::string,std::string>{{"CASE_ID","case_id"},{"EXPERIMENT_CASE_ID","case_id"},{"RUN_NAME","run_name"},{"VARIANT","variant"},{"METHOD","method"},{"SCENARIO","scenario"},{"SEED","seed"},{"RANDOM_SEED","seed"},{"REPEAT_INDEX","repetition_index"},{"MEASUREMENT_MODE","measurement_mode"},{"WIDTH","width"},{"HEIGHT","height"},{"RENDER_WIDTH","width"},{"RENDER_HEIGHT","height"},{"FIXED_TIMESTEP","fixed_timestep"},{"FIXED_TIMESTEP_SECONDS","fixed_timestep_seconds"},{"VSYNC","vsync"},{"PRESENT_SYNC_INTERVAL","present_sync_interval"},{"WARMUP_FRAMES","warmup_frames"},{"MEASUREMENT_FRAMES","measurement_frames"},{"GUIDE_STRAND_COUNT","guide_strand_count"},{"GUIDE_COUNT","guide_strand_count"},{"FOLLOWERS_PER_GUIDE","followers_per_guide"},{"DISPLAY_STRAND_COUNT","display_strand_count"},{"PARTICLES_PER_GUIDE","particles_per_guide"},{"SOLVER_ITERATIONS","solver_iterations"},{"GPU_TIMESTAMP_DELAY_FRAMES","gpu_timestamp_delay_frames"},{"BUILD_CONFIGURATION","build_configuration"},{"PLATFORM","platform"},{"HARDWARE_PROFILE","hardware_profile"},{"SETTINGS_HASH","settings_hash"},{"SCENARIO_INPUT_SHA256","scenario_input_sha256"},{"SCENARIO_PHYSICAL_INPUT_SHA256","physical_scenario_input_sha256"}})set("HAIRGPU_"+kv.first,envValue(field(config,kv.second)));
         set("HAIRGPU_EXPLORATORY_WORKLOAD","0");set("HAIRGPU_EXPLORATORY_CHARACTERS","1");set("HAIRGPU_EXPLORATORY_SHAPE","0");
@@ -250,6 +267,33 @@ Json captureNativeCase(const fs::path& repo,const fs::path& session,const fs::pa
         if(summary.object.count("visualValidationPassed")){
             auto value=scalar(field(summary,"visualValidationPassed"));
             need(value=="true"||value=="1"||value=="True"||value=="pass"||value=="passed","Viewer visual validation failed");
+        }
+        if(run.object.count("practicalCase")){
+            const auto& pc=field(run,"practicalCase");
+            auto edits=parseCsv(readFile(file(L"_thesis_edits.csv")));
+            need(edits.size()>1,"No practical edit episodes");
+            std::map<std::string,std::size_t> columns;
+            for(std::size_t i=0;i<edits.front().size();++i)need(columns.emplace(edits.front()[i],i).second,"Duplicate practical CSV column");
+            auto get=[&](const std::vector<std::string>& row,const std::string& key)->const std::string&{
+                need(columns.count(key)==1&&row.size()==edits.front().size(),"Missing practical evidence column: "+key);return row.at(columns.at(key));
+            };
+            auto u=[&](const std::vector<std::string>& row,const std::string& key){return uintValue(Json::string(get(row,key)));};
+            std::vector<Json> episodes;std::set<unsigned> seen;
+            for(std::size_t i=1;i<edits.size();++i){
+                const auto& row=edits[i];auto frame=u(row,"frame");
+                if(frame<uintValue(c["warmup_frames"])||frame>=uintValue(c["warmup_frames"])+uintValue(c["measurement_frames"]))continue;
+                need(get(row,"case")==scalar(field(pc,"id"))&&get(row,"method_label")==method,"Practical case/method mismatch");
+                need(u(row,"requested_guide_count")==uintValue(field(pc,"guideCount"))&&u(row,"touched_guide_count")==uintValue(field(pc,"guideCount"))&&u(row,"changed_point_count")>0,"Practical edit count mismatch");
+                need(std::abs(std::stod(get(row,"requested_tip_mm"))-std::stod(scalar(field(pc,"tipOffsetMm"))))<0.0001,"Practical tip offset mismatch");
+                need(get(row,"forced_fallback_requested")==envValue(field(pc,"forceFallback")),"Practical fallback request mismatch");
+                need(get(row,"first_present_observed")=="1"&&u(row,"first_present_frame")>=frame,"Missing successful present observation");
+                auto latency=std::stod(get(row,"edit_to_first_present_ms"));need(std::isfinite(latency)&&latency>=0,"Invalid present latency");
+                auto hash=get(row,"physical_edit_hash");need(!hash.empty()&&hash!="0","Missing physical edit hash");
+                need(seen.insert(u(row,"episode")).second,"Duplicate practical episode");
+                episodes.push_back(Json::record({{"episode",Json::number(u(row,"episode"))},{"frame",Json::number(frame)},{"physicalEditHash",Json::string(hash)}}));
+            }
+            need(!episodes.empty(),"No measured practical episodes");
+            result.object["practicalEditEpisodes"]=Json::list(episodes);
         }
         result.object["hardwareStatus"]=field(resources,"status");
         result.object["performanceGatePassed"]=field(audit,"performanceGatePassed");
@@ -338,7 +382,9 @@ int runNativeFormalMatrix(const fs::path& repoInput,const fs::path& sessionInput
     need(git.is_absolute()&&nvidia.is_absolute()&&fs::is_regular_file(git)&&fs::is_regular_file(nvidia),"Explicit tool paths required");
     auto manifest=load(session/L"formal_session.json");eq(manifest,"measurementEngine",Json::string("native-cpp"));eq(manifest,"branch",Json::string("main"));
     if(revision!="70.29")eq(manifest,"formalRevision",Json::string(revision));
-    eq(manifest,"nativeFormalToolSha256",Json::string(sha256File(repo/L"bin/Release/HairSystemExperiment/HairSystemExperiment.exe")));
+    eq(manifest,"executableTopology",Json::string("single-image-v1"));
+    eq(manifest,"nativeFormalToolSha256",field(manifest,"viewerSha256"));
+    eq(manifest,"nativeFormalToolSha256",Json::string(sha256File(repo/L"bin/Release/HairSystem/HairSystem.exe")));
     eq(manifest,"viewerSha256",Json::string(sha256File(repo/L"bin/Release/HairSystem/HairSystem.exe")));
     auto plan=nativeFormalMatrixPlan(repo,profile,scenarios,seeds,repetitions,revision);
     auto rel=out.lexically_normal().lexically_relative(session.lexically_normal());
@@ -380,6 +426,51 @@ int runNativeFormalMatrix(const fs::path& repoInput,const fs::path& sessionInput
     bool passed=!aborted&&parity.empty()&&variation.empty()&&results.size()==field(plan,"runs").array.size()&&(revision!="70.29"||determinism.empty());
     auto summary=Json::record({{"schema",Json::string("novelty01-matrix-native-v1")},{"measurementEngine",Json::string("native-cpp")},{"formalRevision",Json::string(revision)},{"profile",Json::string(profile)},{"variants",Json::list({Json::string("B0"),Json::string("P")})},{"scenarios",field(plan,"scenarios")},{"seeds",field(plan,"seeds")},{"repetitions",field(plan,"repetitions")},{"schedule",field(plan,"schedule")},{"runCount",Json::number(results.size())},{"passed",Json::boolean(passed)},{"aborted",Json::boolean(aborted)},{"abortReason",Json::string(reason)},{"dryRun",Json::boolean(false)},{"scenarioInputParityIssues",Json::list(parity)},{"seedVariationIssues",Json::list(variation)},{"determinismIssues",Json::list(revision=="70.29"?determinism:std::vector<Json>{})},{"determinismOutcomeIssues",Json::list(revision=="70.29"?std::vector<Json>{}:determinism)},{"results",Json::list(results)}});
     writeNewJson(out/L"novelty01_matrix_summary.json",summary);std::cout<<dumpJson(summary)<<"\n";return passed?0:2;
+}
+int runNativePracticalMatrix(const fs::path& repoInput,const fs::path& sessionInput,const fs::path& git,const fs::path& nvidia,const fs::path& outInput,const std::string& profile,const std::string& cases,const std::string& seeds,unsigned repetitions){
+    auto repo=fs::canonical(repoInput),session=fs::canonical(sessionInput),out=fs::canonical(outInput);
+    need(fs::is_directory(out)&&fs::is_empty(out),"Practical output must be fresh and empty");
+    auto rel=out.lexically_relative(session);
+    need(!rel.empty()&&!rel.is_absolute()&&*rel.begin()==L"..","Practical output must be outside the counted formal session");
+    need(profile=="pilot"||profile=="performance","Practical profile must be pilot or performance");
+    need(repetitions>=1&&repetitions<=10,"Invalid practical repetition count");
+    auto m=load(session/L"formal_session.json"),g=load(session/L"integrity/final_gate.json");
+    eq(m,"status",Json::string("FORMAL_COMPLETE_VALID"));eq(m,"executableTopology",Json::string("single-image-v1"));
+    eq(g,"status",Json::string("PASS"));eq(g,"formalCommit",field(m,"formalCommit"));eq(g,"sessionId",field(m,"sessionId"));
+    for(const auto& stage:{"Pilot","Quality","Performance","Determinism","Soak"})verifyCompletedNativeStage(repo,session,stage);
+    auto preflight=nativePreflight(repo,true,true);writeNewJson(out/L"novelty01_preflight.json",preflight);eq(preflight,"passed",Json::boolean(true));
+    std::map<std::string,std::string> names={{"T01","T01_local_1.json"},{"T02","T02_local_4.json"},{"T03","T03_local_16.json"},{"T04","T04_local_64.json"},{"T05","T05_local_256.json"},{"T06","T06_local_1000.json"},{"T07","T07_forced_fallback.json"}};
+    auto plan=nativeFormalMatrixPlan(repo,profile,"S11",seeds,repetitions,"70.32");
+    std::vector<Json> runs,rows;std::map<std::tuple<std::string,std::string,std::string>,std::pair<std::string,std::string>> pairs;
+    for(auto& id:splitList(cases)){
+        need(names.count(id)==1,"Unknown practical edit case");
+        auto pc=load(repo/L"benchmarks/thesis_practical"/wide(names.at(id)));
+        eq(pc,"id",Json::string(id));eq(pc,"scenario",Json::string("S11"));
+        for(auto run:field(plan,"runs").array){
+            auto name=id+"_"+scalar(field(run,"caseId"));run.object["caseId"]=Json::string(name);run.object["runKey"]=Json::string(name);run.object["practicalCase"]=pc;runs.push_back(run);
+        }
+    }
+    writeNewJson(out/L"practical_plan.json",Json::record({{"formalEvidence",Json::boolean(false)},{"runs",Json::list(runs)},{"sessionId",field(m,"sessionId")}}));
+    std::string failure;
+    for(auto& run:runs){
+        auto id=scalar(field(run,"caseId")),method=scalar(field(run,"variant")),tc=scalar(field(field(run,"practicalCase"),"id"));
+        Json row=Json::record({{"caseId",field(run,"caseId")},{"variant",field(run,"variant")},{"ok",Json::boolean(false)}});
+        try{
+            auto capture=captureNativeCase(repo,session,git,nvidia,run,out/wide(id),true,"70.32");
+            eq(capture,"formalEvidence",Json::boolean(false));
+            auto key=std::make_tuple(tc,scalar(field(run,"seed")),scalar(field(run,"repetition")));
+            auto hash=dumpJson(field(capture,"practicalEditEpisodes"));
+            auto prior=pairs.find(key);
+            if(prior==pairs.end())pairs.emplace(key,std::make_pair(method,hash));
+            else{need(prior->second.first!=method&&prior->second.second==hash,"Practical B0/P physical edits differ");pairs.erase(prior);}
+            row.object["runResultSha256"]=Json::string(sha256File(out/wide(id)/L"run_result.json"));
+            row.object["ok"]=Json::boolean(true);
+        }catch(const std::exception& ex){failure=ex.what();row.object["error"]=Json::string(failure);}
+        rows.push_back(row);if(!failure.empty())break;
+    }
+    bool passed=failure.empty()&&pairs.empty()&&rows.size()==runs.size();
+    auto summary=Json::record({{"schema",Json::string("hairsystem-practical-matrix-v1")},{"formalEvidence",Json::boolean(false)},{"formalCommit",field(m,"formalCommit")},{"sessionId",field(m,"sessionId")},{"plannedRunCount",Json::number(runs.size())},{"runCount",Json::number(rows.size())},{"passed",Json::boolean(passed)},{"error",Json::string(failure)},{"results",Json::list(rows)}});
+    writeNewJson(out/L"practical_matrix_summary.json",summary);std::cout<<dumpJson(summary)<<"\n";return passed?0:2;
 }
 void verifyNativeFormalCase(const fs::path& directory,const Json& row,const Json& session,bool counted){
     auto p=directory/L"run_result.json";eq(row,"nativeCaseResultSha256",Json::string(sha256File(p)));auto result=load(p);
@@ -445,7 +536,9 @@ Json verifyCompletedNativeStage(const fs::path& repoInput,const fs::path& sessio
     auto m=load(session/L"formal_session.json");
     eq(m,"measurementEngine",Json::string("native-cpp"));eq(m,"formalRevision",Json::string("70.32"));eq(m,"branch",Json::string("main"));
     eq(m,"viewerSha256",Json::string(sha256File(repo/L"bin/Release/HairSystem/HairSystem.exe")));
-    eq(m,"nativeFormalToolSha256",Json::string(sha256File(repo/L"bin/Release/HairSystemExperiment/HairSystemExperiment.exe")));
+    eq(m,"executableTopology",Json::string("single-image-v1"));
+    eq(m,"nativeFormalToolSha256",field(m,"viewerSha256"));
+    eq(m,"nativeFormalToolSha256",Json::string(sha256File(repo/L"bin/Release/HairSystem/HairSystem.exe")));
     eq(m,"assetManifestSha256",Json::string(sha256File(session/L"asset/frozen_asset_manifest.json")));
     verifyFormalAsset(session/L"asset");
     struct Expected{const char* folder;const char* profile;const char* scenarios;unsigned repetitions;};
@@ -459,6 +552,7 @@ Json verifyCompletedNativeStage(const fs::path& repoInput,const fs::path& sessio
 Json verifyNativeQualification(const fs::path& repo,const fs::path& session,const fs::path& root){
     auto identity=load(session/L"formal_session.json");
     eq(identity,"measurementEngine",Json::string("native-cpp"));eq(identity,"formalRevision",Json::string("70.32"));
+    eq(identity,"executableTopology",Json::string("single-image-v1"));eq(identity,"nativeFormalToolSha256",field(identity,"viewerSha256"));
     auto q=load(root/L"qualification_result.json");eq(q,"status",Json::string("PASS"));eq(q,"formalEvidence",Json::boolean(false));eq(q,"formalCommit",field(identity,"formalCommit"));eq(q,"sessionId",field(identity,"sessionId"));
     struct Expected{std::string dir,profile,scenarios;unsigned reps;};
     std::vector<Expected> expected={{"performance_s01_repeat3","performance","S01",3},{"performance_representative","performance","S01,S07,S13,S16,S17,S18",1},{"determinism_s01_repeat3","determinism","S01",3},{"ground_truth_repair_stress","formal","S13",1},{"soak_full_prequalification","soak","S01,S13",1}};

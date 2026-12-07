@@ -41,6 +41,7 @@ try{
 Save-Record $policy 'active_policies.json'
 Write-Host "[2/4] Policy enumeration: $($policy.status)"
 $images=@()
+# Include retired image locations for historical denial inspection only; never launch them.
 foreach($relative in @('bin\Release\HairSystem\HairSystem.exe','bin\Release\HairSystemExperiment\HairSystemExperiment.exe','bin\Release\HairSystemIntegrated\HairSystem.exe')){
     $path=Join-Path $Repo $relative
     $row=[ordered]@{path=$path;exists=(Test-Path -LiteralPath $path -PathType Leaf);sha256=$null;signatureStatus=$null;signatureMessage=$null;signer=$null;timestampSigner=$null;error=$null}

@@ -21,8 +21,9 @@ jobs:
         id: native_build
         shell: powershell
         run: |
-          & msbuild.exe HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
-          if ($LASTEXITCODE -ne 0) { throw "Native build failed: $LASTEXITCODE" }
+          & msbuild.exe HairSystem.vcxproj /m /t:Rebuild /p:Configuration=Release /p:Platform=x64 /p:HairGpuFormalBuild=true /p:HairGpuStep0ProfileEnabled=false /p:HairGpuFormalSelfTest=false /p:BuildProjectReferences=false
+          if ($LASTEXITCODE -ne 0) { throw "Single-image build failed: $LASTEXITCODE" }
+          "HAIRSYSTEM_CI_IMAGE_HASH=$((Get-FileHash -LiteralPath .\bin\Release\HairSystem\HairSystem.exe -Algorithm SHA256).Hash)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Native preparation and migration entry contracts without interpreter
         shell: powershell
         run: |
@@ -49,7 +50,7 @@ jobs:
         if: github.ref == 'refs/heads/cpp-experiment-migration'
         shell: powershell
         run: |
-          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $exe = Join-Path $PWD "bin\Release\HairSystem\HairSystem.exe"
           $git = [string](Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
           if (-not [IO.File]::Exists($git)) { throw "Git path unavailable: $git" }
           $repo = [string]$PWD.ProviderPath
@@ -67,7 +68,7 @@ jobs:
       - name: Verify qualification plan (no GPU measurement)
         shell: powershell
         run: |
-          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $exe = Join-Path $PWD "bin\Release\HairSystem\HairSystem.exe"
           $json = & $exe --qualification-plan
           if ($LASTEXITCODE -ne 0) { throw "Qualification plan failed" }
           $plan = $json | ConvertFrom-Json
@@ -75,7 +76,7 @@ jobs:
       - name: Verify native run matrices against 70.32 counts
         shell: powershell
         run: |
-          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $exe = Join-Path $PWD "bin\Release\HairSystem\HairSystem.exe"
           $repo = [string]$PWD.ProviderPath
           $raw = & $exe --matrix-plan $repo formal
           if ($LASTEXITCODE -ne 0) { throw "Formal plan generation failed" }
@@ -93,7 +94,7 @@ jobs:
       - name: Materialize paired inputs without Python in PATH
         shell: powershell
         run: |
-          $exe = Join-Path $PWD "bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+          $exe = Join-Path $PWD "bin\Release\HairSystem\HairSystem.exe"
           $out = Join-Path $env:RUNNER_TEMP ("native_inputs_" + [guid]::NewGuid().ToString("N"))
           $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
           & $exe --materialize-inputs "$PWD" $out formal
@@ -110,7 +111,7 @@ jobs:
       - name: Run migrated source contracts and resource estimate without Python
         shell: powershell
         run: |
-          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $exe = Join-Path $PWD 'bin\Release\HairSystem\HairSystem.exe'
           $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
           & $exe --source-contract-tests "$PWD"
           if ($LASTEXITCODE -ne 0) { throw "Source contract regressions failed" }
@@ -123,7 +124,7 @@ jobs:
       - name: Native strict source and all 55 shader compiler checks
         shell: powershell
         run: |
-          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $exe = Join-Path $PWD 'bin\Release\HairSystem\HairSystem.exe'
           $out = Join-Path $env:RUNNER_TEMP ("native_preflight_" + [guid]::NewGuid().ToString("N") + ".json")
           & $exe --preflight "$PWD" $out required clean
           if ($LASTEXITCODE -ne 0) { throw "Native preflight failed" }
@@ -146,29 +147,26 @@ jobs:
         if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
         shell: powershell
         run: |
-          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $exe = Join-Path $PWD 'bin\Release\HairSystem\HairSystem.exe'
           $git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
           & $exe --branch-context-self-test $git
           if ($LASTEXITCODE -ne 0) { throw "Native branch context regression failed" }
-      - name: Verify Viewer and native reporter build integration
+      - name: Verify Viewer and native reporter single-image integration
         if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
         id: viewer_build
         shell: powershell
         run: |
-          $native = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
-          $before=(Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash
-          $argsForBuild=@('HairSystem.vcxproj','/m','/p:Configuration=Release','/p:Platform=x64',"/p:SolutionDir=$($PWD.Path)\",'/p:HairGpuFormalBuild=true','/p:HairGpuStep0ProfileEnabled=false','/p:HairGpuReusePreparedExperiment=true','/p:BuildProjectReferences=false','/p:HairGpuFormalSelfTest=false')
-          & msbuild.exe @argsForBuild
-          if ($LASTEXITCODE -ne 0) { throw "Viewer build failed" }
-          if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -cne $before) { throw 'Viewer build replaced the tested native executable.' }
-          foreach ($file in @('bin/Release/HairSystem/HairSystem.exe','bin/Release/HairSystemExperiment/HairSystemExperiment.exe')) {
-            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
-          }
+          $exe = Join-Path $PWD 'bin\Release\HairSystem\HairSystem.exe'
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -cne $env:HAIRSYSTEM_CI_IMAGE_HASH) { throw 'Tested single image changed.' }
+          $info = & $exe --experiment-image-info | Out-String | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $info.executableTopology -cne 'single-image-v1' -or $info.formalBuild -ne $true) { throw 'Wrong formal build identity.' }
+          & .\tests\final_stage\Test-WindowsExecutablePackaging.ps1 -Repo $PWD.Path -Configuration Release
+
       - name: Native proxy SQLite and XLSX integration
         if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.viewer_build.outcome == 'success' }}
         shell: powershell
         run: |
-          $exe = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+          $exe = Join-Path $PWD 'bin\Release\HairSystem\HairSystem.exe'
           $out = Join-Path $env:RUNNER_TEMP ("native_proxy_" + [guid]::NewGuid().ToString("N"))
           $env:HAIR_NATIVE_PROXY_FIXTURE = $out
           & $exe --proxy-database-self-test "$PWD" $out
@@ -179,7 +177,7 @@ jobs:
         shell: powershell
         run: |
           $out = Join-Path $env:RUNNER_TEMP ("formal_db_" + [guid]::NewGuid().ToString("N"))
-          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --final-database-self-test "$PWD\tools\final_stage\schema.sql" $out
+          & .\bin\Release\HairSystem\HairSystem.exe --final-database-self-test "$PWD\tools\final_stage\schema.sql" $out
           if ($LASTEXITCODE -ne 0) { throw "Formal DB integrity fixture failed" }
       - name: Formal schema and split workbook synthetic 906000-row scale fixture
         if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.viewer_build.outcome == 'success' }}
@@ -187,7 +185,7 @@ jobs:
         shell: powershell
         run: |
           $out = Join-Path $env:RUNNER_TEMP ("formal_scale_" + [guid]::NewGuid().ToString("N"))
-          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --final-database-scale-self-test "$PWD" $out
+          & .\bin\Release\HairSystem\HairSystem.exe --final-database-scale-self-test "$PWD" $out
           if ($LASTEXITCODE -ne 0) { throw "Formal schema scale fixture failed" }
           $result = Get-Content -LiteralPath (Join-Path $out 'result.json') -Raw | ConvertFrom-Json
           if ($result.status -ne 'PASS' -or $result.formalEvidence -ne $false -or $result.runCount -ne 90 -or $result.syntheticRowCount -ne 906000 -or $result.partCount -ne 37) { throw 'Synthetic result mismatch' }

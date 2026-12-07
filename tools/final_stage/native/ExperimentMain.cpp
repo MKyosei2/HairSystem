@@ -118,9 +118,121 @@ void selfTest(const fs::path& ownExe) {
     std::cout<<"FOUNDATION_SELF_TEST: PASS\n";
 }
 }
+bool experiment::isExperimentCommand(std::wstring_view command) noexcept {
+    // Exact command names only; Viewer options are not consumed by the tool.
+    static constexpr std::wstring_view commands[] = {
+        L"--archive-development",
+        L"--audit-static-classification",
+        L"--audit-telemetry",
+        L"--branch-context",
+        L"--branch-context-self-test",
+        L"--bundle-lock",
+        L"--capture-development-matrix",
+        L"--capture-development-qualification",
+        L"--check-development-ready",
+        L"--compare-trajectory",
+        L"--completion-gate",
+        L"--core-eval",
+        L"--core-eval-config",
+        L"--decision-audit",
+        L"--diagnostic-plan",
+        L"--diagnostic-run",
+        L"--execution-admission-check-signature",
+        L"--execution-admission-self-test",
+        L"--exploratory-asset",
+        L"--exploratory-plan",
+        L"--exploratory-run",
+        L"--export-native-formal-database",
+        L"--extended-analysis",
+        L"--final-database-scale-self-test",
+        L"--final-database-self-test",
+        L"--final-evidence",
+        L"--final-workbook",
+        L"--formal-final-gate",
+        L"--formal-outcome-policy",
+        L"--formal-report",
+        L"--freeze-formal-asset",
+        L"--generate-650",
+        L"--generate-650-config",
+        L"--generate-final5",
+        L"--hypothesis-gate",
+        L"--legacy-gate-aliases",
+        L"--legacy-gate-replay",
+        L"--legacy-matrix-order",
+        L"--legacy-novelty-suite",
+        L"--legacy-practical-matrix",
+        L"--legacy-suite-case-plan",
+        L"--local-debug-report",
+        L"--materialize-inputs",
+        L"--matrix-plan",
+        L"--method-settings",
+        L"--monitor-formal-window",
+        L"--naming-audit",
+        L"--native-formal-matrix",
+        L"--native-practical-matrix",
+        L"--native-formal-plan",
+        L"--native-formal-plan-self-test",
+        L"--new-development-session",
+        L"--novelty-gate",
+        L"--novelty-report",
+        L"--owner-source-archive",
+        L"--phase-export",
+        L"--phase1-run",
+        L"--practical-report",
+        L"--preflight",
+        L"--prenovelty-aggregate",
+        L"--prepare-development",
+        L"--proxy-database-self-test",
+        L"--qualification-plan",
+        L"--readiness",
+        L"--report-development-matrix",
+        L"--research-proxy-run",
+        L"--resource-audit",
+        L"--run-development-case",
+        L"--seeded-events",
+        L"--seeded-timeline",
+        L"--self-test",
+        L"--sha256",
+        L"--shader-tree-sha256",
+        L"--source-contract-tests",
+        L"--startup-test",
+        L"--step0-aggregate",
+        L"--step0-validate",
+        L"--test-child-echo",
+        L"--test-child-environment",
+        L"--test-child-fail",
+        L"--test-child-process",
+        L"--test-child-sleep",
+        L"--test-session-duplicate",
+        L"--validate-json",
+        L"--verify-completed-native-stage",
+        L"--verify-development-host",
+        L"--verify-formal-asset",
+        L"--verify-native-qualification",
+        L"--visual-metrics",
+        L"--workbook-scale-self-test",
+        L"--experiment-image-info",
+    };
+    for (auto candidate : commands) if (candidate == command) return true;
+    return false;
+}
 int experiment::runCommandLine(int argc,wchar_t** argv) {
     using namespace experiment;
     try {
+        const auto command=argc>1?std::wstring_view(argv[1]):std::wstring_view{};
+        if(command==L"--experiment-image-info"){
+            if(argc!=2)throw std::runtime_error("experiment-image-info takes no arguments");
+#ifdef HAIRGPU_FORMAL_SINGLE_IMAGE
+            constexpr bool formalBuild=true;
+#else
+            constexpr bool formalBuild=false;
+#endif
+            std::cout<<dumpJson(Json::record({{"schema",Json::string("hairsystem-single-image-v1")},{"executableTopology",Json::string("single-image-v1")},{"formalBuild",Json::boolean(formalBuild)}}))<<"\n";return 0;
+        }
+#ifndef HAIRGPU_FORMAL_SINGLE_IMAGE
+        if(command==L"--native-formal-matrix"||command==L"--native-practical-matrix"||command==L"--freeze-formal-asset")
+            throw std::runtime_error("FORMAL_SINGLE_IMAGE_BUILD_REQUIRED");
+#endif
         if((argc==2||argc==3)&&std::wstring_view(argv[1])==L"--execution-admission-self-test"){
             std::wstring exe(32768,L'\0');DWORD n=GetModuleFileNameW(nullptr,exe.data(),static_cast<DWORD>(exe.size()));
             if(!n||n>=exe.size())throw std::runtime_error("Cannot locate current executable");exe.resize(n);
@@ -400,6 +512,9 @@ int experiment::runCommandLine(int argc,wchar_t** argv) {
         if(argc==5&&std::wstring_view(argv[1])==L"--verify-native-qualification"){
             std::cout<<dumpJson(verifyNativeQualification(argv[2],argv[3],argv[4]))<<"\n";return 0;
         }
+        if(argc==11&&std::wstring_view(argv[1])==L"--native-practical-matrix"){
+            return runNativePracticalMatrix(argv[2],argv[3],argv[4],argv[5],argv[6],utf8(argv[7]),utf8(argv[8]),utf8(argv[9]),static_cast<unsigned>(std::stoul(argv[10])));
+        }
         if(argc==12&&std::wstring_view(argv[1])==L"--native-formal-matrix"){
             return runNativeFormalMatrix(argv[2],argv[3],argv[4],argv[5],argv[6],utf8(argv[7]),utf8(argv[8]),utf8(argv[9]),static_cast<unsigned>(std::stoul(argv[10])),utf8(argv[11]));
         }
@@ -430,7 +545,7 @@ int experiment::runCommandLine(int argc,wchar_t** argv) {
             createDevelopmentSession(argv[2],argv[3],argv[4],argv[5],utf8(argv[6]));
             std::cout<<"DEVELOPMENT_SESSION_CREATED (formalEvidence=false)\n";return 0;
         }
-        std::cerr<<"HairSystemExperiment foundation (development only)\n"
+        std::cerr<<"HairSystem C++ experiment commands\n"
                  <<"  --self-test\n  --execution-admission-self-test [REPORT_JSON]\n  --execution-admission-check-signature EXE THUMBPRINT [EXPECTED_SHA256]\n  --sha256 FILE\n  --validate-json FILE\n"
                  <<"  --new-development-session OUTPUT ID REPO GIT_EXE EXPECTED_COMMIT\n"
                  <<"  --prepare-development OUTPUT ID REPO GIT_EXE MSBUILD_EXE NVIDIA_SMI_EXE POWERSHELL_EXE CERT_THUMBPRINT EXPECTED_COMMIT\n"
@@ -446,13 +561,8 @@ int experiment::runCommandLine(int argc,wchar_t** argv) {
                  <<"  --capture-development-matrix REPO SESSION GIT_EXE\n"
                  <<"  --report-development-matrix REPO SESSION OUTPUT\n"
                  <<"  --archive-development SESSION OUTPUT_DIR TAR_EXE\n"
-                 <<"Formal certification is NOT implemented; all captures remain nonformal.\n";
+                 <<"Formal evidence requires the pinned formal session and qualification; development commands remain nonformal.\n";
         return argc==1?0:64;
     }catch(const std::exception& e){std::cerr<<"FOUNDATION_ERROR: "<<e.what()<<"\n";return 1;}
 }
 
-#ifndef HAIRGPU_EMBEDDED_EXPERIMENT
-int wmain(int argc, wchar_t** argv) {
-    return experiment::runCommandLine(argc, argv);
-}
-#endif

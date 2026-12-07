@@ -136,6 +136,7 @@ Json auditDevelopmentTelemetry(const fs::path& frames,const fs::path& jsonl,cons
 void runDevelopmentCase(const fs::path& repo,const fs::path& session,const fs::path& git,
                         bool qualification,unsigned cycles,const std::string& runKey);
 void runtimeSelfTest();
+int runNativePracticalMatrix(const fs::path& repo,const fs::path& session,const fs::path& git,const fs::path& nvidia,const fs::path& output,const std::string& profile,const std::string& cases,const std::string& seeds,unsigned repetitions);
 int runNativeFormalMatrix(const fs::path& repo,const fs::path& session,const fs::path& git,const fs::path& nvidia,const fs::path& output,const std::string& profile,const std::string& scenarios,const std::string& seeds,unsigned repetitions,const std::string& revision);
 Json nativeFormalHostSnapshot(const fs::path& repo,const fs::path& nvidia,const fs::path& evidence);
 Json nativeFormalMatrixPlan(const fs::path& repo,const std::string& profile,const std::string& scenarios,const std::string& seeds,unsigned repetitions,const std::string& revision);

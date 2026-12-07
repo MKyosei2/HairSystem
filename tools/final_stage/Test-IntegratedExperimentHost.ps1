@@ -17,14 +17,14 @@ if (Test-Path -LiteralPath $EvidenceRoot) { throw 'Evidence directory already ex
 New-Item -ItemType Directory -Path $EvidenceRoot | Out-Null
 . (Join-Path $PSScriptRoot 'Invoke-HairSystemNativeProcess.ps1')
 . (Join-Path $PSScriptRoot 'Resolve-HairSystemMSBuild.ps1')
-$exe = Join-Path $Repo 'bin\Release\HairSystemIntegrated\HairSystem.exe'
+$exe = Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
 if (-not $NoBuild) {
     $msbuild = Resolve-HairSystemMSBuild
     $buildArgs = @(
         (Join-Path $Repo 'HairSystem.vcxproj'), '/m', '/t:Build',
         '/p:Configuration=Release','/p:Platform=x64',
         ('/p:SolutionDir=' + $Repo.TrimEnd('\') + '\'),
-        '/p:HairGpuIntegratedExperiment=true','/p:BuildProjectReferences=false',
+        '/p:BuildProjectReferences=false',
         '/p:HairGpuFormalBuild=false','/p:HairGpuStep0ProfileEnabled=false',
         '/p:HairGpuFormalSelfTest=false'
     )
@@ -59,17 +59,20 @@ foreach ($method in @('B0','P')) {
 $qualificationRecord = Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--experiment-tool','--qualification-plan') -Label 'Integrated qualification plan (not measured)' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 120
 $qualification = Get-Content -LiteralPath $qualificationRecord.stdout -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($qualification.formalEvidence -ne $false -or $qualification.status -ne 'PLANNED_NOT_EXECUTED' -or $qualification.minimumRuns -ne 32 -or $qualification.maximumRuns -ne 36) { throw 'Invalid qualification plan.' }
+$imageRecord=Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--experiment-image-info') -Label 'Single-image identity' -EvidenceRoot $EvidenceRoot -WorkingDirectory $Repo -TimeoutSeconds 60
+$image=Get-Content -LiteralPath $imageRecord.stdout -Raw -Encoding UTF8 | ConvertFrom-Json
+if($image.executableTopology -cne 'single-image-v1'){throw 'Wrong executable topology.'}
 $negativeRoot = Join-Path $EvidenceRoot 'negative'
 $rejected = $false
 try {
-    [void](Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--experiment-tool','--formal-final-gate') -Label 'Reject unqualified formal command' -EvidenceRoot $negativeRoot -WorkingDirectory $Repo -TimeoutSeconds 30)
+    [void](Invoke-HairSystemNativeProcess -FilePath $exe -Arguments @('--experiment-tool','--not-a-hairsystem-command') -Label 'Reject unknown tool command' -EvidenceRoot $negativeRoot -WorkingDirectory $Repo -TimeoutSeconds 30)
 } catch { $rejected = $true }
-if (-not $rejected) { throw 'Development host accepted a formal command.' }
+if (-not $rejected) { throw 'Host accepted an unknown tool command.' }
 $records = @(Get-ChildItem -LiteralPath $negativeRoot -Filter 'process.json' -File -Recurse)
 if ($records.Count -ne 1) { throw 'Missing negative-test evidence.' }
 $negative = Get-Content -LiteralPath $records[0].FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($negative.processStarted -ne $true -or $negative.exitCode -ne 64 -or (Get-Content -LiteralPath $negative.stderr -Raw -Encoding UTF8) -notmatch 'INTEGRATED_FORMAL_NOT_ENABLED') {
-    throw 'Formal rejection was not the explicit command boundary.'
+if ($negative.processStarted -ne $true -or $negative.exitCode -ne 64 -or (Get-Content -LiteralPath $negative.stderr -Raw -Encoding UTF8) -notmatch 'Unknown experiment command') {
+    throw 'Unknown command was not rejected at the explicit command boundary.'
 }
 if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $hash) { throw 'Integrated executable changed during validation.' }
 $result = [ordered]@{

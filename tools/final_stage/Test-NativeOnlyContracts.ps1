@@ -3,7 +3,7 @@ param([Parameter(Mandatory=$true)][string]$Repo,[switch]$AfterPreparationTests,[
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
-$exe=Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+$exe=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
 $testedHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
 if($AfterPreparationTests -and ($ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $testedHash -ine $ExpectedSha256)){throw 'Pinned preparation identity required.'}
 if($ExpectedSha256 -and -not $AfterPreparationTests){throw 'ExpectedSha256 requires AfterPreparationTests.'}

@@ -57,7 +57,7 @@ function Find-ReleaseTool {
 function Get-ReleaseInventory {
     param([string]$Root)
     $rootPath=[IO.Path]::GetFullPath($Root).TrimEnd('\')
-    foreach ($folder in @('bin\Release\HairSystem','bin\Release\HairSystemExperiment')) {
+    foreach ($folder in @('bin\Release\HairSystem')) {
         $pending=New-Object 'System.Collections.Generic.Queue[string]'
         $directory=Join-Path $rootPath $folder
         $cursor=Get-Item -LiteralPath $directory -Force -ErrorAction Stop
@@ -96,43 +96,36 @@ if ($SigningMode -eq 'CertificateStore') {
     $signArgs+=@('/dlib',$dll,'/dmdf',$metadata)
 }
 # Build in a fresh release checkout. Do not delete or overwrite prior binaries.
-foreach ($folder in @('bin\Release\HairSystem','bin\Release\HairSystemExperiment')) {
+foreach ($folder in @('bin\Release\HairSystem')) {
     if (Test-Path -LiteralPath (Join-Path $Repo $folder)) { throw 'Use a fresh clean release checkout without previous Release outputs.' }
 }
 [void][IO.Directory]::CreateDirectory($EvidenceDirectory)
 $processRoot=Join-Path $EvidenceDirectory 'process_logs'
-$nativeLog=Join-Path $EvidenceDirectory 'native_build.log'
-$viewerLog=Join-Path $EvidenceDirectory 'viewer_build.log'
 $buildLog=Join-Path $EvidenceDirectory 'formal_release_build.log'
-$native=Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
 $viewer=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
 $common=@('/m','/t:Rebuild','/p:Configuration=Release','/p:Platform=x64','/p:HairGpuFormalBuild=true','/p:HairGpuStep0ProfileEnabled=false','/p:HairGpuFormalSelfTest=false','/fl')
-[void](Invoke-HairSystemNativeProcess -FilePath $msbuild -Arguments (@((Join-Path $Repo 'HairSystemExperiment.vcxproj'))+$common+@("/flp:logfile=$nativeLog;verbosity=normal;encoding=UTF-8")) -WorkingDirectory $Repo -EvidenceRoot $processRoot -Label 'Authorized release native build' -TimeoutSeconds 1800)
-$nativeBefore=(Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash
-[void](Invoke-HairSystemNativeProcess -FilePath $msbuild -Arguments (@((Join-Path $Repo 'HairSystem.vcxproj'))+$common+@("/p:SolutionDir=$Repo\",'/p:HairGpuReusePreparedExperiment=true','/p:BuildProjectReferences=false',"/flp:logfile=$viewerLog;verbosity=normal;encoding=UTF-8")) -WorkingDirectory $Repo -EvidenceRoot $processRoot -Label 'Authorized release Viewer build' -TimeoutSeconds 1800)
-if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -cne $nativeBefore) { throw 'Viewer build replaced the native image.' }
+[void](Invoke-HairSystemNativeProcess -FilePath $msbuild -Arguments (@((Join-Path $Repo 'HairSystem.vcxproj'))+$common+@("/p:SolutionDir=$Repo\",'/p:BuildProjectReferences=false',"/flp:logfile=$buildLog;verbosity=normal;encoding=UTF-8")) -WorkingDirectory $Repo -EvidenceRoot $processRoot -Label 'Authorized single-image release build' -TimeoutSeconds 1800)
 Assert-ReleaseSource
-[IO.File]::WriteAllText($buildLog,([IO.File]::ReadAllText($nativeLog)+[Environment]::NewLine+[IO.File]::ReadAllText($viewerLog)),(New-Object Text.UTF8Encoding($false)))
-# Only sign the two first-party EXEs. Never re-sign third-party dependencies.
-foreach ($exe in @($native,$viewer)) {
+# Only sign the single first-party EXE. Never re-sign third-party dependencies.
+foreach ($exe in @($viewer)) {
     if ((Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'NotSigned') { throw "Unexpected pre-existing signature: $exe" }
 }
-[void](Invoke-HairSystemNativeProcess -FilePath $signtool -Arguments ($signArgs+@($native,$viewer)) -WorkingDirectory $Repo -EvidenceRoot $processRoot -Label 'Authorized publisher signing' -TimeoutSeconds 900)
+[void](Invoke-HairSystemNativeProcess -FilePath $signtool -Arguments ($signArgs+@($viewer)) -WorkingDirectory $Repo -EvidenceRoot $processRoot -Label 'Authorized publisher signing' -TimeoutSeconds 900)
 $observedSigners=@()
-foreach ($exe in @($native,$viewer)) {
+foreach ($exe in @($viewer)) {
     [void](Invoke-HairSystemNativeProcess -FilePath $signtool -Arguments @('verify','/pa','/v',$exe) -WorkingDirectory $Repo -EvidenceRoot $processRoot -Label ('Verify '+[IO.Path]::GetFileName($exe)) -TimeoutSeconds 120)
     $sig=Get-AuthenticodeSignature -LiteralPath $exe
     if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate -or $null -eq $sig.TimeStamperCertificate -or $sig.SignerCertificate.Subject -eq $sig.SignerCertificate.Issuer) { throw "Invalid release publisher signature or timestamp: $exe" }
     $observedSigners+=([string]$sig.SignerCertificate.Thumbprint).ToUpperInvariant()
 }
-if ($observedSigners[0] -cne $observedSigners[1]) { throw 'The current formal contract requires both EXEs to have the same signer certificate. Ask the release provider for a compatible signing batch; no manifest is issued.' }
 $signer=$observedSigners[0]
 if ($SigningMode -eq 'CertificateStore' -and $signer -ine $SigningThumbprint) { throw 'Unexpected release signing certificate.' }
 Assert-ReleaseSource
 $manifestPath=Join-Path $EvidenceDirectory 'approved_artifacts.json'
 $inventory=@(Get-ReleaseInventory -Root $Repo | Sort-Object path)
 $manifest=[ordered]@{
-    schema='hairsystem-approved-artifacts-v1'
+    schema='hairsystem-approved-artifacts-v2'
+    executableTopology='single-image-v1'
     commit=$ExpectedCommit.ToLowerInvariant()
     sourceTreeSha=$tree.ToLowerInvariant()
     formalRevision='70.32'

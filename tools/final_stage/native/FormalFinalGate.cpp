@@ -69,6 +69,12 @@ int formalFinalGate(const fs::path& input,const std::string& revision){
         for(auto& s:field(m,"completedStages").array)stages.erase(s.scalar);
         add(stages.empty(),"E_STAGES_MISSING");add(hex(str(m,"formalCommit"),40),"E_COMMIT_INVALID");add(eq(m,"branch","main"),"E_BRANCH");if(!old)add(eq(m,"formalRevision",revision.c_str()),"E_REVISION");
         add(yes(m,"sameBinary")&&yes(m,"sameCommit"),"E_COMPARISON_IDENTITY");
+        const bool singleImage=eq(m,"executableTopology","single-image-v1");
+        if(m.object.count("executableTopology")) {
+            add(singleImage,"E_EXECUTABLE_TOPOLOGY");
+            add(hex(str(m,"nativeFormalToolSha256"),64)&&lower(str(m,"nativeFormalToolSha256"))==lower(str(m,"viewerSha256")),"E_SINGLE_IMAGE_ROLE_HASH");
+        }
+        result.object["executableTopology"]=Json::string(singleImage?"single-image-v1":"historical-split-or-unrecorded");
         add(eq(m,"seedAlgorithm","sha256-scenario-physical-input-v2"),"E_SEED_ALGORITHM");add(dumpJson(field(m,"seeds"))=="[1]","E_REDUCED_DESIGN_SEEDS");add(number(m,"repetitions",1),"E_REDUCED_DESIGN_REPETITIONS");add(eq(m,"samplingPolicy",sampling),"E_REDUCED_DESIGN_POLICY");
         add(dumpJson(field(m,"comparisonLabels"))==R"({"B0":"PRE-NOVELTY BASELINE","P":"POST-NOVELTY SG-APT"})","E_METHOD_LABELS");
         auto viewer=fs::path(wide(str(m,"viewerPath")));add(!viewer.empty()&&fs::is_regular_file(viewer),"E_VIEWER_MISSING");
@@ -82,6 +88,7 @@ int formalFinalGate(const fs::path& input,const std::string& revision){
                 add(eq(j,"artifactMode","LocalResearch")&&field(j,"hashRecordedAfterSigning").kind==Json::Kind::Bool&&!yes(j,"hashRecordedAfterSigning")&&yes(j,"hashRecordedAfterExecutionProbe"),"E_LOCAL_RESEARCH_EVIDENCE");
             }else add(yes(j,"hashRecordedAfterSigning"),"E_VIEWER_HASH_BEFORE_SIGNING");
             add(hex(str(j,"viewerSha256"),64)&&lower(str(j,"viewerSha256"))==lower(str(m,"viewerSha256")),"E_SIGNING_VIEWER_HASH");
+            if(singleImage) add(eq(j,"executableTopology","single-image-v1")&&lower(str(j,"nativeFormalToolSha256"))==lower(str(m,"viewerSha256")),"E_SINGLE_IMAGE_SIGNING_HASH");
             if(localResearch)add(eq(j,"signerThumbprint","")&&eq(m,"viewerSignatureThumbprint",""),"E_LOCAL_RESEARCH_SIGNER");
             else add(hex(str(j,"signerThumbprint"),40)&&lower(str(j,"signerThumbprint"))==lower(str(m,"viewerSignatureThumbprint")),"E_SIGNING_THUMBPRINT");
             add(sha256File(sign)==lower(str(m,"signingEvidenceSha256")),"E_SIGNING_EVIDENCE_HASH");

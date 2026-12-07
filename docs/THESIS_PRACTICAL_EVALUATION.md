@@ -54,7 +54,7 @@ Runner 内に T00-T07 の数値を重複して持たせない。
 
 ### 追加した正式指標
 
-- `Edit Commit-to-First-Present Latency`: Sparse editをGPU状態へCommitした時刻から、同じ編集を含む最初の成功 `Present()` が返るまでのQPC実測値。物理ディスプレイのinput-to-photon値とは呼ばない。
+- `Edit Commit-to-First-Present Latency`: Sparse editをGPU状態へCommitした時刻から、次に観測された S_OK の `Present()` が返るまでのQPC実測値。物理ディスプレイのinput-to-photon値とは呼ばない。
 - `followerReconstructionGpuMilliseconds`: D3D11 timestamp queryでFollower再構築passを測定し、`sourceFrameIndex` が一致する `PerformanceSample` に遅延書き戻しする。
 - `renderPreparationGpuMilliseconds`: 同様にRender Preparation passをtimestamp queryで測定し、元フレームへ遅延書き戻しする。
 
@@ -73,7 +73,7 @@ Formal Performanceでは既存どおり `DebugColorMode::Natural` に固定し�
 を生成する。
 
 既存の正式 Runner が生成する Frame / Novelty01 telemetry と
-`HairSystemExperiment.exe --practical-report` で結合する。
+`HairSystem.exe --practical-report` で結合する。
 
 ## 実験時の原則
 
@@ -82,3 +82,15 @@ Formal Performanceでは既存どおり `DebugColorMode::Natural` に固定し�
 - B0 / P は同一 Asset / Scenario / Seed
 - 未取得値は 0 とみなさない
 - Fallback は速度低下ではなく安全動作として別評価する
+
+## 単一EXEの実測経路
+
+完了した single-image-v1 の正式セッションを -FormalSession で指定し、
+Run-ThesisPracticalEvaluation.ps1 の -Profile performance を実行する。
+既定の T01-T07 / seeds 1,2 / repetitions 3 / B0,P は84件。
+T00 は編集のない別の対照条件であり、この編集エピソード集計には含めない。
+出力は正式セッション外に置き、90件に加算しない。
+凍結入力、正式バイナリ、実行プロセスとWindow Guard、実測CSVを検証する。
+同じ case/seed/repetition の B0/P で物理編集ハッシュ列が一致し、
+編集と成功 Present の観測が揃った場合だけ実測取得を完了扱いとする。
+GPU 実機での検証前は、結果取得の成功を保証しない。

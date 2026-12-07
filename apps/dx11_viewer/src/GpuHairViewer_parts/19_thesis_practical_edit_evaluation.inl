@@ -390,7 +390,7 @@ namespace
     void GpuHairViewer::MarkThesisPracticalFirstPresent(HRESULT presentResult)
     {
         if (!ThesisEnabled(L"HAIRGPU_THESIS_EDIT_EVAL") ||
-            FAILED(presentResult) ||
+            presentResult != S_OK ||
             m_qpcFrequency.QuadPart <= 0)
         {
             return;

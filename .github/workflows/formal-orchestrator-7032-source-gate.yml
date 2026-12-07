@@ -30,7 +30,7 @@ jobs:
       - name: Build native regression fixture
         shell: powershell
         run: |
-          & msbuild.exe HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
+          & msbuild.exe HairSystem.vcxproj /m /t:Rebuild /p:Configuration=Release /p:Platform=x64 /p:HairGpuFormalBuild=true /p:HairGpuStep0ProfileEnabled=false /p:HairGpuFormalSelfTest=false /p:BuildProjectReferences=false
           if ($LASTEXITCODE -ne 0) { throw "Native build failed" }
       - name: 70.32 orchestrator contract tests (PowerShell and C++)
         shell: powershell

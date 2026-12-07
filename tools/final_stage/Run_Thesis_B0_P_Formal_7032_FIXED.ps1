@@ -290,8 +290,8 @@ function Assert-FormalHost {
         throw "At least 20 GiB free space is required on C:."
     }
 
-    if (@(Get-Process -Name HairSystem,HairSystemExperiment -ErrorAction SilentlyContinue).Count -gt 0) {
-        throw "Close HairSystem and HairSystemExperiment before starting a formal or preparation session."
+    if (@(Get-Process -Name HairSystem -ErrorAction SilentlyContinue).Count -gt 0) {
+        throw "Close HairSystem before starting a formal or preparation session."
     }
 
     Write-Host "Power scheme: $powerGuid" -ForegroundColor Green
@@ -356,7 +356,7 @@ function Invoke-FormalStage {
     if ($ResumeInterruptedStage) {
         $existing = Read-JsonFile -Path (Join-Path $SessionDirectory 'formal_session.json')
         if (@($existing.completedStages) -contains $Stage) {
-            $native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+            $native = Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
             & $native --verify-completed-native-stage $Repo $SessionDirectory $Stage
             if ($LASTEXITCODE -ne 0) { throw "Completed stage failed revalidation: $Stage" }
             Write-Host "STAGE REVALIDATED: $Stage" -ForegroundColor Green
@@ -478,6 +478,7 @@ function Assert-FinalEvidence {
 
     $gatePath = Join-Path $SessionDirectory "integrity\final_gate.json"
     $gate = Read-JsonFile -Path $gatePath
+    if ([string]$gate.executableTopology -ne "single-image-v1") { throw "FinalGate single-image identity missing." }
     if ([string]$gate.status -ne "PASS") {
         throw "FinalGate did not PASS. Observed=$($gate.status)"
     }
@@ -492,6 +493,7 @@ function Assert-FinalEvidence {
     if ([string]$session.formalRevision -ne $FormalRevision) {
         throw "Session formalRevision mismatch. Observed=$($session.formalRevision)"
     }
+    if ([string]$session.executableTopology -ne "single-image-v1" -or $session.viewerSha256 -ine $session.nativeFormalToolSha256) { throw "Final session single-image role mismatch." }
     if ([string]$session.status -ne "FORMAL_COMPLETE_VALID") {
         throw "Session did not reach FORMAL_COMPLETE_VALID. Observed=$($session.status)"
     }
@@ -570,6 +572,7 @@ function Assert-PreparedReadiness {
     param([switch]$QualificationBoundaryOnly)
     $sessionPath = Join-Path $SessionDirectory "formal_session.json"
     $session = Read-JsonFile -Path $sessionPath
+    if (-not $session.PSObject.Properties['executableTopology'] -or $session.executableTopology -cne 'single-image-v1' -or $session.viewerSha256 -ine $session.nativeFormalToolSha256) { throw 'Single-image session identity required; start a new session.' }
     $recordedMode=if ($session.PSObject.Properties['artifactMode']) { [string]$session.artifactMode } else { 'LocalBuild' }
     if ($recordedMode -cne $ArtifactMode) { throw 'Cannot change artifact mode for a prepared session.' }
     if ($session.PSObject.Properties['artifactMode'] -and $session.artifactMode -eq 'ApprovedArtifact') {
@@ -598,7 +601,7 @@ function Assert-PreparedReadiness {
     $guardCount = @(Get-ChildItem -LiteralPath $qualificationRoot -Recurse -File -Filter $GuardEvidenceName).Count
     if ($guardCount -notin @(32,34,36)) { throw "Qualification guard count mismatch: $guardCount" }
     Assert-WindowGuardCount -ExpectedCount $guardCount -Root $qualificationRoot
-    $native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+    $native = Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
     if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -ine [string]$session.nativeFormalToolSha256) { throw 'Pinned native executable changed.' }
     Invoke-NativeChecked -FilePath $native -Arguments @('--verify-native-qualification',$Repo,$SessionDirectory,$qualificationRoot) -Label 'Native qualification evidence verification' -TimeoutSeconds 900
     if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -ine [string]$session.nativeFormalToolSha256) { throw 'Pinned native executable changed during qualification verification.' }
@@ -756,6 +759,7 @@ try {
 } catch { throw "Cannot acquire exclusive formal session lock: $SessionId. $($_.Exception.Message)" }
 if ($ScreeningFollowup) {
     $existing=Read-JsonFile -Path (Join-Path $SessionDirectory 'formal_session.json')
+    if (-not $existing.PSObject.Properties['executableTopology'] -or $existing.executableTopology -cne 'single-image-v1' -or $existing.viewerSha256 -ine $existing.nativeFormalToolSha256) { throw 'Single-image session identity required.' }
     if ($existing.formalCommit -cne $ExpectedCommit -or $existing.formalRevision -cne $FormalRevision -or $existing.artifactMode -cne $ArtifactMode -or $existing.status -cne 'ASSET_FROZEN' -or (@($existing.completedStages) -join ',') -cne 'Prepare,Asset') { throw 'Screening requires the original frozen session before formal measurements.' }
     Assert-WindowGuardCount -ExpectedCount 0
     Assert-IdleMeasurementHost -Label 'screening-followup'
@@ -771,6 +775,7 @@ if ($FinalizePreparation) {
 }
 if ($RetryQualification) {
     $existing = Read-JsonFile -Path (Join-Path $SessionDirectory "formal_session.json")
+    if (-not $existing.PSObject.Properties['executableTopology'] -or $existing.executableTopology -cne 'single-image-v1' -or $existing.viewerSha256 -ine $existing.nativeFormalToolSha256) { throw 'Single-image session identity required; start a new session.' }
     if ([string]$existing.formalCommit -cne $ExpectedCommit -or [string]$existing.formalRevision -ne $FormalRevision -or [string]$existing.status -ne "ASSET_FROZEN" -or (@($existing.completedStages) -join ',') -ne 'Prepare,Asset') { throw "Retry requires an intact frozen session with no formal measurement." }
     Assert-WindowGuardCount -ExpectedCount 0
     $qualificationRoot = Join-Path (Join-Path $OutputRoot 'qualification') $SessionId
@@ -802,7 +807,7 @@ elseif ($ResumePostprocessing) {
     Assert-PreparedReadiness
     Assert-WindowGuardCount -ExpectedCount 90
     . (Join-Path $Repo 'tools\final_stage\FormalRecovery.ps1')
-    $native=Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+    $native=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
     foreach($stage in @('Pilot','Quality','Performance','Determinism','Soak')){
         & $native --verify-completed-native-stage $Repo $SessionDirectory $stage
         if($LASTEXITCODE -ne 0){throw "Measurement stage failed revalidation: $stage"}
@@ -811,7 +816,7 @@ elseif ($ResumePostprocessing) {
 }
 elseif ($ResumeInterruptedStage) {
     Assert-PreparedReadiness
-    $native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+    $native = Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
     . (Join-Path $Repo 'tools\final_stage\FormalRecovery.ps1')
     $state = Read-JsonFile -Path (Join-Path $SessionDirectory 'formal_session.json')
     $next = Get-InterruptedFormalStage -Completed @($state.completedStages)

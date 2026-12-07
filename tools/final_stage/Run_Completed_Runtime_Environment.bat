@@ -9,7 +9,7 @@ if "%~1"=="" (
 set "ROOT=%~dp0..\.."
 for %%I in ("%ROOT%") do set "ROOT=%%~fI"
 set "CONFIG=%~f1"
-set "NATIVE=%ROOT%\bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+set "NATIVE=%ROOT%\bin\Release\HairSystem\HairSystem.exe"
 set "MODE=%~2"
 if "%MODE%"=="" set "MODE=proposal-smoke"
 set "OUTPUT=%~3"

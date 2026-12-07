@@ -9,7 +9,7 @@ param(
     [switch]$IncludePowershellScripts,
     [switch]$WhatIf,
     [switch]$SignOnly,
-    [ValidateSet('HairSystem.exe','HairSystemExperiment.exe')][string]$FirstPartyExecutable,
+    [ValidateSet('HairSystem.exe')][string]$FirstPartyExecutable,
     [string]$EvidenceRoot = (Join-Path $env:TEMP 'HairSystemSigning')
 )
 
@@ -336,7 +336,7 @@ foreach ($file in $files) {
         $null -ne $existing.SignerCertificate -and
         $existing.SignerCertificate.Thumbprint
     ) {
-        if ($file.Name -in @('HairSystem.exe','HairSystemExperiment.exe') -and $existing.SignerCertificate.Thumbprint -ine $cert.Thumbprint) {
+        if ($file.Name -in @('HairSystem.exe') -and $existing.SignerCertificate.Thumbprint -ine $cert.Thumbprint) {
             throw "Existing valid application signature differs from selected signer. Use a fresh build with the authorized certificate: $($file.FullName)"
         }
         Write-Host "Preserving existing valid signature: $($file.FullName)" -ForegroundColor DarkCyan
@@ -424,7 +424,7 @@ if (-not $WhatIf) {
             -RetryDelaySeconds 5 `
             -AttemptTimeoutSeconds 30
     }
-    foreach ($experiment in @($files | Where-Object { $_.Name -ieq 'HairSystemExperiment.exe' })) {
+    foreach ($experiment in @($files | Where-Object { $_.Name -ieq 'HairSystem.exe' })) {
         $signingPhase = 'POST_SIGN_NATIVE_EXECUTION_PROBE'
         [void](Assert-SignatureValid -Path $experiment.FullName -ExpectedThumbprint $cert.Thumbprint)
         $hash = (Get-FileHash -LiteralPath $experiment.FullName -Algorithm SHA256).Hash

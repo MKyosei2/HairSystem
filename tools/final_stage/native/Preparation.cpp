@@ -188,7 +188,7 @@ void freezeDevelopmentAsset(const PrepareSpec& p,const fs::path& session,const f
     manifest.object["assetInternalValidation"]=Json::string("PASS");
     manifest.object["topologyInternalValidation"]=Json::string("PASS");
     manifest.object["roundTripValidation"]=Json::string("PASS");
-    manifest.object["freezeTool"]=Json::string("HairSystemExperiment.exe");
+    manifest.object["freezeTool"]=Json::string("HairSystem.exe");
     manifest.object["freezeToolVersion"]=Json::string("cpp-development-v1");
     manifest.object["evidenceGate"].object["requireMainBranchAtFreeze"]=Json::boolean(true);
     writeNewJson(stage/L"development_asset_manifest.json",manifest);
@@ -263,7 +263,7 @@ Json buildFormalManifest(Json model,const fs::path& root,const std::string& comm
         model=Json::record({{"assetName",Json::string("Novelty01 canonical 100k frozen asset")},{"generation",Json::record({{"displayStrandCount",defaults("display_strand_count",100000)},{"primaryGuideStrandCount",defaults("guide_strand_count",4000)},{"followersPerGuide",defaults("followers_per_guide",24)},{"particlesPerGuide",defaults("particles_per_guide",128)},{"solverIterations",defaults("solver_iterations",6)},{"groupsPerBlock",groups}})}});
     }
     validateGeneration(field(model,"generation"));auto a=entries(root);auto& m=model.object;
-    const std::map<std::string,std::string> strings={{"manifestVersion",formalManifestVersion},{"freezeStatus","FROZEN"},{"generationMode",manual?"manual-canonical-input":"viewer-canonical-export"},{"generatorSettingsSchemaVersion","novelty01-generator-settings-v1"},{"frozenAtUtc",utcNow()},{"frozenBy",op},{"assetSourceCommitSha",commit},{"sourceCommitSha",commit},{"sourceBranch",formalBranch},{"sourceRefType","branch"},{"sourceCommitPolicy","exact-runtime-head-recorded"},{"assetInternalValidation","PASS"},{"topologyInternalValidation","PASS"},{"roundTripValidation","PASS"},{"freezeTool","HairSystemExperiment.exe"},{"freezeToolVersion","5.0-native-main-formal-100k"}};
+    const std::map<std::string,std::string> strings={{"manifestVersion",formalManifestVersion},{"freezeStatus","FROZEN"},{"generationMode",manual?"manual-canonical-input":"viewer-canonical-export"},{"generatorSettingsSchemaVersion","novelty01-generator-settings-v1"},{"frozenAtUtc",utcNow()},{"frozenBy",op},{"assetSourceCommitSha",commit},{"sourceCommitSha",commit},{"sourceBranch",formalBranch},{"sourceRefType","branch"},{"sourceCommitPolicy","exact-runtime-head-recorded"},{"assetInternalValidation","PASS"},{"topologyInternalValidation","PASS"},{"roundTripValidation","PASS"},{"freezeTool","HairSystem.exe"},{"freezeToolVersion","5.0-native-main-formal-100k"}};
     for(auto& kv:strings)m[kv.first]=Json::string(kv.second);
     m["assetFormatVersion"]=Json::number(1);m["topologyFormatVersion"]=Json::number(1);m["minimumCompatibleRuntimeVersion"]=Json::number(5);m["bundleFiles"]=a;m["bundleSha256"]=Json::string(sha256Bytes(dumpJson(a)));
     for(auto& kv:formalMembers){m[kv.first+"Path"]=Json::string(kv.second);m[kv.first+"Sha256"]=Json::string(sha256File(root/wide(kv.second)));}
@@ -377,15 +377,10 @@ void prepareDevelopment(const PrepareSpec& raw){
     writeNewJson(session/L"preparation_started.json",state);
     try{
         hostAdmission(p,session);
-        execute(p.msbuild,p.repo,session/L"viewer_build",{(p.repo/L"HairSystem.vcxproj").wstring(),L"/m",L"/t:Rebuild",L"/p:Configuration=Release",L"/p:Platform=x64",L"/p:HairGpuFormalBuild=true",L"/p:HairGpuFormalSelfTest=false",L"/p:HairGpuStep0ProfileEnabled=false"},1800000);
+        // The launcher built and signed this image before entering it.
+        // Never rebuild or sign the executable that is currently executing.
         auto viewer=p.repo/L"bin"/L"Release"/L"HairSystem"/L"HairSystem.exe";
-        need(fs::is_regular_file(viewer),"Release Viewer not produced");
-        // The existing signing implementation is retained. No policy bypass,
-        // trust store modification, or timestamp service request is performed here.
-        auto sign=p.repo/L"tools"/L"signing"/L"Sign-HairSystemBuild.ps1";
-        execute(p.powershell,p.repo,session/L"viewer_sign",{L"-NoProfile",L"-NonInteractive",L"-File",sign.wstring(),
-            L"-BuildRoot",viewer.parent_path().wstring(),L"-Thumbprint",p.signingThumbprint,L"-StoreScope",L"CurrentUser",
-            L"-EvidenceRoot",(session/L"signing_evidence").wstring()},900000);
+        need(fs::is_regular_file(viewer),"Prepared single image missing");
         const auto signature=verifyViewerSignature(viewer,utf8(p.signingThumbprint));
         writeNewJson(session/L"viewer_signature.json",signature);
         auto viewerHash=sha256File(viewer);

@@ -26,9 +26,9 @@ if not exist "%ROOT%\HairSystem.sln" (
     echo [ERROR] HairSystem.sln was not found: %ROOT%\HairSystem.sln
     exit /b 12
 )
-"!MSBUILD_EXE!" "%ROOT%\HairSystemExperiment.vcxproj" /m /p:Configuration=Release /p:Platform=x64
+"!MSBUILD_EXE!" "%ROOT%\HairSystem.vcxproj" /m /p:Configuration=Release /p:Platform=x64
 if errorlevel 1 exit /b 13
-set "NATIVE=%ROOT%\bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+set "NATIVE=%ROOT%\bin\Release\HairSystem\HairSystem.exe"
 "!NATIVE!" --self-test
 if errorlevel 1 exit /b 13
 for /f %%T in ('powershell.exe -NoProfile -NonInteractive -Command "Get-Date -Format yyyyMMdd_HHmmss_fff"') do set "SESSION_ID=%%T"

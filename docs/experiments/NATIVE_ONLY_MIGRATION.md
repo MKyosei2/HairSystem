@@ -1,5 +1,7 @@
 # Native-only experiment migration
 
+Current main builds one HairSystem.exe containing the C++ GUI and experiment commands. The separate experiment project is retired. Formal source/build/signer evidence is pinned to the same executable hash for both roles. The separate T01-T07 practical acquisition uses the frozen completed formal session; its evidence does not count toward the 90-run contract. Legacy custom-control, exploratory and ablation plans still require their own real acquisition validation.
+
 The active thesis design is the paired B0/P revision 70.32 design: 10 pilot + 36 quality + 36 performance + 4 determinism + 4 soak = 90 counted runs, 45 per method. Qualification is outside counted evidence. The workload, GPU admission, signed binaries, window guard, failure policy and evidence identity checks remain mandatory.
 
 ## Run paths
@@ -10,7 +12,7 @@ The active thesis design is the paired B0/P revision 70.32 design: 10 pilot + 36
 
 ## Compatibility and limits
 
-The historical multi-method suite, 650 combinations, practical custom-control cases and exploratory/ablation diagnostic measurement modes are **not equivalent to the current signed B0/P acquisition path**. Their planning and/or existing-evidence analysis remains available. New acquisition for these legacy modes is not qualified and returns a nonzero status rather than generating misleading measurement evidence. In particular `Invoke-NativeSuitePlan.ps1` writes explicitly nonformal plan records. Legacy reports and workbook exports consume existing data, not synthetic observations. Historical documents and commit history may still mention the retired implementation.
+The historical multi-method suite, 650 combinations and exploratory/ablation diagnostic measurement modes are **not equivalent to the current signed B0/P acquisition path**. Their planning and/or existing-evidence analysis remains available. New acquisition for these legacy modes is not qualified and returns a nonzero status rather than generating misleading measurement evidence. In particular `Invoke-NativeSuitePlan.ps1` writes explicitly nonformal plan records. Legacy reports and workbook exports consume existing data, not synthetic observations. Historical documents and commit history may still mention the retired implementation.
 
 The source inventory reaching zero retired scripts is not evidence of a real GPU test or of compatibility of every retired experiment. The native 90-run acquisition requires validation on the target Windows/RTX 4070 Ti SUPER host before thesis evidence can be certified. Do not use development results or plan-only artifacts as formal evidence.
 

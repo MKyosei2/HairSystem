@@ -3,7 +3,7 @@
 function Assert-ApprovedArtifactMetadata {
     param($Manifest,[string]$Commit,[string]$Tree,[string]$Revision,[string]$Signer)
     if ($Commit -notmatch '^[0-9a-fA-F]{40}$' -or $Tree -notmatch '^[0-9a-fA-F]{40}$' -or $Signer -notmatch '^[0-9a-fA-F]{40}$') { throw 'Explicit commit/tree/signer required.' }
-    if ($Manifest.schema -cne 'hairsystem-approved-artifacts-v1' -or $Manifest.commit -ine $Commit -or $Manifest.sourceTreeSha -ine $Tree -or $Manifest.formalRevision -cne $Revision -or $Manifest.configuration -cne 'Release' -or $Manifest.platform -cne 'x64' -or $Manifest.signerThumbprint -ine $Signer -or $Manifest.formalBuild -isnot [bool] -or -not $Manifest.formalBuild -or $Manifest.step0ProfileEnabled -isnot [bool] -or $Manifest.step0ProfileEnabled) { throw 'Approved artifact metadata mismatch.' }
+    if ($Manifest.schema -cne 'hairsystem-approved-artifacts-v2' -or $Manifest.executableTopology -cne 'single-image-v1' -or $Manifest.commit -ine $Commit -or $Manifest.sourceTreeSha -ine $Tree -or $Manifest.formalRevision -cne $Revision -or $Manifest.configuration -cne 'Release' -or $Manifest.platform -cne 'x64' -or $Manifest.signerThumbprint -ine $Signer -or $Manifest.formalBuild -isnot [bool] -or -not $Manifest.formalBuild -or $Manifest.step0ProfileEnabled -isnot [bool] -or $Manifest.step0ProfileEnabled) { throw 'Approved artifact metadata mismatch.' }
     if ([string]$Manifest.buildLogSha256 -notmatch '^[0-9a-fA-F]{64}$' -or [string]::IsNullOrWhiteSpace([string]$Manifest.approvalReference)) { throw 'Approved build log hash and authorization reference required.' }
 }
 function Get-FormalApprovedArtifacts {
@@ -22,17 +22,16 @@ function Get-FormalApprovedArtifacts {
     if (-not $BuildLogPath) { $BuildLogPath=Join-Path (Split-Path -Parent $manifestFile) 'formal_release_build.log' }
     if ((Get-FileHash -LiteralPath $BuildLogPath -Algorithm SHA256 -ErrorAction Stop).Hash -ine $manifest.buildLogSha256) { throw 'Approved build log hash mismatch.' }
     $viewerRel='bin/Release/HairSystem/HairSystem.exe'
-    $nativeRel='bin/Release/HairSystemExperiment/HairSystemExperiment.exe'
     $expected=@{}
     foreach ($entry in @($manifest.files)) {
         $relative=[string]$entry.path
-        if ($relative -notmatch '^bin/Release/(HairSystem|HairSystemExperiment)/[A-Za-z0-9_. /-]+$' -or $relative -match '(^|/)\.{1,2}(/|$)|//|[. ](/|$)' -or $relative -notmatch '\.(exe|dll|cso|hlsl)$' -or [string]$entry.sha256 -notmatch '^[0-9a-fA-F]{64}$' -or $expected.ContainsKey($relative)) { throw "Invalid or duplicate approved runtime path: $relative" }
+        if ($relative -notmatch '^bin/Release/HairSystem/[A-Za-z0-9_. /-]+$' -or $relative -match '(^|/)\.{1,2}(/|$)|//|[. ](/|$)' -or $relative -notmatch '\.(exe|dll|cso|hlsl)$' -or [string]$entry.sha256 -notmatch '^[0-9a-fA-F]{64}$' -or $expected.ContainsKey($relative)) { throw "Invalid or duplicate approved runtime path: $relative" }
         $expected[$relative]=([string]$entry.sha256).ToLowerInvariant()
     }
-    if (-not $expected.ContainsKey($viewerRel) -or -not $expected.ContainsKey($nativeRel)) { throw 'Approved manifest must pin both EXEs.' }
+    if (-not $expected.ContainsKey($viewerRel) -or @($expected.Keys | Where-Object { $_ -match '\.exe$' }).Count -ne 1) { throw 'Approved manifest must pin exactly one HairSystem.exe.' }
     $root=[IO.Path]::GetFullPath($Repo).TrimEnd('\')
     $actualFiles=@{}
-    foreach ($folder in @('bin\Release\HairSystem','bin\Release\HairSystemExperiment')) {
+    foreach ($folder in @('bin\Release\HairSystem')) {
         $directory=Join-Path $root $folder
         $cursor=Get-Item -LiteralPath $directory -Force -ErrorAction Stop
         while ($null -ne $cursor) {
@@ -55,11 +54,11 @@ function Get-FormalApprovedArtifacts {
         }
     }
     if ($actualFiles.Count -ne $expected.Count) { throw 'Approved runtime inventory incomplete.' }
-    foreach ($relative in @($viewerRel,$nativeRel)) {
+    foreach ($relative in @($viewerRel)) {
         $signature=Get-AuthenticodeSignature -LiteralPath (Join-Path $root $relative)
         if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine $Signer) { throw "Approved signer mismatch or invalid signature: $relative" }
         if ((Get-FileHash -LiteralPath (Join-Path $root $relative) -Algorithm SHA256).Hash -ine $expected[$relative]) { throw "Approved executable changed during signature verification: $relative" }
     }
     if ((Get-FileHash -LiteralPath $manifestFile -Algorithm SHA256).Hash -ine $actual -or (Get-FileHash -LiteralPath $BuildLogPath -Algorithm SHA256).Hash -ine $manifest.buildLogSha256) { throw 'Approved provenance changed during verification.' }
-    return [pscustomobject]@{manifest=$manifest;manifestSha256=$actual;manifestBytes=$bytes;buildLogPath=$BuildLogPath;viewerSha256=$expected[$viewerRel];nativeSha256=$expected[$nativeRel];signerThumbprint=$Signer.ToUpperInvariant()}
+    return [pscustomobject]@{manifest=$manifest;manifestSha256=$actual;manifestBytes=$bytes;buildLogPath=$BuildLogPath;viewerSha256=$expected[$viewerRel];nativeSha256=$expected[$viewerRel];signerThumbprint=$Signer.ToUpperInvariant()}
 }

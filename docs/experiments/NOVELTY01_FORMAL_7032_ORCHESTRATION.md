@@ -1,5 +1,7 @@
 # Formal orchestration 70.32
 
+Current main requires the single-image-v1 topology. Prepare builds/signs once or verifies a v2 approved artifact. Asset reuses the identical image without rebuilding. Old split-image sessions cannot be resumed. Windows policy admission and qualification remain required. An ordinary invocation without -PrepareOnly performs the entire 90-run sequence and archive.
+
 The supported public formal entry point is
 `tools/final_stage/Run_Thesis_B0_P_Formal_7032_FIXED.ps1`.
 The former 7032_All runner has been removed. Its implementation remains in

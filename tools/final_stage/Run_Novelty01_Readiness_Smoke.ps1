@@ -15,15 +15,14 @@ function Checked([string]$Exe,[string[]]$Argv) {
 }
 if (Get-Process HairSystem -ErrorAction SilentlyContinue) { throw 'Close existing HairSystem processes before readiness.' }
 $Output = Join-Path $Repo ('out\novelty01_readiness_smoke_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
-$native = Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+$native = Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
 $Viewer = Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
 Push-Location -LiteralPath $Repo
 try {
-    Checked $ms @((Join-Path $Repo 'HairSystemExperiment.vcxproj'),'/m','/t:Rebuild','/p:Configuration=Release','/p:Platform=x64')
+    Checked $ms @((Join-Path $Repo 'HairSystem.vcxproj'),'/m','/t:Rebuild','/p:Configuration=Release','/p:Platform=x64','/p:HairGpuStep0ProfileEnabled=false','/p:HairGpuFormalBuild=true')
     Checked $native @('--self-test')
     Checked $native @('--source-contract-tests',$Repo)
     Checked $native @('--preflight',$Repo,'-','required','clean')
-    Checked $ms @((Join-Path $Repo 'HairSystem.sln'),'/m','/t:Rebuild','/p:Configuration=Release','/p:Platform=x64','/p:HairGpuStep0ProfileEnabled=false','/p:HairGpuFormalBuild=true')
     foreach ($mode in @('--native-self-test','--shader-self-test')) {
         $p = Start-Process -FilePath $Viewer -ArgumentList $mode -WorkingDirectory (Split-Path $Viewer) -PassThru
         if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; throw "Viewer self-test timeout: $mode" }

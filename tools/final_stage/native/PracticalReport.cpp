@@ -63,7 +63,7 @@ Rows visual(const fs::path& root){
         auto n=utf8(p.filename().wstring());std::string method;
         if(n.find("_B0_")!=std::string::npos)method="B0";else if(n.find("_P_")!=std::string::npos)method="P";else continue;
         auto k="_"+method+"_";for(std::size_t i=0;(i=n.find(k,i))!=std::string::npos;){n.replace(i,k.size(),"_METHOD_");i+=8;}
-        need(pairs[utf8(p.parent_path().wstring())+"::"+n].emplace(method,p).second,"Duplicate visual partner");
+        need(pairs[utf8(p.parent_path().parent_path().wstring())+"::"+n].emplace(method,p).second,"Duplicate visual partner");
     }
     Rows r;for(auto& kv:pairs){if(!kv.second.count("B0")||!kv.second.count("P"))continue;auto a=kv.second.at("B0"),b=kv.second.at("P");auto j=Json::record({{"a",path(a)},{"b",path(b)},{"pairKey",Json::string(kv.first)},{"comparable",Json::boolean(false)}});
         try{Bmp x(a),y(b);if(x.width!=y.width||x.height!=y.height)j.object["reason"]=Json::string("dimension_mismatch");

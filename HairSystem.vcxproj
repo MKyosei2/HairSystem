@@ -41,11 +41,6 @@
     <TargetName>HairSystem</TargetName>
     <LocalDebuggerWorkingDirectory>$(OutDir)</LocalDebuggerWorkingDirectory>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(HairGpuIntegratedExperiment)' == 'true'">
-    <OutDir>$(MSBuildThisFileDirectory)bin\$(Configuration)\HairSystemIntegrated\</OutDir>
-    <IntDir>$(MSBuildThisFileDirectory)bin-int\$(Configuration)\HairSystemIntegrated\</IntDir>
-    <LocalDebuggerWorkingDirectory>$(OutDir)</LocalDebuggerWorkingDirectory>
-  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <LocalDebuggerWorkingDirectory>$(OutDir)</LocalDebuggerWorkingDirectory>
     <LocalDebuggerCommandArguments></LocalDebuggerCommandArguments>
@@ -64,7 +59,7 @@
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
     </ClCompile>
     <Link>
-      <SubSystem>Windows</SubSystem>
+      <SubSystem>Console</SubSystem>
       <EnableUAC>true</EnableUAC>
       <UACExecutionLevel>AsInvoker</UACExecutionLevel>
       <UACUIAccess>false</UACUIAccess>
@@ -90,7 +85,7 @@
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
     </ClCompile>
     <Link>
-      <SubSystem>Windows</SubSystem>
+      <SubSystem>Console</SubSystem>
       <EnableUAC>true</EnableUAC>
       <UACExecutionLevel>AsInvoker</UACExecutionLevel>
       <UACUIAccess>false</UACUIAccess>
@@ -102,7 +97,7 @@
       <AdditionalDependencies>d3d11.lib;dxgi.lib;d3dcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(HairGpuIntegratedExperiment)' == 'true'">
+  <ItemDefinitionGroup>
     <ClCompile>
       <PreprocessorDefinitions>HAIRGPU_EMBEDDED_EXPERIMENT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(ProjectDir)tools\final_stage\native;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -117,11 +112,15 @@
       <AdditionalDependencies>bcrypt.lib;ole32.lib;powrprof.lib;psapi.lib;pdh.lib;user32.lib;wintrust.lib;crypt32.lib;wevtapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
-  <Import Project="$(MSBuildThisFileDirectory)HairSystemExperimentSources.props" Condition="'$(HairGpuIntegratedExperiment)' == 'true'" />
-  <Target Name="HairGpuIntegratedExperimentDevelopmentOnly" BeforeTargets="PrepareForBuild" Condition="'$(HairGpuIntegratedExperiment)' == 'true'">
-    <Error Condition="'$(HairGpuFormalBuild)' == 'true'" Text="Integrated experiment host is not yet qualified for the 70.32 formal contract." />
-    <Error Condition="'$(HairGpuStep0ProfileEnabled)' == 'true'" Text="Disable Step0 profile for integrated host validation." />
-    <Error Condition="'$(HairGpuFormalSelfTest)' == 'true'" Text="Run explicit integrated host validation after build." />
+  <ItemDefinitionGroup Condition="'$(HairGpuFormalBuild)' == 'true'">
+    <ClCompile>
+      <PreprocessorDefinitions>HAIRGPU_FORMAL_SINGLE_IMAGE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <Import Project="$(MSBuildThisFileDirectory)HairSystemExperimentSources.props" />
+  <Target Name="HairGpuSingleImageBuildContract" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(HairGpuIntegratedExperiment)' == 'false'" Text="HairSystem now has one standard executable; the separate tool is retired." />
+    <Error Condition="'$(HairGpuFormalBuild)' == 'true' and ('$(Configuration)|$(Platform)' != 'Release|x64' or '$(HairGpuStep0ProfileEnabled)' == 'true')" Text="Formal build requires Release x64 with Step0 disabled." />
   </Target>
   <ItemGroup>
     <ClCompile Include="apps\dx11_viewer\src\AppMain.cpp" />
@@ -210,13 +209,6 @@
   <ItemGroup>
     <None Include="apps\hairgpu_cli\src\main.cpp" />
     <None Include="docs\PROJECT_ONE_PROJECT_NOTES.md" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(HairGpuIntegratedExperiment)' != 'true'">
-    <ProjectReference Include="HairSystemExperiment.vcxproj" Condition="'$(HairGpuReusePreparedExperiment)' != 'true'">
-      <Project>{8D72AE94-672C-4FC9-9A4A-F543B78038C9}</Project>
-      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
-      <LinkLibraryDependencies>false</LinkLibraryDependencies>
-    </ProjectReference>
   </ItemGroup>
   <Target Name="HairGpuFormalSelfTests" AfterTargets="Build" DependsOnTargets="HairGpuDeployViewerShaders" Condition="'$(HairGpuFormalSelfTest)' == 'true'">
     <Exec Command="&quot;$(TargetPath)&quot; --native-self-test" WorkingDirectory="$(TargetDir)" />

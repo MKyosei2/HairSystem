@@ -24,7 +24,7 @@ function Assert-Source {
 }
 Assert-Source
 $tree=GitText @('rev-parse','HEAD^{tree}')
-if(@(Get-Process -Name HairSystem,HairSystemExperiment -ErrorAction SilentlyContinue).Count){throw 'Close running HairSystem processes first.'}
+if(@(Get-Process -Name HairSystem -ErrorAction SilentlyContinue).Count){throw 'Close running HairSystem processes first.'}
 $root=[IO.Path]::GetFullPath((Join-Path $OutputRoot ((Get-Date -Format 'yyyyMMdd_HHmmss_fff')+'_'+[guid]::NewGuid().ToString('N').Substring(0,8))))
 if($root.StartsWith($Repo+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Use evidence outside the repository.'}
 [void][IO.Directory]::CreateDirectory($root)
@@ -36,7 +36,7 @@ try{
     $approved=Check-Release
     $result.viewerSha256=$approved.viewerSha256
     $result.nativeSha256=$approved.nativeSha256
-    $native=Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
+    $native=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
     $viewer=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
     [void](Invoke-HairSystemNativeProcess -FilePath $native -Arguments @('--self-test') -Label 'Approved native admission' -EvidenceRoot $root -WorkingDirectory (Split-Path -Parent $native) -TimeoutSeconds 300)
     $result.nativeProbe=$true
@@ -45,7 +45,7 @@ try{
     $result.viewerProbe=$true
     $null=Check-Release
     Assert-Source
-    $result.status='APPROVED_IMAGES_SELF_TESTS_PASSED'
+    $result.status='APPROVED_SINGLE_IMAGE_SELF_TESTS_PASSED'
 }catch{
     $result.error=$_.Exception.Message
     $result.status='ADMISSION_FAILED'

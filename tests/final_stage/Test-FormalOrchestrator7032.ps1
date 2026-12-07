@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).ProviderPath
 $tools = Join-Path $root 'tools\final_stage'
-if (-not $NativeExe) { $NativeExe = Join-Path $root 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe' }
+if (-not $NativeExe) { $NativeExe = Join-Path $root 'bin\Release\HairSystem\HairSystem.exe' }
 $NativeExe = (Resolve-Path -LiteralPath $NativeExe).ProviderPath
 function Read-Source([string]$p) { [IO.File]::ReadAllText($p,[Text.Encoding]::UTF8).Replace([string][char]13,'') }
 function Require([bool]$condition,[string]$message) { if (-not $condition) { throw $message } }
@@ -60,9 +60,9 @@ Has $fixed ('if ($FinalizePreparation) {'+[char]10+'    # Revalidate existing qu
 # Synthetic metadata only; real signature and OS checks remain mandatory.
 . (Join-Path $tools 'FormalApprovedArtifacts.ps1')
 $mockCommit='a'*40;$mockTree='b'*40;$mockSigner='c'*40
-$mock=[pscustomobject]@{schema='hairsystem-approved-artifacts-v1';commit=$mockCommit;sourceTreeSha=$mockTree;formalRevision='70.32';configuration='Release';platform='x64';signerThumbprint=$mockSigner;formalBuild=$true;step0ProfileEnabled=$false;buildLogSha256=('d'*64);approvalReference='SYNTHETIC_NOT_APPROVED'}
+$mock=[pscustomobject]@{schema='hairsystem-approved-artifacts-v2';executableTopology='single-image-v1';commit=$mockCommit;sourceTreeSha=$mockTree;formalRevision='70.32';configuration='Release';platform='x64';signerThumbprint=$mockSigner;formalBuild=$true;step0ProfileEnabled=$false;buildLogSha256=('d'*64);approvalReference='SYNTHETIC_NOT_APPROVED'}
 Assert-ApprovedArtifactMetadata -Manifest $mock -Commit $mockCommit -Tree $mockTree -Revision '70.32' -Signer $mockSigner
-foreach ($field in @('commit','sourceTreeSha','formalRevision','configuration','platform','signerThumbprint','buildLogSha256','approvalReference','formalBuild','step0ProfileEnabled')) {
+foreach ($field in @('schema','executableTopology','commit','sourceTreeSha','formalRevision','configuration','platform','signerThumbprint','buildLogSha256','approvalReference','formalBuild','step0ProfileEnabled')) {
     $old=$mock.$field
     if ($field -in @('formalBuild','step0ProfileEnabled')) { $mock.$field=-not $old } else { $mock.$field='invalid'; if ($field -eq 'approvalReference') {$mock.$field=''} }
     $rejected=$false
@@ -74,7 +74,7 @@ $producer=Read-Source (Join-Path $root 'tools\signing\New-FormalSignedRelease.ps
 $producerTokens=$null;$producerErrors=$null
 $null=[System.Management.Automation.Language.Parser]::ParseInput($producer,[ref]$producerTokens,[ref]$producerErrors)
 Require (@($producerErrors).Count -eq 0) 'Release producer parse failure'
-foreach ($token in @('CertificateStore','ExternalSignTool','/dlib','/dmdf','/tr','/td','/p:HairGpuFormalBuild=true','/p:HairGpuStep0ProfileEnabled=false','/p:HairGpuReusePreparedExperiment=true','/p:BuildProjectReferences=false','/p:HairGpuFormalSelfTest=false','Get-FormalApprovedArtifacts','SIGNED_RELEASE_READY_FOR_OWNER_REVIEW','The current formal contract requires both EXEs to have the same signer certificate.')) { Has $producer $token }
+foreach ($token in @('CertificateStore','ExternalSignTool','/dlib','/dmdf','/tr','/td','/p:HairGpuFormalBuild=true','/p:HairGpuStep0ProfileEnabled=false','/p:BuildProjectReferences=false','/p:HairGpuFormalSelfTest=false','Get-FormalApprovedArtifacts','SIGNED_RELEASE_READY_FOR_OWNER_REVIEW','single-image-v1')) { Has $producer $token }
 foreach ($token in @('New-SelfSignedCertificate','Import-Certificate','Set-ExecutionPolicy','--self-test','--native-self-test','--shader-self-test','/S SCHEME_MIN')) { Lacks $producer $token }
 $admissionDiagnostic=Read-Source (Join-Path $tools 'Test-ExecutableAdmission.ps1')
 $diagnosticTokens=$null;$diagnosticErrors=$null
@@ -84,7 +84,7 @@ foreach($token in @('HistoricalSessionDirectory','21e206250d902912fc429c0c024dcc
 foreach($token in @('/t:Rebuild','Set-ExecutionPolicy','New-SelfSignedCertificate','Unblock-File','-ResumePrepared')){Lacks $admissionDiagnostic $token}
 $packaging=Read-Source (Join-Path $root 'tests\final_stage\Test-WindowsExecutablePackaging.ps1')
 Has $packaging "[ValidateSet('Both','Viewer','Experiment','IntegratedViewer')]"
-Has $packaging 'HairSystemIntegrated'
+Has $packaging '$names=@(''HairSystem'')'
 Has $packaging 'unexpected PE subsystem'
 $integratedCheck=Read-Source (Join-Path $tools 'Test-IntegratedExperimentHost.ps1')
 Has $integratedCheck '-Target IntegratedViewer'
@@ -139,8 +139,9 @@ Has $nativeOnly 'if(-not $AfterPreparationTests)'
 Has $nativeOnly 'Pinned preparation identity required.'
 Has $legacy 'Approved Viewer changed before execution probes.'
 Has $legacy 'Source identity changed during preparation.'
-Has $legacy '"-SignOnly", "-FirstPartyExecutable", "HairSystem.exe"'
-Has $legacy "'-SignOnly','-FirstPartyExecutable','HairSystemExperiment.exe'"
+Has $legacy "'-SignOnly','-FirstPartyExecutable','HairSystem.exe'"
+Has $legacy 'single-image-v1'
+Has $legacy '--experiment-image-info'
 Has $legacy 'hashRecordedAfterExecutionProbe = $true'
 Has $legacy 'LocalResearch requires a fresh unsigned Viewer.'
 Has $fixed 'Cannot change artifact mode for a prepared session.'
@@ -150,7 +151,7 @@ Has $runtimeSource 'if(!localResearch)'
 Has $runtimeSource 'applicationControlExecutionProbe'
 Has $gateSource 'E_LOCAL_RESEARCH_EVIDENCE'
 Has $gateSource 'E_LOCAL_RESEARCH_SIGNER'
-foreach ($marker in @('prepareNativeSha256','prepareNativeSignerThumbprint','Get-FormalNativeIdentity','HairSystem.vcxproj','-Repo $Repo -Rebuild','Viewer changed during post-sign execution probes.')) { Has $legacy $marker }
+foreach ($marker in @('prepareNativeSha256','prepareNativeSignerThumbprint','Get-FormalNativeIdentity','prepareBuildLogSha256','-Repo $Repo -Rebuild','Viewer changed during post-sign execution probes.')) { Has $legacy $marker }
 $buildStart=$legacy.IndexOf('function Build-FormalRelease {')
 $buildEnd=$legacy.IndexOf('function Assert-FrozenInputs {',$buildStart)
 Require ($buildStart -ge 0 -and $buildEnd -gt $buildStart) 'Formal build ownership missing'
@@ -160,9 +161,10 @@ Lacks $assetBuild 'HairSystemExperiment.vcxproj'
 Lacks $assetBuild 'Sign native formal tool'
 Has $assetBuild '-ExpectedSha256 $preparedNative.sha256'
 Has $assetBuild '$nativeFinal.sha256'
-Has $assetBuild 'Build output cleanup incomplete:'
-Has $assetBuild '-WorkingDirectory $Repo -TimeoutSeconds 1800'
-Has $assetBuild 'Assert-FormalSigningReady -ExpectedThumbprint $Session.Value.prepareNativeSignerThumbprint'
+Has $assetBuild 'Prepare build log changed.'
+Has $assetBuild 'Single image role hash mismatch.'
+Lacks $assetBuild '/t:Rebuild'
+Lacks $assetBuild '-SignOnly'
 Has $legacy 'SIGNING_MATERIAL_READY (execution permission not certified)'
 $prepareStart=$legacy.IndexOf('switch ($Stage) {')
 $prepareCheck=$legacy.IndexOf('Session already exists. Refusing overwrite:',$prepareStart)
@@ -170,11 +172,15 @@ $prepareBuild=$legacy.IndexOf('Invoke-StaticContractChecks -PreparedNative',$pre
 Require ($prepareStart -ge 0 -and $prepareCheck -gt $prepareStart -and $prepareBuild -gt $prepareCheck) 'Duplicate session must fail before native build'
 Has $fixed " -Label 'Native qualification evidence verification' -TimeoutSeconds 900"
 Has $fixed 'Pinned native executable changed during qualification verification.'
-foreach ($flag in @('/p:HairGpuReusePreparedExperiment=true','/p:BuildProjectReferences=false','/p:HairGpuFormalSelfTest=false')) { Has $assetBuild $flag }
 $project=[xml](Read-Source (Join-Path $root 'HairSystem.vcxproj'))
 $reference=$project.SelectSingleNode("//*[local-name()='ProjectReference' and @Include='HairSystemExperiment.vcxproj']")
-Require ($null -ne $reference) 'Native project reference missing'
-Require ($reference.GetAttribute('Condition') -ceq "'`$(HairGpuReusePreparedExperiment)' != 'true'") 'Native reference must be conditional'
+Require ($null -eq $reference) 'Retired native project reference remains'
+Require (-not (Test-Path -LiteralPath (Join-Path $root 'HairSystemExperiment.vcxproj'))) 'Retired project remains'
+Has $legacy 'Historical split-image sessions cannot be resumed'
+Has $fixed 'Single-image session identity required'
+Has $runtimeSource 'eq(identity,"nativeFormalToolSha256",field(identity,"viewerSha256"))'
+Has $gateSource 'E_SINGLE_IMAGE_ROLE_HASH'
+Has $gateSource 'E_SINGLE_IMAGE_SIGNING_HASH'
 foreach ($token in @('Enable-HairSystemCrashDumpCapture','Restore-HairSystemCrashDumpCapture','New-ItemProperty','Remove-ItemProperty','/S SCHEME_MIN')) { Lacks $legacy $token }
 Lacks $fixed 'Activate High Performance power scheme'
 Has $fixed 'High Performance GUID mismatch.'

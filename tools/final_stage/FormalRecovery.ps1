@@ -35,7 +35,7 @@ function Move-InterruptedFormalStage {
             if($r.passed -ne $true){throw "Prior matrix failed; cannot discard invalid evidence: $($file.FullName)"}
         }
     }
-    if(Get-Process -Name HairSystem,HairSystemExperiment -ErrorAction SilentlyContinue){throw 'Viewer/native experiment still running.'}
+    if(Get-Process -Name HairSystem -ErrorAction SilentlyContinue){throw 'Viewer/native experiment still running.'}
     $archive=Join-Path (Join-Path (Join-Path $OutputRoot 'interrupted_attempts') $SessionId) ($Stage+'_'+(Get-Date -Format 'yyyyMMdd_HHmmss_fff')+'_'+[guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $archive -Force|Out-Null
     foreach($root in $existing){

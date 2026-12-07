@@ -3,8 +3,8 @@ param([Parameter(Mandatory=$true)][string]$Repo,[Parameter(Mandatory=$true)][str
 $ErrorActionPreference='Stop'
 $Repo=(Resolve-Path -LiteralPath $Repo).ProviderPath
 $Config=(Resolve-Path -LiteralPath $Config).ProviderPath
-$exe=Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
-if(-not (Test-Path -LiteralPath $exe)){throw 'Build HairSystemExperiment Release x64 first.'}
+$exe=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'
+if(-not (Test-Path -LiteralPath $exe)){throw 'Build HairSystem Release x64 first.'}
 if(-not $Output){$Output=Join-Path $env:TEMP ('native_suite_plan_'+[guid]::NewGuid().ToString('N'))}
 $cfg=Get-Content -LiteralPath $Config -Raw -Encoding UTF8 | ConvertFrom-Json
 $temp=Join-Path $env:TEMP ('native_suite_request_'+[guid]::NewGuid().ToString('N')+'.json')

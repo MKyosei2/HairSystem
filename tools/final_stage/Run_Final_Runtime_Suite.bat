@@ -51,7 +51,7 @@ if /I "%MODE%"=="prenovelty-complete" (
   call "%~f0" "%CONFIG%" prenovelty-soak30 "!COMPLETE_ROOT!\soak30"
   if errorlevel 1 exit /b !errorlevel!
 
-  set "COMPLETE_NATIVE=%ROOT%\bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+  set "COMPLETE_NATIVE=%ROOT%\bin\Release\HairSystem\HairSystem.exe"
   set "COMPLETE_GIT="
   for /f "delims=" %%G in ('where git.exe') do if not defined COMPLETE_GIT set "COMPLETE_GIT=%%G"
   if not defined COMPLETE_GIT exit /b 10
@@ -179,9 +179,7 @@ echo [1/8] Rebuilding HairSystem Release x64 without Step0...
 "%MSBUILD%" "%ROOT%\HairSystem.sln" /m /t:Rebuild /p:Configuration=Release /p:Platform=x64 /p:HairGpuStep0ProfileEnabled=false /p:HairGpuFormalBuild=true
 if errorlevel 1 exit /b %errorlevel%
 set "VIEWER=%VIEWER_DIR%\HairSystem.exe"
-"%MSBUILD%" "%ROOT%\HairSystemExperiment.vcxproj" /m /p:Configuration=Release /p:Platform=x64
-if errorlevel 1 exit /b %errorlevel%
-set "NATIVE=%ROOT%\bin\Release\HairSystemExperiment\HairSystemExperiment.exe"
+set "NATIVE=%ROOT%\bin\Release\HairSystem\HairSystem.exe"
 if not exist "%NATIVE%" exit /b 7
 if not exist "%VIEWER%" (
   echo ERROR: Release viewer was not generated: "%VIEWER%"

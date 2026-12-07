@@ -20,38 +20,27 @@ signing. Do not execute every script in order.
 | Practical evaluation (not formal 70.32) | ../Run-ThesisPracticalEvaluation.ps1 |
 | Signing (authorized release owner only; local test certificates are not OS approval) | signing/New-FormalSignedRelease.ps1, Sign-HairSystemBuild.ps1, Sign-BuildOutputIfPossible.ps1, Create-HairSystemTestBundle.ps1, Create-InternalTestCodeSigningCert.ps1, Install-InternalTestCodeSigningCert.ps1 |
 
-## Optional integrated C++ development host
+## Standard single executable (current main)
 
-The same native C++ command implementation is now compiled into the Viewer
-when explicitly requested with `HairGpuIntegratedExperiment=true`. The
-standalone build remains available and the official formal runner is unchanged.
-The integrated build has isolated output and intermediate directories. Its
-console entry accepts `--experiment-tool` followed by a nonformal command;
-normal Viewer commands are kept separate. Local-debug reporting uses the same
-image in this variant. The supported validation entry is:
+The solution builds only HairSystem.exe. The same executable provides the GUI,
+native self-tests, experiment controller and reports. Formal builds use
+Release x64, HairGpuFormalBuild=true, HairGpuStep0ProfileEnabled=false.
+Prepare owns the single build/sign operation, or verifies an independently
+authorized v2 artifact. Asset verifies and freezes the same bytes. The GUI
+and controller remain separate processes when necessary; each process
+requires normal Windows execution admission. The standalone experiment
+project is retired. Old two-image sessions cannot be resumed.
 
-```powershell
-& .\tools\final_stage\Test-IntegratedExperimentHost.ps1 -Repo $PWD.Path
-```
+The formal 90-run design and all GPU qualification/evidence gates remain.
+The FIXED runner without -PrepareOnly runs all stages. Use the preparation-only
+switch for an explicit checkpoint, or the documented resume switches to
+continue an eligible single-image session. No script changes OS policy.
 
-For packaging inspection without launching either research executable, use
-`-NoBuild -PackagingOnly` on an existing integrated build. On an authorized
-development/build host, `-PackagingOnly` without `-NoBuild` builds the isolated
-integrated image and checks its PE subsystem, ASLR/DEP, version resource and
-deployed shaders. It writes `INTEGRATED_PACKAGING_VALIDATED`, never a formal
-readiness record. Do not use a new build to retry a known policy denial;
-the integrated image has its own execution admission and signing requirements.
-
-The ordinary Viewer and standalone experiment paths keep their existing packaging
-checks. The integrated linker overlay explicitly retains the same security
-properties as Debug and Release; it is not an allow rule.
-
-This builds and launches the integrated image through ordinary Windows execution
-checks, validates native regressions and the unchanged 90-run plan, and verifies
-that formal commands are rejected. It neither changes Windows policy nor claims
-formal readiness. A blocked image remains blocked. The existing 70.32 contract
-pins separate Viewer and experiment identities; a single-image formal runner,
-provenance/schema migration and real GPU qualification are still required.
+Test-IntegratedExperimentHost.ps1 remains a compatibility name for the
+standard image regression; -NoBuild -PackagingOnly only inspects packaging.
+It is not formal readiness or authorization. Practical T01-T07 acquisition
+uses Run-ThesisPracticalEvaluation.ps1 with a completed formal session and
+separate output; these runs do not count toward the formal 90.
 
 ## Minimal preparation
 
@@ -94,7 +83,7 @@ inventory are not proof of Windows execution permission. Missing fields or
 unreadable logs are unknown, not an allow decision. If CiTool access is denied,
 run the same diagnostic in an elevated PowerShell if authorized; do not change
 policy. A matching event is not proof of the current file hash. The official
-70.32 runner is unchanged and requires actual normal execution admission.
+70.32 runner requires actual normal execution admission.
 
 ## Signed release and execution admission
 

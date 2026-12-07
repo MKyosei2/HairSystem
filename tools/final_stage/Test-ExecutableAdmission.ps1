@@ -1,4 +1,4 @@
-# Independent diagnostics for two normal executables. No formal session,
+# Diagnostics for the two logical roles of one normal executable. No formal session,
 # signing, policy change, alternate loader or automatic rebuild/retry.
 [CmdletBinding()]
 param(
@@ -37,7 +37,7 @@ $tree=GitText @('rev-parse','HEAD^{tree}')
 $dirty=GitText @('status','--porcelain=v1','--untracked-files=all')
 if($Build -and $dirty){throw 'Local source changes exist. No build performed.'}
 if($Build -or $Probe){
-    if(@(Get-Process -Name HairSystem,HairSystemExperiment -ErrorAction SilentlyContinue).Count){throw 'Close existing HairSystem processes before diagnostic build/probe.'}
+    if(@(Get-Process -Name HairSystem -ErrorAction SilentlyContinue).Count){throw 'Close existing HairSystem processes before diagnostic build/probe.'}
 }
 $root=Join-Path $OutputRoot ((Get-Date -Format 'yyyyMMdd_HHmmss_fff')+'_'+[guid]::NewGuid().ToString('N').Substring(0,8))
 $fullRoot=[IO.Path]::GetFullPath($root)
@@ -62,8 +62,8 @@ if($HistoricalSessionDirectory -or $HistoricalArchive){
         $history.historicalSigning=$history.comparison.signing
     }catch{$history.readError=$_.Exception.Message;Write-Warning "Historical evidence: $($history.readError)"}
 }
-# Viewer first, but neither target depends on the other's diagnostic outcome.
-$names=switch($Target){'Viewer'{'HairSystem'} 'Experiment'{'HairSystemExperiment'} default{'HairSystem';'HairSystemExperiment'}}
+# One binary; separate logical modes. A failed probe stops subsequent probes.
+$names=@('HairSystem')
 $workingReference=$null
 if($KnownWorkingExecutable -or $KnownWorkingSha256){
     if(-not $KnownWorkingExecutable -or $KnownWorkingSha256 -notmatch '^[0-9a-fA-F]{64}$'){throw 'Supply the actual normally launched executable path and its separately captured SHA-256 together.'}
@@ -75,7 +75,7 @@ if($KnownWorkingExecutable -or $KnownWorkingSha256){
 }
 $rows=@()
 foreach($name in $names){
-    $selection=if($name -eq 'HairSystem'){'Viewer'}else{'Experiment'}
+    $selection=$Target
     $path=Join-Path $Repo ("bin\$Configuration\$name\$name.exe")
     $targetRoot=Join-Path $fullRoot $name
     [void][IO.Directory]::CreateDirectory($targetRoot)
@@ -84,9 +84,8 @@ foreach($name in $names){
         if($Build){
             $row.buildStatus='FAILED'
             $buildArgs=@((Join-Path $Repo ($name+'.vcxproj')),'/m','/t:Build','/nologo',"/p:Configuration=$Configuration",'/p:Platform=x64','/p:HairGpuStep0ProfileEnabled=false','/p:HairGpuFormalBuild=false','/p:HairGpuFormalSelfTest=false')
-            # Diagnostic build only: no native link dependency, no launch.
-            # The official runner still requires both binaries and its evidence.
-            if($selection -eq 'Viewer'){$buildArgs+=@('/p:HairGpuReusePreparedExperiment=true','/p:BuildProjectReferences=false')}
+            # Diagnostic build only, no execution.
+            $buildArgs+=@('/p:BuildProjectReferences=false')
             $row.msbuildPath=Resolve-HairSystemMSBuild
             $null=Invoke-HairSystemNativeProcess -FilePath $row.msbuildPath -Arguments $buildArgs -Label 'Incremental project build' -EvidenceRoot (Join-Path $targetRoot 'build') -WorkingDirectory $Repo -TimeoutSeconds 1800
             $row.buildStatus='PASS'
@@ -101,7 +100,7 @@ foreach($name in $names){
             $row.signerSubject=$signature.SignerCertificate.Subject
             $row.signerThumbprint=$signature.SignerCertificate.Thumbprint
         }
-        if($selection -eq 'Viewer' -and $null -ne $history.comparison -and $history.comparison.status -eq 'RECORDED_IDENTITIES_CONSISTENT'){
+        if($null -ne $history.comparison -and $history.comparison.status -eq 'RECORDED_IDENTITIES_CONSISTENT'){
             $row.historicalSignerComparison=if($row.signerThumbprint -and $row.signerThumbprint -ieq $history.comparison.recordedSignerThumbprint){'MATCH'}elseif($row.signerThumbprint){'DIFFERENT'}else{'CURRENT_SIGNER_ABSENT'}
             $row.historicalViewerHashComparison=if($row.sha256 -ieq $history.comparison.recordedViewerSha256){'MATCH'}else{'DIFFERENT'}
         }
@@ -111,24 +110,26 @@ foreach($name in $names){
         if((Get-Sha $path) -cne $row.sha256){throw 'Executable changed during inspection.'}
         if($Probe){
             $row.probeStatus='FAILED'
-            $argument=if($selection -eq 'Viewer'){'--native-self-test'}else{'--self-test'}
-            $probeRoot=Join-Path $targetRoot 'probe'
-            try{
-                $result=Invoke-HairSystemNativeProcess -FilePath $path -Arguments @($argument) -Label 'Ordinary executable self-test' -EvidenceRoot $probeRoot -WorkingDirectory (Split-Path -Parent $path) -TimeoutSeconds 300
-                if($result.status -ne 'PASS' -or -not $result.processStarted -or $result.exitCode -ne 0 -or (Get-Sha $path) -cne $row.sha256){throw 'Probe evidence or executable identity mismatch.'}
-                $row.probeStatus='PASS'
-            }finally{
-                if(Test-Path -LiteralPath $probeRoot){
-                    $files=@(Get-ChildItem -LiteralPath $probeRoot -Filter process.json -File -Recurse)
-                    if($files.Count -eq 1){
-                        $record=Get-Content -LiteralPath $files[0].FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-                        $row.processEvidence=$files[0].FullName
-                        $row.nativeErrorCode=$record.nativeErrorCode
-                        $row.failureKind=$record.failureKind
-                        if($record.failureKind -eq 'EXECUTION_POLICY_BLOCKED'){$row.probeStatus='OS_EXECUTION_BLOCKED'}
+            $arguments=switch($selection){'Viewer'{'--native-self-test'} 'Experiment'{'--self-test'} default{'--native-self-test';'--self-test'}}
+            foreach($argument in $arguments){
+                $probeRoot=Join-Path (Join-Path $targetRoot 'probe') ($argument.TrimStart('-'))
+                try{
+                    $result=Invoke-HairSystemNativeProcess -FilePath $path -Arguments @($argument) -Label "Ordinary single-image self-test $argument" -EvidenceRoot $probeRoot -WorkingDirectory (Split-Path -Parent $path) -TimeoutSeconds 300
+                    if($result.status -ne 'PASS' -or -not $result.processStarted -or $result.exitCode -ne 0 -or (Get-Sha $path) -cne $row.sha256){throw 'Probe evidence or executable identity mismatch.'}
+                }finally{
+                    if(Test-Path -LiteralPath $probeRoot){
+                        $files=@(Get-ChildItem -LiteralPath $probeRoot -Filter process.json -File -Recurse)
+                        if($files.Count -eq 1){
+                            $record=Get-Content -LiteralPath $files[0].FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+                            $row.processEvidence=$files[0].FullName
+                            $row.nativeErrorCode=$record.nativeErrorCode
+                            $row.failureKind=$record.failureKind
+                            if($record.failureKind -eq 'EXECUTION_POLICY_BLOCKED'){$row.probeStatus='OS_EXECUTION_BLOCKED'}
+                        }
                     }
                 }
             }
+            $row.probeStatus='PASS'
         }
     }catch{$row.error=$_.Exception.Message;Write-Warning "$selection : $($row.error)"}
     # Existing binaries and incremental builds are not independently pinned

@@ -1,4 +1,34 @@
-# Formal approved artifact admission (70.32)
+# Formal approved artifact admission (70.32, single-image main)
+
+Current main uses one Release x64 formal image, `bin/Release/HairSystem/HairSystem.exe`.
+The authorized release owner supplies a v2 manifest, its independently communicated
+SHA-256, the independently authorized signer thumbprint and the original
+formal_release_build.log. The manifest binds the exact main commit and source tree,
+formal build and Step0 flags, approval reference, build log digest and all runtime
+.exe/.dll/.cso/.hlsl files in the standard Release directory. It must contain exactly
+one .exe. Use `tools/signing/New-FormalSignedRelease.ps1` on an authorized release
+host. Deploy the approved files without modifying them. No approval is inferred
+from a local hash, certificate or Authenticode result.
+
+Required manifest identifiers: schema = hairsystem-approved-artifacts-v2;
+executableTopology = single-image-v1. Other fields retain their names below.
+Do not convert a v1 manifest into v2 or reuse the historical native image.
+Both logical roles must have the same approved SHA-256. Prepare verifies the
+original signed bytes; Asset copies provenance and verifies those same bytes.
+The FIXED runner still performs ordinary OS admission, qualification, 90-run
+evidence checks and archive verification. If execution is denied, stop and
+consult the policy owner or use an independently permitted research host.
+
+LocalBuild and LocalResearch also build once in Prepare; LocalResearch is
+only for hosts already authorized to run unsigned research programs. No
+mode changes or weakens policy.
+
+## Historical two-executable documentation (not current instructions)
+
+The following prior documentation is retained for interpretation of old logs
+and sessions only. Its v1 manifest, split build paths and split-image commands
+are not valid for new single-image sessions.
+
 
 This is an authorized release input mode, not an application-control override.
 Obtain the exact current main Release x64 formal artifacts from an authorized

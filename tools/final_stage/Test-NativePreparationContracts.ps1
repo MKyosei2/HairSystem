@@ -8,8 +8,8 @@ if($ExpectedSha256 -and (-not $NoBuild -or $ExpectedSha256 -notmatch '^[0-9a-fA-
 if($IntegratedViewer -and -not $NoBuild){throw 'Build the integrated host explicitly before testing.'}
 if(-not $NoBuild){& (Join-Path $PSScriptRoot 'Build-NativeExperimentForTests.ps1') -Repo $Repo}
 $prefix=@()
-if($IntegratedViewer){$exe=Join-Path $Repo 'bin\Release\HairSystemIntegrated\HairSystem.exe';$prefix=@('--experiment-tool')}
-else{$exe=Join-Path $Repo 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'}
+if($IntegratedViewer){$exe=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe';$prefix=@('--experiment-tool')}
+else{$exe=Join-Path $Repo 'bin\Release\HairSystem\HairSystem.exe'}
 if(-not [IO.File]::Exists($exe)){throw 'Native experiment executable missing.'}
 $testedHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
 if($ExpectedSha256 -and $testedHash -ine $ExpectedSha256){throw 'Native image differs from the prepared identity.'}

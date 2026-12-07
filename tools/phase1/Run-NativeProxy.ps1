@@ -15,8 +15,8 @@ param(
   [Nullable[double]]$ClumpPreservationScore,[Nullable[double]]$EditToRunLatencyMs,[switch]$Research)
 $ErrorActionPreference='Stop'
 $RepoRoot=(Resolve-Path -LiteralPath $RepoRoot).ProviderPath
-$exe=Join-Path $RepoRoot 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
-if (-not [IO.File]::Exists($exe)) {throw 'Build HairSystemExperiment.vcxproj Release x64 first.'}
+$exe=Join-Path $RepoRoot 'bin\Release\HairSystem\HairSystem.exe'
+if (-not [IO.File]::Exists($exe)) {throw 'Build HairSystem.vcxproj Release x64 first.'}
 $git=[string](Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $c=@{repo_root=$RepoRoot;git=$git;db_path=[IO.Path]::GetFullPath($DbPath);output_dir=[IO.Path]::GetFullPath($OutputDir);cli_path=(Resolve-Path -LiteralPath $CliPath).ProviderPath;asset_path=(Resolve-Path -LiteralPath $AssetPath).ProviderPath;experiment_name=$ExperimentName;scenario_code=$ScenarioCode;method_code=$MethodCode;operator_name=$OperatorName;build_type=$BuildType;camera_setup=$CameraSetup;hardware_profile=$HardwareProfile;notes=$Notes;frame_count=$FrameCount;target_fps=$TargetFps}
 foreach ($kv in @(@('Fps60Ratio','fps_60_ratio'),@('FrameTimeP95Ms','frame_time_p95_ms'),@('WorstFrameTimeMs','worst_frame_time_ms'),@('PeakRamMb','peak_ram_mb'),@('PenetrationCountPerSec','penetration_count_per_sec'),@('MaxPenetrationDepthMm','max_penetration_depth_mm'),@('SilhouetteError','silhouette_error'),@('ClumpPreservationScore','clump_preservation_score'),@('EditToRunLatencyMs','edit_to_run_latency_ms'))) {if($PSBoundParameters.ContainsKey($kv[0])){$c[$kv[1]]=$PSBoundParameters[$kv[0]]}}

@@ -59,9 +59,11 @@ jobs:
       - name: Native source contract regressions
         shell: powershell
         run: |
-          & msbuild.exe HairSystemExperiment.vcxproj /m /p:Configuration=Release /p:Platform=x64
-          if ($LASTEXITCODE -ne 0) { throw "Native build failed" }
-          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --source-contract-tests "$PWD"
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          & msbuild.exe HairSystem.vcxproj /m /t:Rebuild /p:Configuration=Release /p:Platform=x64 /p:HairGpuFormalBuild=true /p:HairGpuStep0ProfileEnabled=false /p:HairGpuFormalSelfTest=false /p:BuildProjectReferences=false /fl "/flp:logfile=artifacts/release_x64_build.log;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { throw "Single-image build failed" }
+          "HAIRSYSTEM_CI_IMAGE_HASH=$((Get-FileHash -LiteralPath .\bin\Release\HairSystem\HairSystem.exe -Algorithm SHA256).Hash)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & .\bin\Release\HairSystem\HairSystem.exe --source-contract-tests "$PWD"
           if ($LASTEXITCODE -ne 0) { throw "Native source contracts failed" }
 
       - name: Native-only regression and dependency audit
@@ -192,31 +194,16 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          & .\bin\Release\HairSystemExperiment\HairSystemExperiment.exe --preflight "$PWD" artifacts/novelty01_preflight.json required clean
+          & .\bin\Release\HairSystem\HairSystem.exe --preflight "$PWD" artifacts/novelty01_preflight.json required clean
           if ($LASTEXITCODE -ne 0) { throw "Native preflight failed" }
 
-      - name: Release x64 formal rebuild
+      - name: Verify pinned formal single image (no rebuild)
         shell: pwsh
         run: |
-          $native = Join-Path $PWD 'bin\Release\HairSystemExperiment\HairSystemExperiment.exe'
-          $before=(Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash
-          msbuild HairSystem.vcxproj `
-            /m `
-            /t:Rebuild `
-            /nologo `
-            /verbosity:minimal `
-            /p:Configuration=Release `
-            /p:Platform=x64 `
-            /p:HairGpuStep0ProfileEnabled=false `
-            /p:HairGpuFormalBuild=true `
-            "/p:SolutionDir=$($PWD.Path)\" `
-            /p:HairGpuReusePreparedExperiment=true `
-            /p:BuildProjectReferences=false `
-            /p:HairGpuFormalSelfTest=false `
-            /fl `
-            "/flp:logfile=artifacts/release_x64_build.log;verbosity=normal"
-          if ($LASTEXITCODE -ne 0) { throw "Formal Viewer rebuild failed: $LASTEXITCODE" }
-          if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -cne $before) { throw 'Formal Viewer rebuild replaced the tested native executable.' }
+          $exe = Join-Path $PWD 'bin\Release\HairSystem\HairSystem.exe'
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -cne $env:HAIRSYSTEM_CI_IMAGE_HASH) { throw 'Single image changed after source tests.' }
+          $info = & $exe --experiment-image-info | Out-String | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $info.executableTopology -cne 'single-image-v1' -or $info.formalBuild -ne $true) { throw 'Wrong formal build identity.' }
 
       - name: Verify executable packaging and deployed shaders
         shell: pwsh
