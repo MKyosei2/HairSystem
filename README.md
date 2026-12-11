@@ -3,9 +3,11 @@
 # 高密度髪シミュレーションにおける適応的なGPU更新管理の研究
 
 Guide/Follower方式を対象とするSG-APTの設計・実装・評価
-(現在この論文は教授による審査が行われており、フィードバックが出た場合、修正を行なっているため、就職活動の選考中に論文・付属資料の修正が行われる可能性があります)。
 
-提出年度：2027　　指導教員：斎藤直宏(現在、こちらの論文を審査中)  
+**Adaptive GPU Update Management for High-Density Hair Simulation**  
+Design, Implementation, and Evaluation of SG-APT for the Guide/Follower Approach
+
+提出日（論文記載）：2026年12月14日　　指導教員：斎藤直宏
   
 大学・学部・学科：東京国際工科専門職大学・ 工科学部・デジタルエンタテイメント学科
   
@@ -13,7 +15,7 @@ Guide/Follower方式を対象とするSG-APTの設計・実装・評価
 
 ---
 
-> **GitHub閲覧用案内**：このREADMEは論文本編です。実装・数式・全シナリオ・限界と改良計画の詳細は[技術補足資料（Appendix A～H）](appendix/README.md)を参照してください。
+> **GitHub閲覧用案内**：このREADMEは論文本編です。実装・数式・全シナリオ・限界と改良計画の詳細は[技術補足資料（Appendix A～I）](appendix/README.md)を参照してください。
 
 ## HairSystem — project overview / open-source release
 
@@ -28,7 +30,7 @@ p95 frame time, not inferred from a successful build or signing operation.
 |---|---|
 | 開発環境 | Windows x64、Visual Studio 2022 (v143)、Windows SDK、C++17、Direct3D 11 |
 | ソリューション | [HairSystem.sln](HairSystem.sln) |
-| 正式評価 | 70.32、単一 HairSystem.exe、B0/P 各45回 |
+| 正式評価 | 保存記録の評価版70.31／正式評価契約70.32、B0/P各45回 |
 | ソフトウェアライセンス | [MIT](LICENSE)（[適用範囲](LICENSE-SCOPE.md)を参照） |
 | 開発への貢献 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | セキュリティー報告 | [SECURITY.md](SECURITY.md) |
@@ -56,6 +58,16 @@ research measurements, spreadsheets and third-party material are not
 automatically relicensed by that grant. See [license scope](LICENSE-SCOPE.md).
 The public README omits the student identification number.
 
+## ABSTRACT
+
+Real-time processing of high-density hair incurs costs not only in physical simulation but also in reconstructing display data. This study designs and implements GPU-Resident Segment-Group Adaptive Payload Type (SG-APT), which uses fixed management units corresponding to guide-strand segments and integrates dynamic-state allocation, reuse of stored geometry, and tracking of update ranges for follower strands and rendering. At a fixed workload of 100,000 displayed strands, a comparison between the baseline fully dynamic method (B0) and the proposed method incorporating SG-APT (P) showed that the mean of the 95th-percentile frame times across 18 conditions increased from 7.3659 ms to 26.0901 ms. No static reuse was observed in P. Reanalysis of the original records revealed capacity overflow and requests for fully dynamic processing in every performance-evaluation record. Future performance improvements require identifying conditions under which local reuse can occur and separately evaluating management overhead.
+
+## 論文要旨
+
+高密度な髪のリアルタイム処理では、物理計算だけでなく表示用データの再構築も負荷となる。本研究では、Guideの線分に対応する管理単位を固定し、動的状態の割当て、保存形状の再利用、Followerおよび描画データの変更区間を一体的に管理するSG-APTを設計・実装した。表示本数を10万本に固定し、既存の全動的方式（B0）とSG-APTを組み込んだ提案方式（P）を比較した結果、18条件におけるp95の平均値は7.3659 msから26.0901 msへ増加し、Pでは静的再利用が観測されなかった。原記録の再分析では容量超過と全動的処理要求が性能評価の全記録行で確認された。今後の性能改善には、局所再利用の成立条件を明らかにし、管理負荷を分離して評価する必要がある。
+
+> 最終版（V5.6）に基づくGitHub閲覧用のMarkdown版。本文と付録の内容を掲載し、公開用に学籍番号を省略する。数値は論文に記載された保存記録および再分析に基づき、この更新で実験を再実行したものではない。
+
 ## 目次
 
 - [第1章　はじめに](#chapter-1)
@@ -78,7 +90,7 @@ The public README omits the student identification number.
 <a id="chapter-1-1"></a>
 ### 1.1　研究背景と課題
 
-ゲーム、映像、仮想空間における三次元キャラクターの髪は、頭部の移動、風、外部物体との接触、利用者による形状編集に応じて変化する。髪を多数の粒子列として計算すると見た目の自由度は高い一方、計算点と描画点の増大に伴い、物理計算と表示用データ更新の両方が負荷となる。60 FPSの画面更新を想定する場合、1フレームの予算は16.6667 msであり、髪に使える時間はその一部に限られる。
+本研究の長期的な目標は、髪を一本ずつ制御し、実際の髪に近い形状や運動をリアルタイムに表現することである。ゲーム、映像、仮想空間における三次元キャラクターの髪は、頭部の移動、風、外部物体との接触、利用者による形状編集に応じて変化する。髪を多数の粒子列として計算すると見た目の自由度は高い一方、計算点と描画点の増大に伴い、物理計算と表示用データ更新の両方が負荷となる。60 FPSの画面更新を想定する場合、1フレームの予算は16.6667 msであり、髪に使える時間はその一部に限られる。
 
 代表となる髪を物理計算し、周囲の髪をその結果から生成するGuide/Follower方式は、表示本数に比べて物理計算対象を抑えられる。しかしGuideの毛先のような狭い範囲だけが動いても、Followerの再構築や描画用位置のコピーが全体に及ぶ場合がある。物理計算の一部を省略しただけでは、髪システム全体を高速化できないという点が本研究の出発点である。
 
@@ -92,7 +104,7 @@ SG-APTは、線分対応の状態管理、静的再利用の条件判定、必�
 <a id="chapter-1-3"></a>
 ### 1.3　研究上の貢献と論文の構成
 
-本論文は、研究背景、先行研究との位置づけ、問題設定と仮説、提案手法、実装、評価方法、結果、考察、限界、結論の順に論証する。数式の導出、実装コード上の構造、全シナリオの数値および再現性の細目は付録A～Hへ分離し、本文から関連付録を参照する。この構成によって、本文だけで研究の結論を確認でき、技術的な再検証には付録を使用できるようにする。
+本論文は、研究背景、先行研究との位置づけ、問題設定と仮説、提案手法、実装、評価方法、結果、考察、限界、結論の順に論証する。数式の導出、実装コード上の構造、全シナリオの数値および再現性の細目は付録A～Iへ分離し、本文から関連付録を参照する。この構成によって、本文だけで研究の結論を確認でき、技術的な再検証には付録を使用できるようにする。
 
 本研究の貢献は、（1）Guide線分対応の固定識別単位と必要時の動的付加データ、Block単位の再利用判定を統合した実行時管理方式を設計したこと、（2）Guideの変更範囲からFollower再構築・描画Cache更新へ至る実装経路と、その利用実態を測る手段を整えたこと、（3）正式比較で期待した局所再利用が使われず性能が悪化した事実を、実行カウンタと対応付けて検証可能な形で示したことである。（1）（2）は設計・実装上の成果であり、（3）は得られた評価上の知見である。いずれも高速化の達成や一般的な安全性の証明を意味しない。
 
@@ -100,15 +112,9 @@ SG-APTは、線分対応の状態管理、静的再利用の条件判定、必�
 ## 第2章　関連研究
 
 <a id="chapter-2-1"></a>
-### 2.1　関連研究の全体像と本研究の位置づけ
+### 2.1　関連研究の全体像
 
-高密度髪の実時間処理に関する既存研究は、主に（a）髪をどのような物理モデルで表現・計算するか、（b）多数のストランドをどのように効率よく表示するか、（c）接触や変形の品質をどのように保つか、（d）計算量を状況に応じてどのように適応させるか、という異なる課題を扱ってきた。Position Based Dynamics（PBD）\[1\]とXPBD\[2\]は粒子・拘束による実時間の変形計算、Discrete Elastic Rods\[3\]とStable Cosserat Rods\[4\]は細線の曲げやねじれを扱う基盤である。これらが動的領域の形状を「どのように解くか」を扱うのに対し、本研究は同じ髪の中で「いつ、どこに動的計算とその状態量を割り当てるか」を対象とする。
-
-大量表示の側面では、Nalu Demo\[5\]、TressFX\[6\]、Unreal Engineの技術資料\[7\]がGPU処理とGuide/Follower型の実用構成を示す。さらに、ADMMを用いたGPU髪シミュレーション\[8\]や拡張Mass-Springによる高密度髪計算\[9\]は、Solverそのものの処理効率を高める方向である。一方、Guideの一部だけが変わっても、Follower全体の再構築と描画用データ更新が広い範囲で発生すれば、物理Solverの節約は総フレーム時間に直結しない。本研究ではGuideからFollower、表示用Cacheまでを一つの更新経路として扱い、その実行時間とデータ移動の両方を評価する。
-
-接触・安全性の研究としてIPC\[10\]とCodimensional IPC\[11\]を参照する。ただし本研究は両手法と同等の非貫通保証を実装するものではない。静的形状を過去の値から再利用する場合、Root、Collider、外力、Topology、編集、依存関係の変化を見落とさず、安全が確認できなければ動的経路へ戻す必要がある。適応計算の側面ではAGIPC\[17\]、GPU変形体の部分空間修正\[18\]、段階的LOD\[19\]が、局所状況に応じて処理する計算表現を変える。こうした既存の適応処理とSG-APTが異なるのは、固定したGuide内部の索引を保ち、Dynamic Payloadの所有と寿命、再利用の有効性、後段へのDirty区間の伝達を一体的に扱う点にある。
-
-本研究が単独の新規性として主張しない要素は、GPUによる並列物理、Guide/Follower方式、Sleeping、Cacheの再利用、局所更新、LOD、適応的な計算量制御それ自体である。提案の位置づけは、既知のSolverと描画処理を前提に、固定Core・Optional Dynamic Payload・Block Certificate・Versioned Cache・Follower/Render Dirty Range・Fallbackを組み合わせた実行時の管理構造にある。ただし各機構の設計・接続が存在することは、それらの正式測定での利用や効果を保証しない。実測での成立・未成立を明確に分けることが本論文の比較上の前提である。
+高密度な髪のリアルタイム処理に関する既存研究は、主に（a）物理モデル：髪をどのような物理モデルで表現・計算するか、（b）大量表示：多数のストランドをどのように効率よく表示するか、（c）接触・変形：接触や変形の品質をどのように保つか、（d）適応計算：計算量を状況に応じてどのように適応させるか、という異なる課題を扱ってきた。
 
 <a id="chapter-2-2"></a>
 ### 2.2　物理モデル・GPU髪処理と接触安全性
@@ -122,7 +128,14 @@ IPC\[10\]とCodimensional IPC\[11\]は接触処理の安全性を考えるため
 
 AGIPC\[17\]は接触Solver内部の代数的粗視化、Heterogeneous Subspace Corrections\[18\]は変形体の部分空間の使い分け、Progressing Level-of-Detail Animation\[19\]は物理解像度の段階的変更を中心とする。いずれもGPU上で局所状態に応じた計算量制御を扱う点で重要だが、SG-APTは物理自由度やSolverの解法を基本的に変えず、Guideの各Groupが保持する動的情報とその有効期間、後続処理への更新伝達を管理する。またCurvature Space Editing of Highly-Coiled Hair\[20\]は局所編集の入力側に関わり、編集点から影響するGuide・Follower・描画更新範囲が異なることを考える際の参照点である。
 
-ニューラル髪の生成・復元・動的予測\[12\]～\[16\]\[21\]\[22\]は本研究と計算対象が異なるため、付録A.8で技術上の差分を整理する。表2-1には、関連研究ごとの主要対象とSG-APTの扱う範囲を示した。論文\[1\]～\[22\]の書誌事項には未確認項目も残るため、原典情報の確定と技術内容の関連性評価は区別する。既存研究に同一の機構が世界的に存在しないと断定するものではなく、調査範囲で比較可能な差分として述べる。
+ニューラルネットワークを用いた髪の研究 [12]～[16][21][22] は学習による形状生成・復元・運動予測を主に扱う。本研究は既存のSolverの実行範囲を管理する点でこれらと異なる（付録A.8）。
+
+<a id="chapter-2-4"></a>
+### 2.4　本研究の位置づけ
+
+これらの研究が物理計算の方法、接触処理、計算表現や編集方法を扱うのに対し、本研究は同じ髪の中でいつ、どの領域に計算と動的状態を割り当てるかを対象とする。Guideの一部だけが変わっても、Follower全体の再構築と描画用データ更新が広い範囲で発生すれば、物理計算の削減が総フレーム時間の短縮につながりにくい。
+
+GPUによる並列物理計算、Guide/Follower方式、Sleeping、Cacheの再利用、局所更新、LODや適応計算は既存技術である。SG-APTの設計上の特徴は、Guide内の線分の識別情報を固定したまま動的状態の所有を切り替え、Block単位の再利用判定と後続表示の変更範囲を同じ更新管理に結び付ける点にある。ストランド一本全体の計算休止だけでは線分単位の変化を区別できず、Solver内部の局所化だけではFollower・描画の更新範囲が決まらない。本研究ではこの二つの管理粒度の差を扱う。外部手法との速度比較は行わず、既存のHairSystem全動的方式との比較で統合方式の実行状況を調べる（付録A.4～A.7）。
 
 **表2-1　先行研究から参照した技術と本研究の対象**
 
@@ -141,7 +154,7 @@ AGIPC\[17\]は接触Solver内部の代数的粗視化、Heterogeneous Subspace C
 <a id="chapter-3-1"></a>
 ### 3.1　対象規模と問題の定義
 
-本研究のHairSystemは、物理計算するGuide 4,000本と、各Guideを参照して生成するFollower 24本ずつからなる。よってFollowerは4,000×24＝96,000本、表示ストランド総数は4,000×(1＋24)＝100,000本である。各ストランドは128点で構成し、Guideの物理計算点は4,000×128＝512,000点、Followerの表示点は96,000×128＝12,288,000点となる。
+本研究のHairSystemは、物理計算するGuide 4,000本と、各Guideを参照して生成するFollower 24本ずつからなる。よってFollowerは4,000×24＝96,000本、表示ストランド総数は4,000×(1＋24)＝100,000本である。各ストランドは128点で構成し、Guideの物理計算点は4,000×128＝512,000点、Followerの表示点は96,000×128＝12,288,000点となる。表示点は合計12,800,000点である。10万本は頭髪全体を想定した高密度の固定負荷であり、実測した頭髪本数ではない。Guideは4%、Followerは96%であり、これらの設定は最適値の探索によって決定したものではない（付録B.2、I.1）。
 
 隣り合う2点を1線分と数えると、128点のGuideには127線分がある。本実装では線分対応の管理単位をSegment Groupとするため、4,000×(128－1)＝508,000 Groupとなる。さらに1 Guideの127 Groupを最大32個ずつに区切ると4 Block必要であり、4,000×4＝16,000 Blockである。これらは評価対象の構成から導かれる値であり、実際に動的計算されたGroup数とは区別する。
 
@@ -180,37 +193,115 @@ H1とH4の検証には、静的なGroupやBlockの実際の再利用が発生す
 ## 第4章　提案手法
 
 <a id="chapter-4-1"></a>
-### 4.1　SG-APTの基本構造
+### 4.1　SG-APTの基本方針と全体構成
 
-SG-APTはGuideの各線分に対応するSegment Groupを基本の状態管理単位とする。GroupはGuide番号、線分位置、隣接関係、状態などを識別する固定コアを持ち、物理計算に必要な前位置、速度、拘束・接触の補助情報を動的付加データ（Dynamic Payload）として分離する。静的なGroupについても固定コアは保持するが、動的Payloadの所有は必要条件に応じて変える。これによって、識別情報を再配置せずに局所的な動的状態を扱う。
+SG-APTは既存の物理演算部（Solver）を置き換えるのではなく、髪のどの領域を計算し、どの情報を保持し、どの範囲を表示へ反映するかを適応的に管理する方式である。毛先だけが動く場合、毛根付近の形状を安全に再利用できれば毛先周辺だけを計算することが考えられる。ただし、力や接触、隣接線分からの影響があるため、単に動いていないという理由だけで再利用を許可しない。
 
-多数のGroupを毎フレーム個別判定すると管理負荷が増すため、最大32 Groupを一つのBlockとしてまとめる。Block Descriptorには再利用に必要な版番号、Dirty理由、衝突余裕、期限などを保持する。Block Certificateとは、その情報と現在の入力が整合するときにだけGroupの詳細判定を省略できる、条件付きの再利用判定である。未来の運動を数学的に保証する証明ではない。
+H1はGroupの状態、H2は動的情報の所有、H3は表示更新、H4は階層的な判定、H5は経路選択を扱う。静的条件を満たしても安全性や整合性を確認できなければ再利用しない。動的情報の容量や管理に伴う負荷によっては全動的経路を選ぶ。
 
-![図4-1　Groupの再利用・更新判断とFollowerへの伝播（模式図）](assets/figure-4-1.png)
+**表4-1　研究仮説に対応する判定条件と処理**
 
-図4-1　Groupの再利用・更新判断とFollowerへの伝播（模式図）
+| 仮説・節 | 主な判定情報 | 判定結果・処理 |
+|---|---|---|
+| H1 / 4.2 | 位置変化、速度、継続履歴、入力・接触・境界 | 保存形状、変換、動的計算、修復等 |
+| H2 / 4.3 | 状態、所有者・世代、容量 | Payload割当て・維持・解放等 |
+| H3 / 4.4 | Group状態、Dirty、親Guideとの依存関係 | Guide・Follower・描画更新範囲 |
+| H4 / 4.5 | Version、Dirty、安全余裕、有効期限 | 詳細判定省略または再検査 |
+| H5 / 4.6 | 動的率、容量、要求、修復・誤判定、時間推定 | 局所処理または全動的経路 |
 
-管理対象のGroup数をN、固定コアの大きさをC、動的情報の大きさをD、有効な動的Group数をN_dとすれば、論理上の有効状態量は M_active = NC + N_dD と表せる。全Groupに動的情報を持たせる場合の N(C+D) との差は (N−N_d)D である。ただし、予約済みPayload Pool、Static Cache、Owner配列、作業一覧、Followerや描画用バッファの実確保量はこの式に含まれない。従って「動的Payload所有数の削減」と「GPUの実使用メモリ量の削減」は別の仮説である。詳細な構造と不変条件を付録Cに示す。
+```mermaid
+flowchart TD
+ A[入力更新・安全条件] --> B{H5 経路選択}
+ B -->|部分| C[H4 Block判定]
+ C --> D[H1 Group判定]
+ D --> E[H2 Payload管理・計算]
+ B -->|全動的| F[全域の計算]
+ E --> G[H3 Follower・描画更新]
+ F --> G
+ G --> H[次フレーム]
+```
+
+図4-1　SG-APTの機構間の関係と処理の概念フロー（GitHub用模式図）
 
 <a id="chapter-4-2"></a>
-### 4.2　更新対象の伝播と描画への反映
+### 4.2　Group単位の状態判定と局所計算（H1）
 
-Guideの更新区間（Guide Dirty Range）は、各Groupが現在も再利用できるかを判定して作成する。具体的には、動的計算中（Dynamic）、修復中（Repair）、強制再計算（ForcedDynamic）、無効状態（Invalid）、Root変換を反映する状態（StaticTransform）のGroup、およびDirtyフラグが残るGroupを候補とする。一方、入力の版番号が一致し、接触余裕や再利用条件を満たす静的Groupは保存形状の再利用候補となる。Root、風・外力、Collider、編集、Topology、依存関係に変更があれば、対応するBlock・Groupの候補を広げ、再利用条件を再検査する。
+目的は形状品質を維持しながら実際に動的計算を必要とするGroupを抽出することである。位置変化、速度、静止条件の継続履歴、Root、外力、Collider、編集、Topology、依存関係の変更を確認する。Versionによって保存時と現在の情報の整合を確認し、Dirty情報で関連Group・Blockを再検査する。
 
-変更が必要な線分区間を親Guideと結び付くFollowerへ伝え、境界の影響を考えて区間を拡張する。Followerは親Guideの変形だけでなく、元形状、追従係数、束化、時間依存運動、慣性、衝突補正も利用する。このためGuideが静的でもFollowerまで常に更新不要になるとは限らず、判断できない場合は広い範囲を更新する。詳しい状態遷移と閾値は付録Cに示す。
+**表4-2　Groupの状態と処理の意味**
 
-更新済み位置を画面へ反映するため、Persistent Render Cacheに変更区間を伝える。現行の部分描画経路ではGuideの全512,000点を毎フレームコピーし、Followerについては全12,288,000点に対応するGPUスレッドを起動した上でDirty範囲内だけを書き込む。従って現行実装が主に省けるのは書込み量であり、判定用スレッドの起動数ではない。GPU時間の短縮は実測により別途確認する。
+| 状態 | 意味・処理 |
+|---|---|
+| StaticReuse | 安全条件を満たす保存形状を再利用 |
+| StaticTransform | 毛根の変換を保存形状に反映 |
+| Dynamic | 動的な物理計算を行う |
+| Deferred | 処理の実行を一時的に保留 |
+| Repair | 局所修復を試みる |
+| ForcedDynamic | 動的処理を強制する |
+| Invalid | 有効性を確認できず、安全側で処理 |
 
-例えば、128点のGuideの点60～64を編集し、影響線分を59～64と判定したとする。境界余裕を前後1線分ずつ加えると、Followerの候補線分は58～65、候補点は58～66の9点となる。Follower 24本では24×9＝216点であり、24本を全128点更新する3,072点より候補が少ない。なお、216点は更新候補数であり、実際の座標変更数やGPUスレッド数ではない。Follower固有の運動による区間外の変化も別途考慮する。
+静的候補の閾値は位置変化0.1 mm、速度0.1 mm/frame、動的復帰時はそれぞれ0.2 mm、0.2 mm/frameである。静的条件の8フレーム連続成立、最小滞在時間、遷移予算によって頻繁な切替を抑えるが、安全上必要な無効化は妨げない。設定値であり、形状誤差の合格基準や最適値ではない（付録C.4、D.4.4、I.5）。
+
+静的候補と安全な再利用を区別する。不適切な再利用は拘束違反、衝突対象への貫通、隣接線分との不連続を生じ得る。共有粒子は複数Groupの候補から一つの結果を決定し、条件を検証できない場合は動的計算・修復・全動的経路へ切り替える。
 
 <a id="chapter-4-3"></a>
-### 4.3　状態管理の安全条件と全動的経路
+### 4.3　動的状態情報の分離と適応的な割当て（H2）
 
-再利用の判定には静止の度合いだけでなく、Root、外力、Collider、編集、接続構造、依存関係の版番号を使う。動的PayloadはOwner・Version・Generationなどの照合と退役・再利用時点の管理によって、古い参照や二重所有を防ぐ。共有粒子については複数Groupの候補から一つの結果を決定する処理を用意する。条件を検証できない場合は動的計算、修復、または全動的経路へ復帰する。
+Segment GroupはGuide番号、線分位置、隣接関係、状態などを保持する固定コア（Fixed Core）と、前フレーム位置、速度、拘束・接触の補助情報であるDynamic Payloadを分離する。静的Groupでも固定コアと再利用する形状は保持し、動的Payloadは必要なGroupに割り当てる。Ownerは使用するGroup、Versionは情報の整合性、Generationは再割当て時の古い参照と新しい参照を区別するために用いる。容量不足の場合は4.6節の条件に従う。
 
-全体の動きが大きい場合、部分管理の分類・列挙・Payload操作がSolverの削減量を上回る可能性がある。そのため実装には動的Group比や過去の処理時間を参照した全動的への切替がある。ただし切替時の再初期化などの費用が残る可能性があるため、「高速経路」という呼称自体は高速化の測定結果を意味しない。判定閾値、状態遷移表、所有不変条件、区間伝播式は付録Cに示す。
+| 静的Group | 動的Group |
+|---|---|
+| Fixed Core＋保存形状 | Fixed Core＋Dynamic Payload |
+| 動的Payloadを論理的に所有しない場合がある | 前位置・速度・拘束・接触補助情報を割当て |
 
-SG-APTが安全性を保つためには、過去の状態を有効と認めるVersionや接触条件の判定、隣接Groupが共有する点の一意な解決、PayloadのOwner・Generationの整合、および再利用条件が崩れた場合のFallbackが必要である。他方、これらの追加処理は高速化の利益を相殺し得る。したがって性能比較では、Guide Solverだけでなく、状態分類、証明情報生成、一覧化、Follower再構築、Render Cache更新の費用を含める。
+図4-2　固定コアと動的付加データの関係（GitHub用模式表）
+
+管理対象のGroup数をN、固定コアの大きさをC、動的情報の大きさをD、有効な動的Group数をN_dとすると、
+
+$$M_{active}=NC+N_dD$$
+
+全Groupが動的情報を持つ場合の状態量との差は (N−N_d)D であり、追加管理領域Kを考慮した単純化モデルでは削減条件は (N−N_d)D > K となる。予約済みPayload Pool、Static Cache、Owner配列、作業一覧、Follower・描画バッファが必要となるため、論理上の有効量と実確保量を別々に評価する（付録B.3.2、C、I.5）。
+
+<a id="chapter-4-4"></a>
+### 4.4　GuideからFollower・描画への更新伝播（H3）
+
+Guide Dirty RangeはDynamic、Repair、ForcedDynamic、Invalid、StaticTransformおよびDirtyフラグが残るGroupを候補とする。実際に座標が変化した点とは区別する。親GuideのDirty区間を対応するFollowerへ伝え、境界への影響を考慮して拡張する。Follower固有の元形状、追従係数、束化、時間依存運動、慣性、衝突補正による変化があるため、全点再構築との比較で区間外の更新漏れを検証する必要がある（付録C.8～C.9、D.5～D.6）。
+
+Persistent Render Cacheへの部分描画経路ではGuideの全512,000点を毎フレームコピーし、Followerについては全12,288,000点に対応するGPUスレッドを起動した上でDirty範囲内だけを書き込む。主に削減できるのは書込み量であり、判定用スレッド起動数ではない。
+
+128点のGuideの点60～64を編集すると、影響線分は59～64である。前後1線分を拡張するとFollower候補線分は58～65、候補点は58～66の9点で、24本のFollowerでは216点となる。全点更新の3,072点の約7.0%であるが、これは候補点数であって実書込み量やGPU時間の削減率ではない。
+
+| 編集対象 | 範囲 |
+|---|---|
+| Guide編集点 | 60～64 |
+| 影響線分 | 59～64 |
+| Follower候補線分 | 58～65 |
+| Follower候補点 | 58～66（9点） |
+| 24本の候補点 | 216 / 3,072点 |
+
+図4-3　局所編集時のGuideとFollowerの更新候補範囲（GitHub用模式表）
+
+<a id="chapter-4-5"></a>
+### 4.5　Block単位の階層的な再利用判定（H4）
+
+最大32 GroupをBlockにまとめる。設定は16・32・64を選択でき、正式評価では32に固定した（付録C、I.1）。Block DescriptorにはVersion、Dirty理由、衝突判定上の余裕、有効期限を保持する。Block Certificateは現在の入力と情報が整合するときにGroupの詳細判定を省略できる条件付きの再利用判定である。条件を満たさない場合はGroup判定へ進む。32は正式測定条件であり、判定粒度の最適性は未検証である。
+
+<a id="chapter-4-6"></a>
+### 4.6　全動的処理への切替と安全性の確保（H5）
+
+局所管理には分類、再利用判定、一覧化、Payload管理、後続処理の更新範囲生成などの追加費用が必要である。全体が動く場合や安全条件を確認できない場合は全動的処理へ復帰する。
+
+**表4-3　測定時の全動的経路選択に関わる条件**
+
+| 区分 | 条件・設定 | 意味 |
+|---|---|---|
+| 初期化 | 初期8フレーム | 全動的処理で初期状態を形成 |
+| 効率 | 取得済み動的Group割合0.65以上 | 局所化の余地が小さい |
+| 容量 | Payload容量超過 | 必要な動的情報を収容できない |
+| 要求・安全 | 全動的要求、修復失敗、誤静的判定 | 局所処理継続が不適切 |
+| 効率 | 処理時間の推定比較 | 両経路の費用を考慮 |
+
+すべてを同時に満たす必要はない。動的率は取得済み計測値であり、現在フレームの値とは限らない。0.65は設定値であり最適値ではない（付録C.11、E.2.3、I.5）。全動的経路に戻っても状態管理・経路選択費用が残り得るためB0と同一性能になるとは限らない。H5の独立した効果は安全に比較できる対照条件で検証する。
 
 <a id="chapter-5"></a>
 ## 第5章　実装
@@ -229,7 +320,7 @@ Pでは、はじめに管理情報の初期化と変更・安全条件を確認�
 図5-1　B0とPの処理の違い（模式図）
 
 <a id="chapter-5-2"></a>
-### 5.2　Followerと描画実装上の注意
+### 5.2　Followerと描画の実装上の注意点
 
 通常のFollower全点生成とPの部分更新用Follower生成では、参照するデータ、係数、更新条件が一致しない部分がある。後者は親Guideの変形とFollower固有の元形状を合成し、時間依存の揺らぎ、慣性、衝突補正を適用する。Dirty区間外では位置を維持するため、全点再構築と同じ形状が得られるかは独立に検証する必要がある。処理関数名および計算順序の詳細は付録Dに記す。
 
@@ -237,7 +328,19 @@ Pでは、はじめに管理情報の初期化と変更・安全条件を確認�
 
 正式なP条件では、Microtype専用復号カウンタは0、Physics IslandsとRod Repairは無効、GPU-Residentの専用タスクカウンタも0であった。したがって、これらの機構の独立した性能効果を方式Pの総フレーム時間差から推定することはできない。一方、SG-APT本体のGroup状態管理、全動的への経路選択、Follower・描画への更新伝播に関係するコードは確認されている。実際のフレームでどこまで使用されたかは第7章のTelemetryに照らして判定する。
 
-**表5-1　処理段階と評価時の着眼点**
+**表5-1　SG-APTを補助する機構と実行状況**
+
+| 機構 | 役割・期待する効果 | 正式Performanceの記録 |
+|---|---|---|
+| Microtype | 局所状態量の小容量化 | 局所形式50%、専用復号0 |
+| Mode Allocation | 状態に応じた処理方法の選択 | ほぼ全動的、専用カウンタ0 |
+| Physics Islands | 関連する計算対象をまとめる | 無効 |
+| Rod Repair | 局所的な形状・拘束誤差の修復 | 無効 |
+| GPU-Resident Runtime | GPU上のタスク管理と起動 | 専用Task・間接実行カウンタ0 |
+
+Microtypeの50%は方向保存形式7.751465 MBを全位置保存形式15.502930 MBと比較した値であり、システム全体のメモリ削減率ではない（付録F.4）。
+
+**表5-2　処理段階と評価時の着眼点**
 
 | **段階**     | **実装上の役割**                | **性能・品質上の留意点** |
 |--------------|---------------------------------|--------------------------|
@@ -258,22 +361,38 @@ Pでは、はじめに管理情報の初期化と変更・安全条件を確認�
 
 正式セッションはPilot 10、Quality 36、Performance 36、Determinism 4、Soak 4の計90実行であり、B0とPが各45実行を占める。Performanceでは18シナリオの中央値・平均・p95、60 FPS予算内割合、各シナリオのピークメモリを比較する。長時間測定ではSoakを用いる。これらの統計値はシナリオごとに求めた統計量を平均しているため、全フレームをまとめた中央値やp95とは同一ではない。
 
-**表6-1　正式セッションの内訳（B0／P合計）**
+保存記録の評価版は70.31、付録Eの正式評価契約は70.32であり、版の対応は原記録の版情報で確認する（付録E.11、I.1）。B0とPの保存設定では合否閾値が異なるため、Pの評価基準をB0にも適用して再判定した（付録I.2）。
 
-| **区分**    | **実行数** | **評価目的**   |
-|-------------|------------|----------------|
-| Pilot       | 10         | 計測経路の成立 |
-| Quality     | 36         | 形状・安全性   |
-| Performance | 36         | 時間とメモリ   |
-| Determinism | 4          | 反復再現性     |
-| Soak        | 4          | 長時間安定性   |
-| 合計        | 90         | 各方式45実行   |
+**表6-1　正式性能評価の判定基準**
+
+| 評価項目 | 達成基準 |
+|---|---|
+| 平均FPS | 60以上 |
+| 60 FPS予算内割合 | 95%以上 |
+| 予算超過率 | 5%以下 |
+| p95 | 16.6667 ms以下 |
+| p99 | 20 ms以下 |
+| 単一フレーム時間 | 50 ms以下 |
+| 100 ms超フレーム | 0件 |
+
+**表6-2　正式セッションの内訳**
+
+| 区分 | B0 | P | 計 | 準備／計測（1回・フレーム） |
+|---|---:|---:|---:|---|
+| Pilot | 5 | 5 | 10 | 300／1,800 |
+| Quality | 18 | 18 | 36 | 600／6,000 |
+| Performance | 18 | 18 | 36 | 600／6,000 |
+| Determinism | 2 | 2 | 4 | 600／6,000 |
+| Soak | 2 | 2 | 4 | 600／108,000 |
+| 合計 | 45 | 45 | 90 | — |
+
+正式比較は原則として1種類の乱数シードを使用し、90実行は独立した90回の反復比較を表すものではない。
 
 記録された正式セッションの計測フレーム数は、Pilotが18,000、Qualityが216,000、Performanceが216,000、Determinismが24,000、Soakが432,000で、合計906,000フレームである。Performanceでは18シナリオを両方式で実行し、各シナリオの分布から中央値・p95などを算出する。Soakの各実行は108,000計測フレームであり、固定刻みの60 Hzに換算すると30分に相当する。これらの条件とWarm-upの詳細は付録Eに記載する。
 
-表6-2には18種類の設計上の名称を示す。名称は想定入力の識別子であり、各フレームでその変化が期待どおり実際に適用されたことの証明ではない。正式比較で用いた共通イベント列と実適用入力の照合範囲は6.2節で述べる。
+表6-3は評価に用いた共通イベント列の内容を要約したものである。設計上の名称や単独実行用の分類との違いは付録I.3に示す。
 
-表6-2　評価シナリオ18種類の名称（設計上の条件）
+**表6-3　評価シナリオ18種類（生成されたイベント列）**
 
 | **S01～S09**       | **S10～S18**         |
 |--------------------|----------------------|
@@ -284,17 +403,17 @@ Pでは、はじめに管理情報の初期化と変更・安全条件を確認�
 | S05 頭部回転       | S14 全動的指定       |
 | S06 RootのTeleport | S15 全静的指定       |
 | S07 Collider接近   | S16 静的／動的の切替 |
-| S08 接近＋局所編集 | S17 近距離＋全動的   |
+| S08 接近＋局所編集 | S17 近距離＋全動的（容量5%） |
 | S09 強風           | S18 遠距離カメラ     |
 
 <a id="chapter-6-2"></a>
-### 6.2　公平性と検証上の留保
+### 6.2　公平性と検証手続き
 
-正式比較では同一のSeeded Timelineを用いる契約を採用し、P単独実行用の追加イベントを抑制する実装が存在する。元の記録にはイベントHashおよびFinal Gate PASSがあり、保存された検証手続き上の異常は報告されていない。ただし、B0とPでSolver直前に適用されたRoot、風、Collider、編集などの物理入力を全フレーム・全ペアで独立に再照合した証拠はそろっていない。従って保存値のB0/P差は観測上の比較として報告し、差の全てをSG-APT単体の因果効果と断定しない。付録E.4・E.13に必要な再照合条件を示す。
+原記録の45ペアすべてで入力Hash、物理イベントHash、保存元パスを除いた生成済みイベント列が一致した。90件の実行結果の要約を照合し、45ペアでイベント適用件数が一致した。全90件でシナリオ検査の失敗は0件であり、指定アセットの読込みと方式設定の一致、表示10万本、解像度1920×1080を確認した。最終検証と固定解像度検査も90件すべて合格した。これらは指定入力と実行時集計値の整合性を裏付けるが、Solver直前の物理入力の全フレーム照合とは区別する（付録E.4、I.3）。
 
-また、性能評価ではPと指定したフレームに部分経路が実際に使用されたかを判定しなければならない。Block再利用、Active Payload、Follower Dirty区間、Render Dirty区間、Fallback理由、GPU Pass別時間などを対応づけ、機構の存在と処理削減の証拠を区別する。Qualityでの位置誤差や異常記録は、性能の達成とは分けて扱う。全シナリオ、フレーム数、検証ルール、測定データの再監査手順は付録Eに記載する。
+S11の元の定義は名称と説明が異なるが、正式評価用タイムラインには局所編集イベントが2件含まれる。全18条件について生成イベントの種類・件数を照合した（付録I.3）。
 
-評価の成立は、ソフトウェアが完走したことと性能改善が確認されたことを区別する。正式セッションのFinal Gate PASSは計測上の検証を通過したという記録であり、H1～H5の成立や目標60 FPSの達成を意味しない。さらに、同一Seedのイベント列を用意したことと、Solverへ適用された外部入力が全フレームで独立に一致したことも区別する。今回の報告では後者の再照合が未了であるという留保を付け、結果を同一条件での厳密な因果推定と断定しない。
+Pの各フレームで部分経路が実際に使用されたかを、Block再利用、Active Payload、Follower Dirty区間、Render Dirty区間、Fallback理由、GPU Pass別時間と対応付けて評価する。Qualityでの位置誤差や異常記録は性能目標の達成状況とは分けて扱う。Final Gate PASSは計測上の検証手続きの合格であり、H1～H5やリアルタイム性能の達成を意味しない。
 
 <a id="chapter-7"></a>
 ## 第7章　実験結果
@@ -310,7 +429,18 @@ Pでは、はじめに管理情報の初期化と変更・安全条件を確認�
 
 図7-1　B0／Pのフレーム時間比較
 
-**表7-1　正式Performanceの主要測定結果（既存記録）**
+**表7-1　追加性能指標（18条件平均および最大値）**
+
+| 指標 | B0 | P |
+|---|---:|---:|
+| 平均FPS | 142.94 | 75.38 |
+| p99 [ms] | 10.3456 | 27.3096 |
+| 予算超過率 [%] | 0.041 | 34.832 |
+| 最大 [ms]（全条件） | 96.7003 | 176.7537 |
+| 50 ms以下（条件数） | 17/18 | 11/18 |
+| 100 ms超 [件] | 0 | 4 |
+
+**表7-2　正式Performanceの主要測定結果**
 
 | **指標・集計単位**               | **B0**   | **P**     |
 |----------------------------------|----------|-----------|
@@ -320,12 +450,12 @@ Pでは、はじめに管理情報の初期化と変更・安全条件を確認�
 | 16.6667ms以内の割合 \[%\]        | 99.959   | 65.168    |
 | Private Memoryピーク平均 \[MiB\] | 8,171.34 | 10,626.38 |
 
-とくにp95はPで18シナリオすべて16.6667 msを上回っており、Pの時間的な安定性に課題が残る。平均フレーム時間の18条件平均はB0が6.9958 ms、Pが13.2884 msで、中央値より大きな差が現れた。この差は一部の長いフレームの存在を示唆するが、個別のGPUパスが原因であると結論するには、Source Frameに対応するパス別時間の解析が必要である。
+p95はB0で7.2999～7.4477 ms、Pで25.9433～26.2342 msであった。全18ペアでPの平均時間とp95がB0を上回り、p95のペア差は18.4983～18.9148 msであった。Pは全18条件で予算内割合・超過率・p95・p99の共通基準を満たさず、平均FPSは両方式とも全条件で基準を達成した。各方式108,000フレームのうち予算超過はB0が44、Pが37,619フレームである。最大値はB0 96.7003 ms（S15）、P 176.7537 ms（S16）、100 ms超はB0 0、P 4フレームであった（付録I.2）。
 
 <a id="chapter-7-2"></a>
 ### 7.2　メモリと実行経路
 
-Performanceの各シナリオのピークを平均したProcess Private MemoryはB0が8,171.34 MiB、Pが10,626.38 MiBであり、Pの方が2,455.04 MiB（約30.0%）多かった。Working SetとDXGI Local Usageの主要指標もPで増加した。動的情報を論理的に減らすという設計意図は、予約済み管理バッファを含むシステム全体の省メモリ効果としては確認できなかった。
+Performanceの各シナリオのピークを平均したProcess Private MemoryはB0が8,171.34 MiB、Pが10,626.38 MiBであり、Pの方が2,455.04 MiB（約30.0%）多かった。Working Setは2,809.98から4,751.31 MiB、DXGI Local Usageは4,468.49から4,856.46 MiBへ増加した。動的情報を論理的に減らすという設計意図は、予約済み管理バッファを含むシステム全体の省メモリ効果としては確認できなかった。
 
 正式PerformanceのP記録ではused_full_dynamicが100%、Dynamic Groupの平均が507,914.44／508,000であった。全16,000 Blockと508,000 GroupがDirtyで、Static Reuse試行は0である。すなわち、局所再利用による節約を期待した機構が、少なくともこの正式測定では実質的に働いていなかった。Microtypeは局所保存形式の容量が半分という値を示したが、復号の専用カウンタは0であり、他の関連機構にも無効設定や専用カウンタ0が見られた。
 
@@ -334,9 +464,9 @@ GPU Hair Timeの中央値の18条件平均はB0が6.8720 ms、Pが11.2670 ms、p
 <a id="chapter-7-3"></a>
 ### 7.3　安全性、長時間測定と評価の範囲
 
-正式90実行の保存集計では、NaN、Inf、Fatal Failure、Fatal Integrity Issue、Determinism Outcome Issueはいずれも0であった。一方、Quality Outcome Issueは139件と報告されている。この139件は致命的な数値異常139件や衝突貫通139件を意味するとは確認できず、元の分類には性能基準やハードウェア変動などの評価上の問題が含まれる。原ログ上の内訳と1件ごとの意味を再集計していないため、「品質面で問題なし」とも断定しない。区別した集計の説明は付録F.1に記す。
+正式評価90実行においてNaN・Inf・Fatal Failure・致命的整合性問題・再現性評価上の問題は0件であった。Quality Outcome Issue 139件を90件の検証ファイルと照合したところ、性能基準未達131件、GPU温度幅・クロック低下8件であった。45実行（B0：5、P：40）で発生し、実行IDと判定コードの重複は0件である。139件は形状破綻の件数ではない（付録I.4）。
 
-Static Reuse試行が0という条件でFalse Staticが0だったことは、再利用機構の一般的な安全性を証明しない。またSoakでのPのPrivate Memory変化率はS01が+4.91 MiB/min、S13が+4.65 MiB/minであり増加傾向を示したが、これだけから解放不能なメモリリークの存在は断定できない。入力の全フレーム照合、局所実行時のFollower参照解比較、Issueの内訳確認は未完了である。詳細な記録とシナリオ別結果は付録Fに示す。
+品質評価Pの108,000記録行のうち部分経路は1,034行（0.957%）、静的再利用は0であった。非ゼロ位置RMSEの中央値は0.008015 mm、最大RMSEは0.105774 mm、最大位置誤差は7.93073 mm（S14、計測元フレーム4320等）であった。実行サマリー90件では衝突候補数がすべて0、衝突見逃し数と静動境界最大誤差は未取得（null）であり、衝突・境界品質の定量評価には別の測定が必要である。長時間測定のPrivate Memory変化量はPのS01で＋4.91 MiB/min、S13で＋4.65 MiB/minであった（付録F、I.4）。
 
 <a id="chapter-8"></a>
 ## 第8章　考察
@@ -344,18 +474,27 @@ Static Reuse試行が0という条件でFalse Staticが0だったことは、再
 <a id="chapter-8-1"></a>
 ### 8.1　性能改善が成立しなかった条件
 
-正式P記録では、全動的経路使用率100%、全16,000 Blockと508,000 GroupがDirty、Static Reuse試行0であった。これらは、静的再利用によるGuide計算の省略とBlock詳細判定の削減を、当該測定で確認できなかったという直接の証拠である。Pのp95がB0より大きいことは処理の長いフレームが多数含まれる結果と整合するが、状態分類、Buffer管理、全動的切替の再初期化、Follower更新、描画Cacheなどの個別費用を測定結果だけから分離できていない。
+性能評価Pでは全動的経路使用率100%、全Block・全GroupがDirty、静的再利用試行0回であり、動的Group数の平均は507,914.44（99.983%）であった。設計が想定した局所計算の削減は発生しなかった。p95のペア差が全18条件で18.50～18.91 msに集中したことは、シナリオ固有の入力だけでなく共通経路・管理負荷を調べる必要があることを示す。
 
-原因候補として、動的対象が広すぎること、Root・風・Collider等の変更によるVersion失効、再利用判定閾値と連続フレーム条件、全動的切替の費用、Follower・描画での全件Dispatchなどが挙げられる。ただし、これらは実行コードや条件から推定できる要因であって、正式ログで個別に支配的原因と同定されたものではない。例えばS15の契約名が「全静的」であっても、実際に適用された入力が全Groupを静止させたかは別の検証を要する。原因を確定するには、入力のフレーム別一致、分岐理由、GPU Pass別時間を同じSource Frameで再照合する必要がある。
+測定コミットのC++実装では全動的経路を選ぶと提案経路の初期化済みフラグを解除し、次の部分処理で全Groupの動的状態と再利用履歴を初期化する。静的判定には連続8フレーム等の条件があり、復帰と再初期化が繰り返されると再利用条件を満たしにくくなる（付録C.11、I.5）。性能評価Pの108,000行では全行で容量超過カウンタが正（253,911～482,514）であり、全動的要求は1であった。回収元フレームで重複を除いた54,000件でも同様である。標準Payload容量は254,000 Group分（S17では25,400）。容量不足と高い動的率は全動的経路の選択条件に合致するが、個別の分岐理由コードがなく、各要因の寄与は分離できない。
 
-実装上の状態量削減式 M_active = NC + N_dD が成立するとしても、予約済みPool、Owner配列、静的Cache、Dirty List、Followerと描画用Bufferの総確保量は別途必要である。正式Pではほぼ全GroupがDynamicであり、追加管理バッファの負担を下回るだけの静的領域が生じなかった可能性がある。ただし、メモリ増分2,455.04 MiBの内訳を各Bufferへ一意に割り振る計測は未了であるため、論理的なモデルと実使用メモリの双方を区別して考察する。
+| 指標（平均、ms） | B0 | P |
+|---|---:|---:|
+| 総フレーム時間 | 6.9958 | 13.2884 |
+| 動的Solver GPU時間 | 4.8531 | 6.2523 |
+| Follower再構築 GPU時間 | 1.6267 | 1.6061 |
+| CPU simulationMilliseconds | 0.1153 | 10.3660 |
+
+性能評価216,000フレームのCSVによれば、総フレーム時間差は＋6.2927 ms、動的Solver GPU時間差は＋1.3992 ms、Follower再構築差は−0.0206 msである。CPU・GPU計測区間は重複し、分類・描画準備などの専用計測時間は0のみが記録されているため、個別処理費用に差分を割り振れない。管理・同期・再初期化の分離計測が必要である（付録I.5）。
+
+メモリについても予約済みPool、Owner配列、静的Cache、Dirty List、Followerと描画用Bufferなどが必要となる。正式Pではほぼ全GroupがDynamicであり、総メモリ使用量は増加した。Private Memory増分2,455.04 MiBを個々のGPUバッファ使用量に直接対応付けることはできない。CPU側の確保量とGPU側の予約・使用量の計測が必要である。
 
 <a id="chapter-8-2"></a>
 ### 8.2　仮説との対応と新規性
 
 H1は正式測定で局所計算削減が観測されなかったため有効性を実証できず、H4もReuse試行0で詳細判定省略を実証できなかった。H2はMicrotype局所レコード容量の差と全体メモリ増加を区別し、総量削減は未達と判定する。H3はDirty Range伝播とFollower局所処理の実装はあるものの、全点参照解との品質比較やEnd-to-Endの節約が確認されていない。H5は全動的への切替は観測されたが、Pの時間悪化を抑える効果は確認できない。ここで「実証できなかった」と「原理的に成立しない」を混同しない。
 
-本研究の新規性として位置付けられるのは、固定コアと動的付加データ、Block単位の判定、Follower・描画への区間伝播、安全側への復帰を一体的な実行時管理として設計した点である。性能改善の有無はその設計上の着想と分離して報告する。外部の先行研究との直接性能比較がないことも含め、検証可能な主張の範囲を限定する。関連機構ごとの詳細な考察は付録Gに残す。
+本研究の新規性として位置付けられるのは、固定コアと動的付加データ、Block単位の判定、Follower・描画への区間伝播、安全側への復帰を一体的な実行時管理として設計した点である。性能改善の有無はその設計上の着想と分離して報告する。外部の先行研究との直接性能比較がないことも含め、検証可能な主張の範囲を限定する。関連機構ごとの詳細な考察は付録A、G、Iに示す。
 
 **表8-1　研究仮説と正式記録に基づく評価**
 
@@ -375,16 +514,16 @@ H1は正式測定で局所計算削減が観測されなかったため有効性
 <a id="chapter-9-1"></a>
 ### 9.1　現段階の限界
 
-第一の限界は、SG-APTが想定する静的再利用や局所更新の利益が、正式Performance記録で成立していないことである。第二に、B0とPの入力イベントは共通化されていても、実際のSolver直前の物理入力の独立した全フレーム照合が未了である。第三に、局所編集から最初の表示更新までの応答時間、Followerの全更新参照解との誤差、各GPU Passの費用の帰属が十分に測定されていない。測定した環境は一台のGPU構成に限られ、結果の一般化にも制約がある。
+第一の限界は、SG-APTが想定する静的再利用や局所更新の利益が、正式Performance記録で成立していないことである。第二に、B0とPの入力イベントは共通化されていても、45ペアの共通イベント列の一致は確認されたが、実際のSolver直前の物理入力の独立した全フレーム照合が未了である。第三に、局所編集から最初の表示更新までの応答時間、Followerの全更新参照解との誤差、各GPU Passの費用の帰属が十分に測定されていない。測定環境は1台のGPU、原則1種類の乱数シードで、各条件の実行回数は1回に限られるため、一般化には反復評価が必要である。
 
 また、Microtypeの復号、Physics Islands、Rod Repairの専用機構、GPU-Residentの専用タスクなどには、実行記録が0または無効だったものがある。これらを正式Pの増減に直接結び付けることはできない。Fatal Failureが観測されなかったことも、未使用の静的再利用・修復経路の安全性まで証明するものではない。
 
 <a id="chapter-9-2"></a>
 ### 9.2　優先する再評価
 
-再評価の第一段階では、完全静止、単一Guide編集、Collider接近など局所状態を制御できる入力を用い、Block証明、Static Reuse、Dynamic Payloadの所有、Dirty Range伝播が実際に発生したかをフレーム単位で確認する。第二段階では、全Followerを再構築した参照解と、位置・境界・衝突・時間依存運動の差を比較する。第三段階ではPayload不足、Version不一致、接触などの危険条件でFallback後の品質を確認する。
+再評価の第一段階では、完全静止、単一Guide編集、Collider接近など局所状態を制御できる入力を用い、Block証明、Static Reuse、Dynamic Payloadの所有、Dirty Range伝播が実際に発生したかをフレーム単位で確認する。切替理由と状態の再初期化、Payload容量、静止判定条件との関係も確認する。第二段階では、全Followerを再構築した参照解と、位置・境界・衝突・時間依存運動の差を比較する。第三段階ではPayload不足、Version不一致、接触などの危険条件でFallback後の品質を確認する。
 
-これらの正当性が成立した後、正式ペアで実適用物理入力をフレームごとに一致させ、分類、Block判定、Payload管理、Guide Solve、Follower再構築、Render Cache更新の各GPU Passを分離計測する。機構別アブレーションでは有効化した機構が実行されたことをCounterで確認し、16.6667 ms予算内割合、p95、全体メモリ、参照品質の改善を再評価する。未実施の再測定結果を本研究の達成事項には含めない。手順と成立条件は付録Hに示す。
+これらの正当性が成立した後、正式ペアで実適用物理入力をフレームごとに一致させ、分類、Block判定、Payload管理、Guide Solve、Follower再構築、Render Cache更新の各GPU Passの処理時間とCPU側管理時間を分離計測する。機構別アブレーションでは有効化した機構が実行されたことをCounterで確認し、16.6667 ms予算内割合、p95、全体メモリ、参照品質の改善を再評価する。未実施の再測定結果を本研究の達成事項には含めない。手順と成立条件は付録Hに示す。
 
 <a id="chapter-10"></a>
 ## 第10章　結論
@@ -397,57 +536,57 @@ H1は正式測定で局所計算削減が観測されなかったため有効性
 <a id="chapter-10-2"></a>
 ### 10.2　評価から得られた知見
 
-保存された正式90実行では、Pのフレーム時間中央値の18条件平均は10.0587 ms、p95の18条件平均は26.0901 msで、いずれもB0の6.9432 ms、7.3659 msより大きかった。Peak Process Private MemoryもPが10,626.38 MiB、B0が8,171.34 MiBとなり、省時間・省メモリの実証には至らなかった。全動的経路100%、Static Reuse試行0という結果から、設計した局所省略の利益は今回の条件では評価できない。一方で、観測した数値異常0件と、Quality Outcome Issue 139件の存在は別々の事実である。
+本研究は、髪の線分単位で動的状態と形状の再利用を管理し、その判断をFollower・描画の更新に結び付けるSG-APTを設計・実装した。正式性能評価では、Pのp95の18条件平均は26.0901 msで、B0の7.3659 msを上回り、安定した60 FPSと総メモリ削減を達成しなかった。Pにおける全動的経路の使用率が100%、静的再利用の回数が0回であったことに加え、全記録行で容量超過と全動的処理要求が確認されたことは、局所再利用の成立条件が満たされなかったことを示す。
 
-本研究は、SG-APTの統合的な更新管理の設計と実装、および正式測定で生じた負の結果と実行経路の対応を示した。局所更新が成立すれば速くなると一般化したものではなく、同一物理入力の再照合、局所処理時のFollower品質、Block再利用の実行、管理費用を含む総時間の分析が実証の前提であることを明らかにした。従ってSG-APTは、現時点で高速化を実証済みの方式ではなく、必要な性能・安全性の成立条件と未解決課題を可視化した提案方式として結論づける。
+この評価から、局所更新の経路を備えることだけでは総処理時間の削減につながらず、動的状態の容量、静的判定履歴の継続、後続処理の更新範囲、処理経路の管理に伴う負荷を一体として検証する必要があるという知見を得た。各機構の独立した効果や局所再利用時の品質は未実証であり、改善に向けて、第9章で示した段階的な再評価を行う。
 
 <a id="references"></a>
 ## 参考文献
 
-\[1\] M. Müller et al., “Position Based Dynamics,” Journal of Visual Communication and Image Representation, 2007.
+[1] M. Müller et al., “Position Based Dynamics,” Journal of Visual Communication and Image Representation, vol. 18, no. 2, pp. 109–118, 2007. doi: [10.1016/j.jvcir.2007.01.005](https://doi.org/10.1016/j.jvcir.2007.01.005).
 
-\[2\] M. Macklin et al., “XPBD: Position-Based Simulation of Compliant Constrained Dynamics,” Motion in Games, 2016.
+[2] M. Macklin et al., “XPBD: Position-Based Simulation of Compliant Constrained Dynamics,” Proceedings of the 9th International Conference on Motion in Games, pp. 49–54, 2016. doi: [10.1145/2994258.2994272](https://doi.org/10.1145/2994258.2994272).
 
-\[3\] M. Bergou et al., “Discrete Elastic Rods,” ACM Transactions on Graphics, 2008.
+[3] M. Bergou et al., “Discrete Elastic Rods,” ACM Transactions on Graphics, vol. 27, no. 3, Article 63, 2008. doi: [10.1145/1360612.1360662](https://doi.org/10.1145/1360612.1360662).
 
-\[4\] “Stable Cosserat Rods,” SIGGRAPH, 2025.
+[4] J. Hsu et al., “Stable Cosserat Rods,” Proceedings of the ACM SIGGRAPH 2025 Conference Papers, Article 75, pp. 1–10, 2025. doi: [10.1145/3721238.3730618](https://doi.org/10.1145/3721238.3730618).
 
-\[5\] H. Nguyen et al., “Hair Animation and Rendering in the Nalu Demo,” GPU Gems 2, 2005.
+[5] H. Nguyen et al., “Hair Animation and Rendering in the Nalu Demo,” in GPU Gems 2: Programming Techniques for High-Performance Graphics and General-Purpose Computation, M. Pharr, Ed., Addison-Wesley, ch. 23, pp. 361–380, 2005.
 
-\[6\] AMD GPUOpen, “TressFX,” GPUOpen技術資料.
+[6] Advanced Micro Devices, Inc. (AMD), “TressFX,” AMD GPUOpen. https://gpuopen.com/tressfx/.
 
-\[7\] Epic Games, “Hair Rendering and Simulation in Unreal Engine,” Unreal Engine技術資料.
+[7] Epic Games, “Hair Rendering and Simulation in Unreal Engine,” Unreal Engine Documentation. https://dev.epicgames.com/documentation/unreal-engine/hair-rendering-and-simulation-in-unreal-engine?lang=ja.
 
-\[8\] “Interactive Hair Simulation on the GPU using ADMM,” 2023.
+[8] G. Daviet, “Interactive Hair Simulation on the GPU using ADMM,” Proceedings of the ACM SIGGRAPH 2023 Conference, 2023. doi: [10.1145/3588432.3591551](https://doi.org/10.1145/3588432.3591551).
 
-\[9\] “Augmented Mass-Spring Model for Real-Time Dense Hair Simulation,” arXiv preprint (2024), ICCV (2025).
+[9] J. A. Amador Herrera et al., “Augmented Mass-Spring Model for Real-Time Dense Hair Simulation,” Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV), pp. 11339–11347, 2025. doi: [10.1109/ICCV51701.2025.01055](https://doi.org/10.1109/ICCV51701.2025.01055).
 
-\[10\] M. Li et al., “Incremental Potential Contact: Intersection- and Inversion-free, Large-Deformation Dynamics,” ACM Transactions on Graphics, 2020.
+[10] M. Li et al., “Incremental Potential Contact: Intersection- and Inversion-free, Large-Deformation Dynamics,” ACM Transactions on Graphics, vol. 39, no. 4, Article 49, 2020. doi: [10.1145/3386569.3392425](https://doi.org/10.1145/3386569.3392425).
 
-\[11\] M. Li et al., “Codimensional Incremental Potential Contact,” ACM Transactions on Graphics, 2021.
+[11] M. Li et al., “Codimensional Incremental Potential Contact,” ACM Transactions on Graphics, vol. 40, no. 4, Article 170, 2021. doi: [10.1145/3450626.3459767](https://doi.org/10.1145/3450626.3459767).
 
-\[12\] “Neural Strands: Learning Hair Geometry and Appearance from Multi-View Images,” ECCV, 2022.
+[12] R. A. Rosu et al., “Neural Strands: Learning Hair Geometry and Appearance from Multi-View Images,” Computer Vision – ECCV 2022, Springer, pp. 73–89, 2022. doi: [10.1007/978-3-031-19827-4_5](https://doi.org/10.1007/978-3-031-19827-4_5).
 
-\[13\] Z. Wang et al., “NeuWigs: A Neural Dynamic Model for Volumetric Hair Capture and Animation,” CVPR, 2023.
+[13] Z. Wang et al., “NeuWigs: A Neural Dynamic Model for Volumetric Hair Capture and Animation,” Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2023. https://ziyanw1.github.io/neuwigs/.
 
-\[14\] “Quaffure: Real-Time Quasi-Static Neural Hair Simulation,” 2024.
+[14] T. Stuyck et al., “Quaffure: Real-Time Quasi-Static Neural Hair Simulation,” Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 2025. Preprint: arXiv:2412.10061 (2024).
 
-\[15\] “Neuralocks: Real-Time Dynamic Neural Hair Simulation,” 2025.
+[15] G. W.-C. Lin et al., “Neuralocks: Real-Time Dynamic Neural Hair Simulation,” 2025. https://arxiv.org/abs/2507.05191.
 
-\[16\] “HairFormer: Transformer-Based Dynamic Neural Hair Simulation,” 2025.
+[16] J. X. Zhang et al., “HairFormer: Transformer-Based Dynamic Neural Hair Simulation,” 2025. Preprint: arXiv:2507.12600.
 
-\[17\] “AGIPC: Adaptive In-Solve Algebraic Coarsening for GPU IPC,” SIGGRAPH, 2026.
+[17] X. Wang et al., “AGIPC: Adaptive In-Solve Algebraic Coarsening for GPU IPC,” SIGGRAPH, 2026. doi: [10.1145/3799902.3811199](https://doi.org/10.1145/3799902.3811199).
 
-\[18\] D. Guo et al., “Heterogeneous Subspace Corrections for GPU Deformable Multibody Dynamics,” ACM Transactions on Graphics, 2026.
+[18] D. Guo et al., “Heterogeneous Subspace Corrections for GPU Deformable Multibody Dynamics,” ACM Transactions on Graphics, 2026.
 
-\[19\] J. E. Zhang et al., “Progressing Level-of-Detail Animation for Volumetric Elastodynamics,” ACM Transactions on Graphics, 2026.
+[19] J. E. Zhang et al., “Progressing Level-of-Detail Animation for Volumetric Elastodynamics,” ACM Transactions on Graphics, 2026.
 
-\[20\] A. Shi et al., “Curvature Space Editing of Highly-Coiled Hair,” SIGGRAPH, 2026.
+[20] A. Shi et al., “Curvature Space Editing of Highly-Coiled Hair,” SIGGRAPH, 2026. https://alvin.pizza/curvatureSpaceEditing/curvatureSpaceEditingShi2026.pdf.
 
-\[21\] “HairGPT: A Unified Autoregressive Framework for 3D Realistic Hairstyle Synthesis,” SIGGRAPH, 2026.
+[21] H. Luo et al., “HairGPT: Strand-as-Language Autoregressive Modeling for Realistic 3D Hairstyle Synthesis,” SIGGRAPH, 2026. doi: [10.1145/3811350](https://doi.org/10.1145/3811350).
 
-\[22\] Y. Shen et al., “HairLRM: Strand-based Hair Modeling via Large Reconstruction Models,” SIGGRAPH, 2026.
+[22] Y. Shen et al., “HairLRM: Strand-based Hair Modeling via Large Reconstruction Models,” SIGGRAPH, 2026. https://arxiv.org/html/2606.15238v1.
 
 ---
 
-[技術補足資料（Appendix A～H）を見る](appendix/README.md)
+[技術補足資料（Appendix A～I）を見る](appendix/README.md)
