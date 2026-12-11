@@ -15,6 +15,11 @@
 - [付録G　性能と各機構の詳細考察](#appendix-g)
 - [付録H　限界・改良計画の詳細](#appendix-h)
 - [付録I　正式実験記録の再監査と追加分析](#appendix-i)
+  - [I.1　評価規模・測定版と設定の位置づけ](#appendix-i-1)
+  - [I.2　共通性能基準による再判定と追加指標](#appendix-i-2)
+  - [I.3　入力条件・公平性の再監査](#appendix-i-3)
+  - [I.4　品質・安全性評価の再分析](#appendix-i-4)
+  - [I.5　全動的経路と処理負荷の追加分析](#appendix-i-5)
 
 ### 付録H：詳細項目
 
@@ -1859,7 +1864,7 @@ S01～S18の名称は、全静的指定、Root移動、風、Collider、編集�
 
 正式記録でNaN State Count、Infinite State Count、Fatal Failure、Fatal Integrity Issueは0であった。Quality Outcome Issue 139件は性能基準未達131件、GPU温度幅・クロック低下8件と分類された。45実行で発生し、実行IDと判定コードの重複は0件である（付録F.1、I.4）。物理的な破綻が139件発生したとも、品質上の問題が皆無とも結論づけない。
 
-最優先の対応は、Issueの原記録をRun ID、Scenario、Source Frame、Issue種別、検出器、閾値、測定Profileに分けて正規化することである。性能予算超過、ハードウェア条件、参照解との差、姿勢・衝突・構造の問題が混在する場合、定義の異なるIssueを単純合計した数だけでは結論を出せない。同じ原因から複数のIssueが生成されている可能性も確認し、重複判定の規則を記録する。
+残る検証では、IssueごとのSource Frame、検出器、閾値、測定Profileを対応付け、参照解との差、姿勢・衝突・構造の品質を評価する。実行IDと判定コードによる重複検査と、同一原因から複数の判定が生じるかの分析は別である。定義の異なるIssueを単純合計した数だけで品質を結論づけない。
 
 ### H.9.1　False Static＝0を安全性の完全実証とみなせない理由
 
@@ -1923,7 +1928,7 @@ Performanceは18シナリオ各方式の正式結果を持つが、Seed・繰返
 | P0       | Pass別GPU時間・有効Task数            | 管理費用と削減費用の所在         |
 | P1       | Payload Owner/Lifetime/容量          | 局所Allocの安全性と実メモリ利益  |
 | P1       | Follower/Render更新区間・書込み数    | 局所化がEnd-to-Endに届いたか     |
-| P1       | Quality Issue原レコードの分類        | 139件の意味と結論への影響        |
+| P1 | Quality Issueの詳細追跡 | 分類済み139件とSource Frame・検出器・閾値の対応 |
 
 <a id="appendix-h-13"></a>
 ### H.13　改良の実施順序と実験ゲート
